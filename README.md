@@ -19,7 +19,7 @@
 
 **GymFlow** is open-source gym management software for small, single-location gyms. It was
 built for gyms in Tamil Nadu and Puducherry, India. So it is mobile-first, prices are in INR,
-payments are collected by UPI QR code, and members are reached on WhatsApp.
+payments are collected by UPI QR code, and members are reached on WhatsApp..
 
 It is a multi-tenant SaaS. One deployment serves many gyms, and each gym's data is kept apart
 with Postgres Row Level Security (RLS, a database feature that limits each user to their own rows).

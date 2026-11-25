@@ -150,8 +150,9 @@
       #seo-fallback h3 { font-size: 20px; line-height: 1.15; margin-top: 20px; font-weight: 500; }
     </style>
 <!--
-      Google Analytics 4, in Consent Mode. analytics_storage starts "denied": the tag is set up
-      (gtag.js is fetched only after consent, see gfLoadGtag) and sets no cookies and keeps no identifier until
+      Google Analytics 4 through Google Tag Manager (container GTM-PCHFLRF2, whose Google tag sends to the
+      thegymflow.in stream), in Consent Mode. analytics_storage starts "denied": the container
+      is fetched only after consent (see gfLoadGtag) and sets no cookies and keeps no identifier until
       the visitor allows visit counting in the cookie card, which calls
       gtag('consent', 'update', ...) (src/lib/analytics.ts). A returning visitor who already
       allowed it is granted straight away from the saved choice. Only on the real domain, so
@@ -160,7 +161,6 @@
     <script>
       (function () {
         if (!/^(www\.)?thegymflow\.in$/.test(location.hostname)) return;
-        var ID = 'G-X851XRNHBD';
         window.dataLayer = window.dataLayer || [];
         function gtag() { dataLayer.push(arguments); }
         window.gtag = gtag;
@@ -175,20 +175,16 @@
           ad_personalization: 'denied',
         });
         gtag('js', new Date());
-        gtag('config', ID);
-        // gtag.js itself is fetched only once visit counting is allowed: at once for a returning
+        // The GTM container is fetched only once visit counting is allowed: at once for a returning
         // visitor who already allowed it, and for a new one when they accept (analytics.ts calls
         // this). Until then the commands above only queue in dataLayer and nothing is requested.
+        // The container's Google tag is the only GA4 tag on the page, so there is no direct gtag.js
+        // or config call here (that would count every visit twice).
         var loaded = false;
         window.gfLoadGtag = function () {
           if (loaded) return;
           loaded = true;
-          var s = document.createElement('script');
-          s.async = true;
-          s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ID;
-          document.head.appendChild(s);
-          // Google Tag Manager container, loaded in the same consent-gated step as gtag.js. The consent
-          // defaults above are already in dataLayer, so tags inside the container respect them.
+          // The consent defaults above are already in dataLayer, so tags inside the container respect them.
           window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
           var g = document.createElement('script');
           g.async = true;

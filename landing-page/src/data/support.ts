@@ -2,8 +2,8 @@
    FAQ and onboarding copy cannot drift apart. The promise is a business commitment,
    not something the product enforces. */
 export const SUPPORT_EMAIL = 'support@thegymflow.in';
-export const SUPPORT_PHONE_DISPLAY = '+91 93848 86895';
-export const SUPPORT_PHONE_HREF = '+919384886895';
+export const SUPPORT_PHONE_DISPLAY = '+91 95857 38766';
+export const SUPPORT_PHONE_HREF = '+919585738766';
 export const SUPPORT_PROMISE = 'Direct support from the person who builds GymFlow. We reply within 24 hours.';
 
 // A mailto link with the subject and body already filled in, so the visitor's mail app

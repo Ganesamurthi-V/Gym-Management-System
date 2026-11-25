@@ -2,10 +2,9 @@ import '../styles/home.css';
 
 /** Product facts only (no customer counts or ratings until there are real ones to show). */
 const HERO_FACTS = [
-  { value: '₹0', label: 'Per-message charge for WhatsApp reminders' },
+  { value: '₹0', label: 'Starting at / month' },
   { value: '100%', label: 'Automated renewal reminders on WhatsApp' },
-  { value: '1 upload', label: 'Move all your members in from Excel' },
-  { value: '0', label: 'Paper registers or notebooks needed' },
+  { value: '2 min', label: 'Setup time' },
 ] as const;
 
 /** A short strip of product facts between the hero and the film; its own section, not part of the hero. */

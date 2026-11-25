@@ -1107,7 +1107,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
       {
         heading: 'Support',
         blocks: [
-          { type: 'p', text: 'Direct support from the person who builds GymFlow. We reply within 24 hours, in English and Tamil. Write to [support@thegymflow.in](mailto:support@thegymflow.in) or message +91 93848 86895 on WhatsApp.' },
+          { type: 'p', text: 'Direct support from the person who builds GymFlow. We reply within 24 hours, in English and Tamil. Write to [support@thegymflow.in](mailto:support@thegymflow.in) or message +91 95857 38766 on WhatsApp.' },
         ],
       },
       {
@@ -2145,7 +2145,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
       {
         heading: 'Need help?',
         blocks: [
-          { type: 'p', text: 'Write to [support@thegymflow.in](mailto:support@thegymflow.in) or message +91 93848 86895 on WhatsApp. We reply within 24 hours. Please send:' },
+          { type: 'p', text: 'Write to [support@thegymflow.in](mailto:support@thegymflow.in) or message +91 95857 38766 on WhatsApp. We reply within 24 hours. Please send:' },
           {
             type: 'ul',
             items: [
@@ -2289,7 +2289,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
     icon: 'users',
     group: 'Guides',
     topLevel: true,
-    related: ['features', 'pricing', 'members'],
+    related: ['features', 'pricing', 'members', 'best-gym-management-software-india'],
     sections: [
       {
         heading: 'Who GymFlow is for',
@@ -2401,7 +2401,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
           {
             type: 'ul',
             items: [
-              'WhatsApp or phone: +91 93848 86895',
+              'WhatsApp or phone: +91 95857 38766',
               'Email: [support@thegymflow.in](mailto:support@thegymflow.in)',
               'Service status: [status.thegymflow.in](https://status.thegymflow.in) shows whether GymFlow is running normally and lists any issues we are working on.',
             ],
@@ -2598,6 +2598,191 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
           { type: 'p', text: `You can stay on the free plan at no cost. Add the ${formatINR(WHATSAPP_ADDON_PRICE)} a month WhatsApp add-on if you want automatic reminders.` },
           { type: 'h3', text: 'Does the yearly plan renew automatically?' },
           { type: 'p', text: 'No. Plans are paid by hand and never renew on their own.' },
+        ],
+      },
+    ],
+  },
+  /* Comparison guide. Every competitor fact comes from that vendor's own website, read 2026-11-24.
+     "Not stated" means the pages were silent, never that the tool lacks the feature. Re-check each
+     vendor before editing a figure here, and do not add a tool whose site cannot be read. GymFlow
+     claims below are limited to what the feature pages above already state. */
+  {
+    slug: 'best-gym-management-software-india',
+    title: 'Best Gym Management Software in India (2026): 11 Tools Compared',
+    description: 'An honest comparison of 11 gym management tools for Indian gyms: prices, WhatsApp, UPI, biometric, member apps and GST, from each vendor\'s own website.',
+    h1: 'Best gym management software in India (2026): 11 tools compared',
+    eyebrow: 'Guide',
+    intro: 'This guide compares 11 gym management tools that Indian gym owners can look at today, from India-built products to global ones. It is written by GymFlow, and GymFlow is one of the 11, so read it with that in mind. Every claim about another tool comes from that vendor\'s own website, and where a site said nothing we write "not stated" instead of guessing.',
+    breadcrumb: 'Best gym software in India',
+    cardTitle: 'Best gym software in India',
+    cardText: '11 gym management tools compared on price, WhatsApp, UPI, biometric and member apps.',
+    icon: 'book',
+    group: 'Guides',
+    topLevel: true,
+    related: ['gym-management-software-india', 'gym-software-vs-excel', 'gym-whatsapp-automation-guide', 'pricing', 'whatsapp'],
+    sections: [
+      {
+        heading: 'How we compared',
+        blocks: [
+          { type: 'ul', items: [
+            'Sources: each vendor\'s own website, read in November 2026. We did not use reviews, directories or third-party lists.',
+            '"Not stated" means the pages we read said nothing about it. It does not mean the tool lacks the feature. Ask the vendor.',
+            'Vendors change prices and plans often. Check each site before you decide.',
+            'GymFlow wrote this guide and is one of the tools. Its entry uses only what its own [feature pages](/features) already say.',
+            'We left out tools whose websites we could not read well enough to check.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Which one for whom',
+        blocks: [
+          { type: 'p', text: 'These are starting points, not rankings. Your own gym, budget and staff matter more.' },
+          { type: 'ul', items: [
+            '**A single Indian gym that wants rupee pricing and WhatsApp reminders:** GymCare, GymPilot and GymFlow all describe this on their sites.',
+            '**A very small gym that wants to try before paying:** GymPilot offers a 30-day trial, GymFlow a 14-day trial and a free plan for up to 50 members, and Gym360 a 30-day trial.',
+            '**Biometric door or attendance devices:** GymCare, GymOwl, Gym360 and GymFlow each mention biometric devices. GymPilot uses a rotating QR code instead.',
+            '**A class-based studio that needs bookings, or a chain with several branches:** look at the global tools below. GymFlow does not do class booking and is built for one location.',
+            '**GST invoices:** GymCare states GST invoices with a CGST and SGST split. GymFlow states that it does not create GST invoices.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Made for India',
+        blocks: [
+          { type: 'p', text: 'Three Indian tools and GymFlow, in alphabetical order. Each site is written for gyms in India.' },
+          { type: 'h3', text: 'GymCare' },
+          { type: 'p', text: 'GymCare (gymcare.co.in) is made by VisionUs in Indore. Facts below are per its website, November 2026.' },
+          { type: 'ul', items: [
+            'Price: billed yearly, excluding 18% GST. Starter is ₹6,000 a year for the gym admin panel with unlimited members. Pro is ₹18,000 a year and adds the trainer app and member app, for up to 250 active members; above that it says to talk to them. Extra branches are an add-on.',
+            'WhatsApp: renewal reminders and invoices are free on both plans. Campaigns need a WhatsApp CRM add-on, price not stated.',
+            'Payments: UPI and QR through Razorpay payment links. GST invoices with CGST and SGST split.',
+            'Biometric: blocks expired members on eSSL devices in cloud mode.',
+            'Member app: native app on iOS and Android, on Pro. Diet and workout plans reach members on Pro.',
+            'Migration: its team moves your Excel data for you, not self-serve. CSV and Excel export is stated.',
+            'Trial: free trial not stated. A free 15-minute live demo is offered. It says it serves 50+ gyms across India.',
+          ] },
+          { type: 'h3', text: 'GymFlow' },
+          { type: 'p', text: 'GymFlow (thegymflow.in) is the tool that wrote this guide. Facts below are from its own [feature pages](/features).' },
+          { type: 'ul', items: [
+            `Price: ${formatINR(MONTHLY.price)} a month or ${formatINR(YEARLY.price)} a year, with unlimited members and unlimited WhatsApp messages. No GST is added. There is also a free forever plan for up to ${FREE_MEMBER_LIMIT} members, which has no member app and needs the ${formatINR(WHATSAPP_ADDON_PRICE)} a month add-on for WhatsApp. 14-day free trial, no credit card. See [pricing](/pricing).`,
+            'WhatsApp: welcome, renewal, expiry, payment due and birthday messages go out automatically from GymFlow\'s own number, using Meta-approved templates whose wording you cannot edit. See [WhatsApp reminders](/whatsapp).',
+            'Payments: records cash, UPI and card, and can show your own UPI QR code to collect a fee. It records payments and does not collect them, and it does not create GST invoices.',
+            'Attendance: a front-desk kiosk, and fingerprint or face devices that support ADMS push. See [biometric attendance setup](/biometric-attendance-setup).',
+            'Member app: opens from a WhatsApp link and installs to the home screen, with a digital card, assigned workout programs, streaks, leaderboards and rewards. See [member app](/member-app).',
+            'Import: Excel or CSV, self-serve, up to 500 members per import. Export to Excel is included.',
+            'Not a fit if you need class booking, or several branches. It is built for one location.',
+          ] },
+          { type: 'h3', text: 'GymOwl' },
+          { type: 'p', text: 'GymOwl (gymowl.in) is made by Riziliant Technologies in Noida. Facts below are per its website, November 2026.' },
+          { type: 'ul', items: [
+            'Price: annual plans shown on its pricing page; check the site for the current figure. The Established Businesses tier is "contact us".',
+            'Trial: a free trial is offered, length not stated. A 30-minute demo is offered.',
+            'WhatsApp: a WhatsApp section exists, but the detail is not stated.',
+            'Biometric: biometric device and BMI machine integration are listed.',
+            'Member app: a native gym app for iOS and Android with workout and diet plans. Staff, payroll and PT commission modules are listed.',
+            'UPI, GST, Excel import and gamification: not stated. It says it serves 500+ gyms worldwide.',
+          ] },
+          { type: 'h3', text: 'GymPilot' },
+          { type: 'p', text: 'GymPilot (thegympilot.com) is made by Opryon Labs. Facts below are per its website, November 2026.' },
+          { type: 'ul', items: [
+            'Price: Starter is ₹300 a month for up to 120 active members and 2 staff accounts. Pro is ₹699 a month with unlimited members and staff. A yearly toggle says "save 17%"; yearly prices are not stated.',
+            'Trial: 30 days on Pro features, no card. After it ends the dashboard goes read-only and your data is kept.',
+            'WhatsApp: receipts, renewal reminders and welcome messages are included in every plan. Offers and holiday notices use prepaid credit.',
+            'Payments: tracks UPI, cash and card. Members paying by QR is not stated. GST invoices not stated.',
+            'Attendance: no biometric. Attendance uses a QR code that changes every 30 seconds.',
+            'Member app: runs in the browser and can be added to the home screen, with login by phone number. CSV import from Excel or Google Sheets. A staff portal with permissions.',
+            'Gamification and workout or diet plans: not stated. It says it serves 100+ gyms and yoga studios.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Global tools',
+        blocks: [
+          { type: 'p', text: 'These are built mainly for gyms and studios abroad and price in US dollars. None of them states India, rupees, UPI or GST on the pages we read, except where noted. They can still be right for a studio that needs class booking or several locations.' },
+          { type: 'h3', text: 'Fitnessforce' },
+          { type: 'p', text: 'Fitnessforce (fitnessforce.com) is often listed in Indian directories, but its own site does not describe Indian pricing or payments. Per its website, November 2026, it has joined Daxko and names clients such as Anytime Fitness and UFC.' },
+          { type: 'ul', items: [
+            'Price: not stated, as its pricing page did not load. A free demo and onboarding session are offered.',
+            'Messaging: two-way SMS, email and WhatsApp are listed, cost not stated.',
+            'Apps: member apps and a staff app are listed.',
+            'UPI, biometric, GST, Excel import and gamification: not stated. It says it serves 2000+ fitness entrepreneurs.',
+          ] },
+          { type: 'h3', text: 'Glofox' },
+          { type: 'p', text: 'Glofox (glofox.com), per its website, November 2026: quote only, with no prices shown. It lists a branded app and multi-location support, and offers a free demo. WhatsApp, UPI, rupee pricing and GST are not stated.' },
+          { type: 'h3', text: 'Gym360' },
+          { type: 'p', text: 'Gym360 (gym360.io), per its website, November 2026.' },
+          { type: 'ul', items: [
+            'Price: US dollars per site per month, billed yearly. Lite is $20, Pro is $50, Elite is custom. 30-day free trial, no card.',
+            'Reminders go over WhatsApp and email, cost not stated.',
+            'Biometric: works with eSSL and Hikvision devices. Access gate integration is an add-on on Lite.',
+            'A branded member app and the workout and diet manager are on Elite only.',
+            'UPI and GST: not stated. It says it serves 300+ facilities in 5+ countries.',
+          ] },
+          { type: 'h3', text: 'Gymmaster' },
+          { type: 'p', text: 'Gymmaster (gymmaster.com) is made by Treshna in New Zealand. Per its website, November 2026:' },
+          { type: 'ul', items: [
+            'Price: US dollars per site per month, excluding tax, by member count. Foundation is $89 for up to 100 members ($129 with 24/7 door access). Advanced is $129 for up to 400 ($169). Professional is $209 for up to 1,300 ($249). Enterprise is by quote. 10% off for yearly payment.',
+            'A 60-day money-back guarantee and no lock-in contracts. A member app with workouts and bookings, and a library of 220+ exercises.',
+            'Support is based in Australia and New Zealand. WhatsApp, UPI and GST are not stated. Door access hardware is offered; biometric is not stated.',
+          ] },
+          { type: 'h3', text: 'Mindbody' },
+          { type: 'p', text: 'Mindbody (mindbodyonline.com), per its website, November 2026:' },
+          { type: 'ul', items: [
+            'Price: US dollars per location per month. The headline says from $99, its FAQ says from $79 (North America and Asia), and other tiers are by quote.',
+            'No onboarding fee, but data transfer fees may apply. Payments run on Stripe, with a fixed fee of $0.10 to $0.30 per transaction.',
+            'A shared marketplace app is included and a branded app is an add-on. Unlimited staff users.',
+            'WhatsApp, UPI, rupee pricing and GST: not stated.',
+          ] },
+          { type: 'h3', text: 'PushPress' },
+          { type: 'p', text: 'PushPress (pushpress.com) says it is built for class-based independent gyms and not for big-box chains. Per its website, November 2026:' },
+          { type: 'ul', items: [
+            'Price: US dollars per month. Core Free is $0, Core Pro $159, Core Max $229, Grow $329. Card processing is 4.99% + $0.30 on Free and about 2.75% to 2.89% + $0.30 on paid plans. Month to month. International pricing is "contact sales".',
+            'A member app is included on the free core plan, and a branded app is a $97 a month add-on.',
+            'WhatsApp, UPI, GST and biometric: not stated.',
+          ] },
+          { type: 'h3', text: 'Zen Planner' },
+          { type: 'p', text: 'Zen Planner (zenplanner.com), per its website, November 2026:' },
+          { type: 'ul', items: [
+            'Price: US dollars per month by active members. Studio is $99, Essentials $198, Ultimate $348. A branded mobile app is a $99 a month add-on. Month to month. Payment processing fees "may apply". Free trial not stated.',
+            'Gamification: milestone recognition is stated; leaderboards are not.',
+            'WhatsApp, UPI, GST and biometric: not stated.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Not to be confused with gymflow.io',
+        blocks: [
+          { type: 'p', text: 'A separate product with a similar name, gymflow.io, prices in US dollars with a single plan of $159 a month. It has no relation to GymFlow at thegymflow.in. Check the domain before you sign up for either.' },
+        ],
+      },
+      {
+        heading: 'Feature checklist: what each vendor states',
+        blocks: [
+          { type: 'p', text: 'Each line lists the tools that state the feature on their own site. A tool missing from a line has not stated it on its website, which is different from not having it.' },
+          { type: 'ul', items: [
+            '**WhatsApp:** GymCare, GymFlow, GymPilot, GymOwl (section exists, detail not stated), Fitnessforce and Gym360.',
+            '**UPI:** GymCare (through Razorpay payment links), GymFlow (your own QR code) and GymPilot (payments tracked as UPI).',
+            '**Biometric devices:** GymCare, GymFlow, GymOwl and Gym360. GymPilot states a rotating QR code instead. Gymmaster states door access hardware.',
+            '**Member app:** every tool here states one. GymPilot and GymFlow run in the browser and install to the home screen; GymCare and GymOwl state native apps. On GymCare, Gym360, Zen Planner and PushPress some app features sit on higher plans or add-ons, and GymFlow has no member app on its free plan.',
+            '**Gamification:** GymFlow states streaks, leaderboards and rewards. Zen Planner states milestone recognition only. The other tools do not state gamification or leaderboards on their websites.',
+            '**Excel or CSV import you do yourself:** GymFlow and GymPilot. GymCare states that its team does the migration.',
+            '**GST invoices:** GymCare states them. GymFlow states that it does not create them. The other tools do not state GST on their websites.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Which is the cheapest gym software in India?' },
+          { type: 'p', text: `On the prices stated on their sites, GymFlow has a free plan for up to ${FREE_MEMBER_LIMIT} members, GymPilot starts at ₹300 a month and GymCare at ₹6,000 a year before GST. Plans differ in what they include, so compare the features you need, not only the headline price.` },
+          { type: 'h3', text: 'Do I need software that supports UPI?' },
+          { type: 'p', text: 'Most members in India pay by UPI, so a tool that records UPI payments is useful. Of the tools here, GymCare, GymFlow and GymPilot state UPI on their websites.' },
+          { type: 'h3', text: 'Can I use a global tool in India?' },
+          { type: 'p', text: 'Possibly. The global tools here price in US dollars and do not state India, UPI or GST on the pages we read. Ask each vendor about rupee billing, local payments, WhatsApp and support hours before you commit.' },
+          { type: 'h3', text: 'Is this comparison neutral?' },
+          { type: 'p', text: 'It is written by GymFlow, which is one of the tools, so we kept every claim to what a vendor states on its own site and marked gaps as "not stated". Vendor sites change, so verify before you buy. If something here is out of date, write to [support@thegymflow.in](mailto:support@thegymflow.in).' },
+          { type: 'h3', text: 'Is a spreadsheet enough instead?' },
+          { type: 'p', text: 'For a very small gym, sometimes. See [gym software vs Excel](/gym-software-vs-excel) for when it stops working.' },
         ],
       },
     ],

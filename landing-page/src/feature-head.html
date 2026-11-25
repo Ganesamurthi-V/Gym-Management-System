@@ -159,7 +159,7 @@
     -->
     <script>
       (function () {
-        if (!/(^|\.)gymflow\.sbs$/.test(location.hostname)) return;
+        if (!/^(www\.)?thegymflow\.in$/.test(location.hostname)) return;
         var ID = 'G-X851XRNHBD';
         window.dataLayer = window.dataLayer || [];
         function gtag() { dataLayer.push(arguments); }
@@ -187,6 +187,13 @@
           s.async = true;
           s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ID;
           document.head.appendChild(s);
+          // Google Tag Manager container, loaded in the same consent-gated step as gtag.js. The consent
+          // defaults above are already in dataLayer, so tags inside the container respect them.
+          window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+          var g = document.createElement('script');
+          g.async = true;
+          g.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-PCHFLRF2';
+          document.head.appendChild(g);
         };
         if (allowed) window.gfLoadGtag();
       })();

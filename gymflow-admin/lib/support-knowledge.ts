@@ -32,7 +32,7 @@ IMPORTING MEMBERS: upload a CSV or Excel file; GymFlow matches the column headin
 
 DATA: each gym's records are isolated and reachable only from that gym's own account. Encrypted in transit, backed up regularly, never shared with other gyms or sold.
 
-SUPPORT: WhatsApp, phone and email, with priority support included in the plan. Email support@thegymflow.in. Phone and WhatsApp +91 93848 86895.
+SUPPORT: WhatsApp, phone and email, with priority support included in the plan. Email support@thegymflow.in. Phone and WhatsApp +91 95857 38766.
 
 NOT OFFERED (never claim these): no free plan other than the free forever plan described above, no public API or marketplace, no third-party integration catalogue, no multi-location or franchise tooling, no hardware sold or required (no turnstiles, biometric readers or scanners). Do not state customer counts, ratings, uptime figures, discounts, refunds, or delivery dates.
 `.trim()

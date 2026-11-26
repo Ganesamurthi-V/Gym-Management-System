@@ -115,16 +115,6 @@ export default async function ProfilePage() {
                 </section>
               )}
               <div className="flex flex-wrap gap-2">
-                <Pressable className="flex-1">
-                  <Link href="/m/membership" className={`${actionLink} bg-surface-secondary text-slate-800`}>
-                    Details
-                  </Link>
-                </Pressable>
-                <Pressable className="flex-1">
-                  <Link href="/m/membership/renew" className={`${actionLink} bg-emphasis text-emphasis-fg`}>
-                    Renew
-                  </Link>
-                </Pressable>
                 {member.pending_amount > 0 && (
                   <Pressable className="w-full">
                     <Link href="/m/membership/pay-due" className={`${actionLink} w-full bg-red-600 text-white`}>

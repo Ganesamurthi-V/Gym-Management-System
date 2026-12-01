@@ -12,6 +12,8 @@ export type PushKind =
   | 'miss_you'
   | 'weekly_quote'
   | 'streak_risk'
+  | 'motivation'
+  | 'leaderboard'
 
 /** Always sent. Everything else shares the daily/weekly cap in lib/push/cap.ts. */
 export const ESSENTIAL_PUSH_KINDS: readonly PushKind[] = ['notice', 'payment_decision']
@@ -27,6 +29,8 @@ export const PUSH_PRIORITY: Record<PushKind, number> = {
   weigh_in: 3,
   miss_you: 4,
   weekly_quote: 5,
+  leaderboard: 5,
+  motivation: 6,
 }
 
 /** How long the push service may hold an undelivered message for an offline phone. */
@@ -40,11 +44,14 @@ export const PUSH_TTL_SECONDS: Record<PushKind, number> = {
   miss_you: 6 * 3600,
   weekly_quote: 6 * 3600,
   streak_risk: 3 * 3600,
+  motivation: 3 * 3600,
+  leaderboard: 3 * 3600,
 }
 
 export const PUSH_LIMITS = {
-  perDay: 1,
-  perWeek: 4,
+  /** One per scheduled slot (lib/push/rules.ts). */
+  perDay: 5,
+  perWeek: 35,
   /** IST hours (inclusive start, exclusive end) in which non-essential pushes may go out. */
   quietStartHour: 21,
   quietEndHour: 7,

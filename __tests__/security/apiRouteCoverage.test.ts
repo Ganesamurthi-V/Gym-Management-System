@@ -26,7 +26,7 @@ const EXCEPTIONS: Record<string, string> = {
   'devices/punches/route.ts': 'ADMS_INGEST_SECRET bearer (timingSafeSecretEqual), no user session',
   'devices/commands/next/route.ts': 'ADMS_INGEST_SECRET bearer (authenticateDeviceRequest), no user session',
   'devices/commands/ack/route.ts': 'ADMS_INGEST_SECRET bearer (authenticateDeviceRequest), no user session',
-  'cron/push-evening/route.ts': 'CRON_SECRET (isAuthorized)',
+  'cron/push/[slot]/route.ts': 'CRON_SECRET (isAuthorized)',
   'webhook/route.ts': 'provider signature (x-hub-signature-256)',
   'health/route.ts': 'health',
   'health/watchdog/route.ts': 'health',

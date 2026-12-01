@@ -45,7 +45,7 @@ npx web-push generate-vapid-keys
 | `CRON_SECRET` | Accepted as the `x-cron-secret` header. |
 | `NEXT_PUBLIC_APP_URL` | Base URL QStash calls back. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Dedupe and the anti-spam cap. |
-| `PUSH_EVENING_ENABLED` | Set to `true` to turn on the evening streak nudge. Off by default. |
+| `PUSH_EVENING_ENABLED` | Set to `true` to turn on all five daily scheduled pushes (the name predates the other four). Off by default. Event pushes (notices, payment decisions) do not depend on it. |
 
 The first three are all required. If any is missing, `isPushConfigured()` is false and everything is a no-op.
 
@@ -54,38 +54,37 @@ Production runs on AWS with SST (`infra/sst.config.ts`). The public values and `
 ## Anti-spam
 
 - Essential kinds (`notice`, `payment_decision`) always go out.
-- All other kinds share a limit of 1 per day and 4 per week per member, by priority. They only go out between 07:00 and 21:00 IST.
+- All other kinds share a limit of 5 per day and 35 per week per member, by priority. They only go out between 07:00 and 21:00 IST.
 - Before publishing, call `pickPushesForDay(candidates, history, now)` with `readPushHistory`.
 - `sendPushToMembers` calls `recordPush` after a successful non-essential send.
 
 ## Scheduled pushes
 
-**Daily** (`daily.ts` `runDailyPushStep`, rules in `rules.ts`)
+Every subscribed member with an active membership (latest `end_date` today or later, IST) gets one push per slot, five a day. The route is `POST /api/cron/push/{slot}`, the orchestration is `runPushSlot` in `daily.ts` and the choice is the pure `candidateFor` in `rules.ts`.
 
-- It is the last step of `runDailyWhatsAppAutomation()`, so it runs with the 09:00 IST WhatsApp cron. It only runs when `isPushConfigured()`.
-- Failures are logged and never affect the WhatsApp run.
-- For each gym that has subscribers it builds these kinds:
-  - `expiring`: 3 and 1 day before the latest `end_date`.
-  - `weigh_in` and `measurements`.
-  - `goal`: 7 days before the target date, or when the target weight is reached.
-  - `miss_you`: last attendance 3 or more days ago, once per 5-day bucket. Attendance is read 45 days back. A member who never attended is skipped.
-  - `weekly_quote`: on Mondays IST.
-- Members who opened the app today (`members.last_portal_login`) are skipped.
-- Then `pickPushesForDay` applies the cap. It publishes one job per (kind, ref, body), with at most 100 members each (`ID_CHUNK` in `daily.ts`).
+| Slot | IST | UTC cron | Push, first match wins |
+|------|-----|----------|------------------------|
+| `morning` | 08:00 | `30 2 * * *` | `expiring` (3 or 1 days left, `/m/membership/renew`); Mondays `weekly_quote`; else `motivation` (`/m/home`) |
+| `body` | 11:00 | `30 5 * * *` | `measurements` due; `weigh_in` due; else a general progress nudge sent as `measurements` (`/m/progress/body`) |
+| `goal` | 14:00 | `30 8 * * *` | `goal`: target weight reached, or 7 days before the target date, else a general nudge (`/m/progress/body`) |
+| `leaderboard` | 17:00 | `30 11 * * *` | `leaderboard` (`/m/leaderboard`); members with `show_on_leaderboard = false` get `motivation` (`/m/home`) |
+| `evening` | 20:00 | `30 14 * * *` | `streak_risk`; `miss_you` (last attendance 3 or more days ago); else evening `motivation` (`/m/attendance`) |
+
+- The routes do nothing unless `PUSH_EVENING_ENABLED=true`. An unknown slot is a 404.
+- A slot only sends from its time to 90 minutes later (the evening one stops at 20:59, before the quiet hours).
+- The body and goal slots send the general nudge when the member has no body profile or already logged today. Attendance is read 45 days back, so a longer absence (like never attending) gets evening `motivation`.
+- `ref` is `{date}-{slot}`, with a suffix where one slot and kind has more than one text (`-d3`, `-d1`, `-general`, `-reached`, `-near`). Two different bodies must never share kind and `ref` within a gym, because QStash would drop the second job as a duplicate. So copy rotates by day, the same for all members.
+- The notification `tag` is the `ref`, so a later push does not replace an unread earlier one.
+- One job per (kind, ref, body), with at most 200 members each (`PUSH_JOB_MEMBER_CHUNK` in `rules.ts`).
 - If `readPushHistory` returns null (no Redis), nothing is sent.
-
-**Evening streak nudge** (`POST /api/cron/push-evening`)
-
-- Off unless `PUSH_EVENING_ENABLED=true`. It only runs between 17:00 and 20:30 IST.
-- It uses the SQL function `members_streak_at_risk(gym_id)` (service role only). Run the migration `supabase/migrations/20261030140000_streak_at_risk.sql` in the Supabase SQL editor first.
-- It mirrors the streak rules of `get_member_gamification()` and `lib/gamification/streak.ts`. Change them together.
-- The QStash schedule is created by `infra/set-qstash-schedules.sh` (not by app code). It is `30 13 * * *` UTC, which is 19:00 IST, with the `x-cron-secret` header. The route also accepts a valid `upstash-signature`.
+- The evening slot uses the SQL function `members_streak_at_risk(gym_id)` (service role only). Run the migration `supabase/migrations/20261030140000_streak_at_risk.sql` in the Supabase SQL editor first. It mirrors the streak rules of `get_member_gamification()` and `lib/gamification/streak.ts`. Change them together.
+- The five QStash schedules are created by `infra/set-qstash-schedules.sh` (not by app code), with the `x-cron-secret` header. The route also accepts a valid `upstash-signature`.
 
 ## Adding an event kind
 
 1. Add the kind to `PushKind`, `PUSH_PRIORITY` and `PUSH_TTL_SECONDS` in `types/push.ts`. Add it to `ESSENTIAL_PUSH_KINDS` only if it must bypass the cap.
 2. Add the kind to the enum in `app/api/push/send/route.ts`.
-3. Add copy to `PUSH_COPY` in `payload.ts`. Keep it short and positive, with no emojis, amounts or weights (lock screens are public).
+3. Add copy to `PUSH_COPY` in `payload.ts`. Keep it short and positive, with one or two emojis and no amounts or weights (lock screens are public).
 4. At the trigger, call `publishPushJob({ gymId, kind, ref, memberIds?, body, url })`. Use a `ref` that stays the same for the event, because it is the dedupe key. The `url` must start with `/m/`.
 5. Add a test in `__tests__/push/`.
 
@@ -104,4 +103,4 @@ npx vitest run __tests__/push/
 - **SSRF defence.** The endpoint is re-checked with `isAllowedPushEndpoint` before every send. A stored endpoint that fails is deleted.
 - **Redis down.** The dedupe fails open (the notification `tag` replaces a duplicate on the phone). `readPushHistory` returns `null`, and callers must then skip non-essential kinds.
 - **Plan gate.** Only members the plan allows get pushes: the gym is writable, the plan includes the member app, and on a trial only the first `PLAN_MEMBER_LIMIT` members (same rule as `member_app_allowed()`).
-- **Do not add a new cron for push.** New scheduled work belongs in the daily step above.
+- **Do not add a Vercel cron for push.** Scheduled pushes run from the QStash schedules above.

@@ -266,14 +266,18 @@ Start with [lib/whatsapp/README.md](lib/whatsapp/README.md). The template defini
 
 ## 8. Schedule the daily jobs
 
-Three routes need to run once a day. Each one is protected by `CRON_SECRET`: send it in the
+These routes need to run once a day. Each one is protected by `CRON_SECRET`: send it in the
 `x-cron-secret` header.
 
 | Time (UTC) | Route | What it does |
 |------------|-------|--------------|
 | 03:30 (09:00 IST) | `/api/cron/whatsapp` | Scheduled WhatsApp reminders |
 | 00:00 | `/api/cron/subscription` | Expires lapsed trials and subscriptions |
-| 13:30 (19:00 IST) | `/api/cron/push-evening` | Evening member push nudge. Off unless `PUSH_EVENING_ENABLED=true` |
+| 02:30 (08:00 IST) | `/api/cron/push/morning` | Member push, morning. All five push routes are off unless `PUSH_EVENING_ENABLED=true` |
+| 05:30 (11:00 IST) | `/api/cron/push/body` | Member push, body progress |
+| 08:30 (14:00 IST) | `/api/cron/push/goal` | Member push, goal |
+| 11:30 (17:00 IST) | `/api/cron/push/leaderboard` | Member push, leaderboard |
+| 14:30 (20:00 IST) | `/api/cron/push/evening` | Member push, evening |
 
 Pick one way to run them:
 

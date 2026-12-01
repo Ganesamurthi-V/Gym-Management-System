@@ -16,7 +16,7 @@ export const maxDuration = 60 // above the 40 s send budget plus the re-publish
 const uuid = z.string().uuid()
 const jobSchema = z.object({
   gymId: uuid,
-  kind: z.enum(['notice', 'payment_decision', 'expiring', 'weigh_in', 'measurements', 'goal', 'miss_you', 'weekly_quote', 'streak_risk']),
+  kind: z.enum(['notice', 'payment_decision', 'expiring', 'weigh_in', 'measurements', 'goal', 'miss_you', 'weekly_quote', 'streak_risk', 'motivation', 'leaderboard']),
   ref: z.string().min(1).max(200),
   memberIds: z.array(uuid).max(5000).optional(),
   body: z.string().min(1).max(500),

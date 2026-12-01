@@ -226,7 +226,7 @@ function Modal({ title, onClose, busy, children }: { title: string; onClose: () 
   useEffect(() => setMounted(true), [])
   if (!mounted) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-900/60 p-4" onClick={() => { if (!busy) onClose() }}>
+    <div className="modal-overlay fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-900/60 p-4" onClick={() => { if (!busy) onClose() }}>
       <div className="w-full max-w-md rounded-2xl bg-surface-card border border-surface-border p-5 space-y-4" onClick={e => e.stopPropagation()}>
         <h2 className="text-base font-bold text-slate-900">{title}</h2>
         {children}
@@ -383,7 +383,7 @@ function ProofOverlay({ url, onClose }: { url: string; onClose: () => void }) {
   useEffect(() => setMounted(true), [])
   if (!mounted) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/90 p-4" onClick={onClose}>
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/90 p-4" onClick={onClose}>
       <button onClick={onClose} aria-label="Close" className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 text-white flex items-center justify-center">
         <X className="w-5 h-5" />
       </button>

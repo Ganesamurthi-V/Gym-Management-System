@@ -1406,7 +1406,7 @@ export default function ImportPage() {
       {/* Plan reminder: a centred popup over a blurred page, portalled so AppShell does not clip it. */}
       {planTip === 'shown' && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 p-4 backdrop-blur-sm"
+          className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 p-4 backdrop-blur-sm"
           onClick={() => setPlanTip('hidden')}
         >
           <div

@@ -537,7 +537,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }
   const qrModal = qrOpen && step === 2 && typeof document !== 'undefined' ? createPortal(
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-md"
+      className="modal-overlay fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-md"
       onClick={modalStep === 'upload' ? undefined : closeModal}
     >
       <div

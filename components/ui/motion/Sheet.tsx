@@ -28,7 +28,16 @@ export function Sheet({
               {description ?? title}
             </Drawer.Description>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[calc(var(--pwa-safe-bottom,0px)+1.25rem)]">{children}</div>
+          <div
+            className="min-h-0 flex-1 overflow-y-auto px-5 pb-[calc(var(--pwa-safe-bottom,0px)+1.25rem)]"
+            // vaul captures the pointer on whatever is pressed, to track a swipe. On a form field that swallows
+            // the click meant for the browser's own control: the date picker's calendar icon never opened.
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest('input, textarea, select')) e.stopPropagation()
+            }}
+          >
+            {children}
+          </div>
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

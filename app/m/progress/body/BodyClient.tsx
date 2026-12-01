@@ -1,26 +1,30 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, Dumbbell, Flag, Flame, HeartPulse, MoveVertical,
+  Plus, Ruler, Scale, SlidersHorizontal, Target, Trash2, TrendingUp, Utensils, type LucideIcon,
+} from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { WeightChart } from '@/components/member/WeightChart'
-import { dayNumber, fmtNum, longDate, mediumDate, shortDate } from '@/lib/progress/chart'
+import { dayNumber, fmtNum, longDate, mediumDate } from '@/lib/progress/chart'
 import {
   BMI_WARNING_TEXT, NOT_MEDICAL_TEXT, TARGET_MAX_DAYS, addDaysIso, adviceFor, buildPlan, buildStructuredPlan, planMessage,
   verdictTone,
 } from '@/lib/progress/plan'
 import { bmi, bmiCategory, buildReport, measurementsDue, weighInDue, type Tone } from '@/lib/progress/report'
 import { cn } from '@/lib/utils'
-import { CountUp, FadeIn, Sheet, Stagger, StaggerItem } from '@/components/ui/motion'
+import { FadeIn, Sheet, Stagger, StaggerItem } from '@/components/ui/motion'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import type { BodyGoal, BodyLog, BodyProfile } from '@/types/progress'
 
-const GOALS: { value: BodyGoal; label: string }[] = [
-  { value: 'lose_fat', label: 'Lose fat' },
-  { value: 'build_muscle', label: 'Build muscle' },
-  { value: 'gain_weight', label: 'Gain weight' },
-  { value: 'stay_fit', label: 'Stay fit' },
+const GOALS: { value: BodyGoal; label: string; icon: LucideIcon; about: string }[] = [
+  { value: 'lose_fat', label: 'Lose fat', icon: Flame, about: 'Burn fat and feel lighter' },
+  { value: 'build_muscle', label: 'Build muscle', icon: Dumbbell, about: 'Get stronger and add size' },
+  { value: 'gain_weight', label: 'Gain weight', icon: TrendingUp, about: 'Put on healthy weight' },
+  { value: 'stay_fit', label: 'Stay fit', icon: HeartPulse, about: 'Keep your body active' },
 ]
 
 const TAPE = [
@@ -94,7 +98,40 @@ function TapeFields({ value, onChange }: { value: Tape; onChange: (key: TapeKey,
   )
 }
 
-function GoalPicker({ value, onChange }: { value: BodyGoal | null; onChange: (g: BodyGoal) => void }) {
+/** `large` is the first-time setup's full-width rows; the edit sheet keeps the compact pills. */
+function GoalPicker({ value, onChange, large }: { value: BodyGoal | null; onChange: (g: BodyGoal) => void; large?: boolean }) {
+  if (large) {
+    return (
+      <div role="radiogroup" aria-label="Goal" className="space-y-3">
+        {GOALS.map(({ value: goal, label, icon: Icon, about }) => {
+          const selected = value === goal
+          return (
+            <button
+              key={goal} type="button" role="radio" aria-checked={selected} onClick={() => onChange(goal)}
+              className={cn(
+                'flex min-h-[72px] w-full items-center gap-3 rounded-3xl border p-3 text-left transition active:scale-[0.98]',
+                selected ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-500' : 'border-surface-border bg-surface-secondary',
+              )}
+            >
+              <span
+                className={cn(
+                  'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition-colors',
+                  selected ? 'bg-brand-500 text-white' : 'bg-surface-card text-brand-600',
+                )}
+              >
+                <Icon aria-hidden="true" className="h-6 w-6" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-bold text-slate-900">{label}</span>
+                <span className="block text-xs text-slate-500">{about}</span>
+              </span>
+              <Check aria-hidden="true" className={cn('h-5 w-5 shrink-0 text-brand-600 transition-opacity', !selected && 'opacity-0')} />
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   return (
     <div role="radiogroup" aria-label="Goal" className="grid grid-cols-2 gap-2">
       {GOALS.map((g) => (
@@ -169,12 +206,39 @@ function TargetFields(props: {
           </button>
         ))}
       </div>
-      {plan && (
-        <p className={cn('text-sm font-semibold', VERDICT_CLASS[verdictTone(plan.verdict)])}>
-          {planMessage(plan, goal)}
-          {plan.bmiWarning && <span className="mt-1 block text-amber-600">{BMI_WARNING_TEXT}</span>}
-        </p>
-      )}
+      <PlanNote
+        message={plan ? planMessage(plan, goal) : ''}
+        tone={plan ? VERDICT_CLASS[verdictTone(plan.verdict)] : ''}
+        warning={plan?.bmiWarning ?? false}
+      />
+    </div>
+  )
+}
+
+/** The live plan check. Waits for a pause in typing, so half-typed numbers do not flash, then cross-fades. */
+function PlanNote({ message, tone, warning }: { message: string; tone: string; warning: boolean }) {
+  const [shown, setShown] = useState({ message, tone, warning })
+  useEffect(() => {
+    const id = setTimeout(() => setShown({ message, tone, warning }), 350)
+    return () => clearTimeout(id)
+  }, [message, tone, warning])
+
+  return (
+    // Two lines are reserved so the buttons below do not jump when the message appears.
+    <div aria-live="polite" className="min-h-[2.5rem]">
+      <AnimatePresence mode="wait" initial={false}>
+        {shown.message && (
+          <motion.p
+            key={shown.message}
+            initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className={cn('text-sm font-semibold', shown.tone)}
+          >
+            {shown.message}
+            {shown.warning && <span className="mt-1 block text-amber-600">{BMI_WARNING_TEXT}</span>}
+          </motion.p>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -188,7 +252,40 @@ function targetBody(goal: BodyGoal, weight: string, days: string, today: string)
   return { fields: { target_weight_kg: Number(weight), target_date: addDaysIso(today, n) } }
 }
 
-/** The first-time form: height, goal, weight and tape measurements, saved once as the baseline. */
+type BaselineStep = 'height' | 'goal' | 'weight' | 'target' | TapeKey
+
+/** One question per screen. "Stay fit" has no target to ask about. */
+function baselineSteps(goal: BodyGoal | null): BaselineStep[] {
+  return ['height', 'goal', 'weight', ...(goal === 'stay_fit' ? [] : ['target' as const]), ...TAPE.map((t) => t.key)]
+}
+
+const STEP_TITLE = {
+  height: 'How tall are you?',
+  goal: 'What is your goal?',
+  weight: 'What do you weigh today?',
+  target: 'Set a target',
+} as const
+
+const STEP_ICON = { height: MoveVertical, goal: Target, weight: Scale, target: Flag } as const
+
+const bigInput = cn(numberInput, 'h-16 text-center text-3xl font-black')
+
+/** The large ringed icon that anchors each setup screen. Compact where the screen has a lot to fit. */
+function SetupArt({ icon: Icon, compact }: { icon: LucideIcon; compact?: boolean }) {
+  return (
+    <div aria-hidden="true" className={cn('mx-auto flex items-center justify-center rounded-full bg-brand-50/60', compact ? 'h-24 w-24' : 'h-44 w-44')}>
+      <div className={cn('flex items-center justify-center rounded-full bg-brand-50', compact ? 'h-[4.5rem] w-[4.5rem]' : 'h-32 w-32')}>
+        <div className={cn('flex items-center justify-center rounded-full bg-brand-500 text-white', compact ? 'h-12 w-12' : 'h-20 w-20')}>
+          <Icon className={compact ? 'h-6 w-6' : 'h-10 w-10'} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const outside = (v: string, min: number, max: number) => v.trim() === '' || !(Number(v) >= min && Number(v) <= max)
+
+/** First-time setup: a Start button, then one question at a time, saved once as the baseline. */
 function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; today: string; onSaved: () => void }) {
   const [height, setHeight] = useState(profile ? String(profile.heightCm) : '')
   const [goal, setGoal] = useState<BodyGoal | null>(profile?.goal ?? null)
@@ -196,26 +293,64 @@ function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; to
   const [targetWeight, setTargetWeight] = useState('')
   const [targetDays, setTargetDays] = useState('')
   const [tape, setTape] = useState<Tape>(EMPTY_TAPE)
+  const [index, setIndex] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
+  if (index == null) {
+    return (
+      <section className="flex flex-1 flex-col text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-6">
+          <SetupArt icon={Dumbbell} />
+          <div>
+            <h2 className="text-2xl font-black tracking-tight text-slate-900">Track your progress</h2>
+            <p className="mt-2 text-sm text-slate-500">Answer a few quick questions to save your starting point.</p>
+          </div>
+        </div>
+        <button type="button" onClick={() => setIndex(0)} className="btn-primary min-h-[52px] w-full rounded-full text-base">
+          Start
+        </button>
+      </section>
+    )
+  }
+
+  const steps = baselineSteps(goal)
+  const step = steps[index]
+  const tapeStep = TAPE.find((t) => t.key === step)
+  const isLast = index === steps.length - 1
+  const empty = tapeStep
+    ? tape[tapeStep.key].trim() === ''
+    : step === 'target' && targetWeight.trim() === '' && targetDays.trim() === ''
+
+  /** Checked per step so a mistake shows on the screen that caused it, not after the last question. */
+  function stepError(): string | null {
+    if (step === 'height') return outside(height, 100, 230) ? 'Enter a height from 100 to 230 cm.' : null
+    if (step === 'goal') return goal ? null : 'Choose a goal.'
+    if (step === 'weight') return outside(weight, 20, 300) ? 'Enter a weight from 20 to 300 kg.' : null
+    if (empty) return null
+    if (tapeStep) return outside(tape[tapeStep.key], 10, 250) ? 'Enter a value from 10 to 250 cm.' : null
+    const target = targetBody(goal as BodyGoal, targetWeight, targetDays, today)
+    if ('error' in target) return target.error
+    return outside(targetWeight, 20, 300) ? 'Enter a target weight from 20 to 300 kg.' : null
+  }
+
+  function go(to: number | null) {
     setError(null)
-    if (height.trim() === '' || !goal || weight.trim() === '') {
-      setError('Enter your height, choose a goal and enter your weight.')
-      return
-    }
-    const target = targetBody(goal, targetWeight, targetDays, today)
+    setIndex(to)
+  }
+
+  async function save(tapeValues: Tape) {
+    const target = targetBody(goal as BodyGoal, targetWeight, targetDays, today)
     if ('error' in target) {
       setError(target.error)
       return
     }
+    setError(null)
     setSaving(true)
     try {
       // Profile first: if the log fails, a retry simply saves the same profile again.
       await api.post('/api/member/body-profile', { height_cm: Number(height), goal, ...target.fields })
-      await api.post('/api/member/body-logs', { logged_on: today, weight_kg: Number(weight), ...tapeBody(tape) })
+      await api.post('/api/member/body-logs', { logged_on: today, weight_kg: Number(weight), ...tapeBody(tapeValues) })
       onSaved()
     } catch (err) {
       setError(errText(err, 'Could not save. Try again.'))
@@ -224,41 +359,117 @@ function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; to
     }
   }
 
+  /** Tapping a goal is the answer, so it moves on by itself after a beat that lets the selection show. */
+  function pickGoal(g: BodyGoal) {
+    setGoal(g)
+    setError(null)
+    const from = index as number
+    // Guarded so a double tap, or Back during the pause, does not move an extra step.
+    setTimeout(() => setIndex((i) => (i === from ? from + 1 : i)), 250)
+  }
+
+  function next(e: React.FormEvent) {
+    e.preventDefault()
+    const problem = stepError()
+    if (problem) setError(problem)
+    else if (isLast) save(tape)
+    else go((index as number) + 1)
+  }
+
   return (
-    <form onSubmit={save} className="tile mb-5 space-y-4 p-4" noValidate>
-      <div>
-        <h2 className="text-base font-bold text-slate-900">Your starting point</h2>
-        <p className="mt-0.5 text-sm text-slate-500">Measure in the morning, same way each time.</p>
+    <form onSubmit={next} className="flex flex-1 flex-col gap-4" noValidate>
+      <div className="flex items-center gap-3">
+        <button
+          type="button" onClick={() => go(index === 0 ? null : index - 1)} disabled={saving} aria-label="Back"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700"
+        >
+          <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+        </button>
+        <div className="flex-1">
+          <p className="text-xs font-semibold text-slate-500">Step {index + 1} of {steps.length}</p>
+          <div
+            role="progressbar" aria-label="Setup progress" aria-valuemin={1} aria-valuemax={steps.length}
+            aria-valuenow={index + 1}
+            className="mt-1 h-2 overflow-hidden rounded-full bg-surface-secondary"
+          >
+            <div className="h-full rounded-full bg-brand-500 transition-all" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+          </div>
+        </div>
       </div>
-      <Field label="Height (cm)">
-        <input
-          type="number" inputMode="decimal" step="0.1" min="100" max="230"
-          value={height} onChange={(e) => setHeight(e.target.value)} className={numberInput}
-        />
-      </Field>
-      <div>
-        <span className="text-xs font-semibold text-slate-500">Goal</span>
-        <div className="mt-1"><GoalPicker value={goal} onChange={setGoal} /></div>
-      </div>
-      <Field label="Weight (kg)">
-        <input
-          type="number" inputMode="decimal" step="0.1" min="20" max="300"
-          value={weight} onChange={(e) => setWeight(e.target.value)} className={numberInput}
-        />
-      </Field>
-      <TargetFields
-        goal={goal} today={today}
-        basis={{ heightCm: Number(height), startWeightKg: Number(weight), startDate: today, currentWeightKg: Number(weight) }}
-        weight={targetWeight} days={targetDays} onWeight={setTargetWeight} onDays={setTargetDays}
-      />
-      <div>
-        <h3 className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Tape measurements (optional)</h3>
-        <TapeFields value={tape} onChange={(k, v) => setTape((t) => ({ ...t, [k]: v }))} />
-      </div>
+
+      {/* Keyed so each step mounts fresh and autoFocus opens the keyboard again. */}
+      <FadeIn key={step}>
+        <div className="space-y-5">
+          <SetupArt
+            icon={tapeStep ? Ruler : STEP_ICON[step as keyof typeof STEP_ICON]}
+            compact={step === 'goal' || step === 'target'}
+          />
+          <div className="text-center">
+            <h2 className="text-2xl font-black tracking-tight text-slate-900">
+              {tapeStep ? `${tapeStep.label} measurement` : STEP_TITLE[step as keyof typeof STEP_TITLE]}
+            </h2>
+            {step === 'weight' && <p className="mt-0.5 text-sm text-slate-500">Measure in the morning, same way each time.</p>}
+            {step === 'target' && <p className="mt-0.5 text-sm text-slate-500">Optional. You can set it later.</p>}
+            {tapeStep && <p className="mt-0.5 text-sm text-slate-500">Optional. {tapeStep.help}.</p>}
+          </div>
+          {step === 'height' && (
+            <Field label="Height (cm)">
+              <input
+                autoFocus type="number" inputMode="decimal" step="0.1" min="100" max="230"
+                value={height} onChange={(e) => setHeight(e.target.value)} className={bigInput}
+              />
+            </Field>
+          )}
+          {step === 'goal' && <GoalPicker large value={goal} onChange={pickGoal} />}
+          {step === 'weight' && (
+            <Field label="Weight (kg)">
+              <input
+                autoFocus type="number" inputMode="decimal" step="0.1" min="20" max="300"
+                value={weight} onChange={(e) => setWeight(e.target.value)} className={bigInput}
+              />
+            </Field>
+          )}
+          {step === 'target' && (
+            <TargetFields
+              goal={goal} today={today}
+              basis={{ heightCm: Number(height), startWeightKg: Number(weight), startDate: today, currentWeightKg: Number(weight) }}
+              weight={targetWeight} days={targetDays} onWeight={setTargetWeight} onDays={setTargetDays}
+            />
+          )}
+          {tapeStep && (
+            <Field label={`${tapeStep.label} (cm)`}>
+              <input
+                autoFocus type="number" inputMode="decimal" step="0.1" min="10" max="250"
+                value={tape[tapeStep.key]}
+                onChange={(e) => setTape((t) => ({ ...t, [tapeStep.key]: e.target.value }))}
+                className={bigInput}
+              />
+            </Field>
+          )}
+        </div>
+      </FadeIn>
+
       {error && <p role="alert" className="text-sm font-semibold text-red-600">{error}</p>}
-      <button type="submit" disabled={saving} className="btn-primary min-h-[44px] rounded-full w-full">
-        {saving ? 'Saving…' : 'Save my starting point'}
-      </button>
+
+      {step !== 'goal' && (
+        // A fixed, modest gap: pinning to the bottom left a large hole under the input on tall screens.
+        <div className="mt-8 flex flex-col items-center gap-2">
+          {/* w-56 is needed: .btn-primary is full width by default. */}
+          <button type="submit" disabled={saving} className="btn-primary min-h-[44px] w-56 rounded-full">
+            {saving ? 'Saving…' : isLast ? 'Save' : empty ? 'Skip' : 'Next'}
+          </button>
+          {tapeStep && !isLast && (
+            // Keeps what was already entered; an invalid value on this screen is dropped.
+            <button
+              type="button" disabled={saving}
+              onClick={() => save(stepError() ? { ...tape, [tapeStep.key]: '' } : tape)}
+              className="min-h-[44px] w-full text-sm font-semibold text-brand-600"
+            >
+              Skip the rest and save
+            </button>
+          )}
+        </div>
+      )}
     </form>
   )
 }
@@ -268,6 +479,58 @@ const GOAL_LABEL: Record<BodyGoal, string> = {
 }
 
 const TRACK_TEXT = { ahead: 'You are ahead of plan', on_track: 'You are on track', behind: 'You are a little behind' } as const
+
+const NOTE_CLASS = {
+  warn: 'bg-amber-50 text-amber-700', good: 'bg-emerald-50 text-emerald-700', neutral: 'bg-surface text-slate-700',
+} as const
+
+/** One message in its own tinted box, so stacked verdicts and warnings do not read as one paragraph. */
+function Note({ tone, icon: Icon, children }: { tone: keyof typeof NOTE_CLASS; icon: LucideIcon; children: React.ReactNode }) {
+  return (
+    <div className={cn('flex gap-3 rounded-2xl p-3.5 text-sm font-semibold leading-relaxed', NOTE_CLASS[tone])}>
+      <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+      <p>{children}</p>
+    </div>
+  )
+}
+
+/** Long advice lines, one per row with space between them. */
+function TipList({ items, icon: Icon }: { items: string[]; icon: LucideIcon }) {
+  return (
+    <ul className="space-y-2.5">
+      {items.map((t) => (
+        <li key={t} className="flex gap-3 rounded-2xl bg-surface p-3.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <Icon aria-hidden="true" className="h-4 w-4" />
+          </span>
+          <span className="text-sm leading-relaxed text-slate-600">{t}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Native details with a chevron in place of the browser marker. Closed by default. */
+function Disclosure({ title, className, children }: { title: string; className?: string; children: React.ReactNode }) {
+  return (
+    <details className={cn('group', className)}>
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 rounded-xl text-base font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&::-webkit-details-marker]:hidden">
+        {title}
+        <ChevronDown aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="pt-3">{children}</div>
+    </details>
+  )
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl bg-surface px-2 py-3 text-center">
+      <p className="text-xs font-semibold text-slate-500">{label}</p>
+      <p className="mt-1 text-lg font-black tracking-tight text-slate-900">{value}</p>
+    </div>
+  )
+}
 
 /** Goal, target, progress bar and advice. Sits above the report. */
 function GoalCard({ logs, profile, today, onSetTarget }: {
@@ -286,58 +549,71 @@ function GoalCard({ logs, profile, today, onSetTarget }: {
     : null
   const tips = adviceFor(profile.goal, current ?? first?.weightKg ?? 60)
   const showStatus = plan && (plan.verdict === 'safe' || plan.verdict === 'too_fast' || plan.verdict === 'very_slow')
+  const GoalIcon = GOALS.find((g) => g.value === profile.goal)?.icon ?? Target
+  const tone = plan ? verdictTone(plan.verdict) : 'neutral'
 
   return (
-    <section className="tile mb-4 p-4">
-      <h2 className="text-base font-bold text-slate-900">Your goal: {GOAL_LABEL[profile.goal]}</h2>
+    <section className="tile mb-4 space-y-4 p-5">
+      <div className="flex items-center gap-3">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-500 text-white">
+          <GoalIcon aria-hidden="true" className="h-6 w-6" />
+        </span>
+        <div>
+          <p className="text-xs font-semibold text-slate-500">Your goal</p>
+          <h2 className="text-lg font-bold text-slate-900">{GOAL_LABEL[profile.goal]}</h2>
+        </div>
+      </div>
       {profile.goal !== 'stay_fit' && !hasTarget && (
-        <button
-          type="button" onClick={onSetTarget}
-          className="mt-1 min-h-[44px] text-left text-sm font-semibold text-brand-600"
-        >
+        <button type="button" onClick={onSetTarget} className="min-h-[44px] text-left text-sm font-semibold text-brand-600">
           Set a target weight and days
         </button>
       )}
       {hasTarget && current != null && (
-        <p className="mt-1 text-sm text-slate-700">
-          {fmtNum(current)} kg to {fmtNum(profile.targetWeightKg as number)} kg by {mediumDate(profile.targetDate as string)}
-          {plan && plan.daysLeft > 0 && (
-            <span className="text-slate-500"> · {plan.daysLeft} {plan.daysLeft === 1 ? 'day' : 'days'} left</span>
-          )}
-        </p>
+        <div>
+          <div className="grid grid-cols-3 gap-2">
+            <Stat label="Now" value={`${fmtNum(current)} kg`} />
+            <Stat label="Target" value={`${fmtNum(profile.targetWeightKg as number)} kg`} />
+            <Stat label="Days left" value={plan && plan.daysLeft > 0 ? String(plan.daysLeft) : '-'} />
+          </div>
+          <p className="mt-2 text-center text-xs text-slate-500">Target date: {mediumDate(profile.targetDate as string)}</p>
+        </div>
       )}
       {plan && (
         <>
-          <div
-            role="progressbar" aria-label="Progress to target" aria-valuemin={0} aria-valuemax={100}
-            aria-valuenow={plan.percentComplete}
-            className="mt-3 h-2 overflow-hidden rounded-full bg-surface-secondary"
-          >
-            <div className="h-full rounded-full bg-brand-500" style={{ width: `${plan.percentComplete}%` }} />
+          <div>
+            <div
+              role="progressbar" aria-label="Progress to target" aria-valuemin={0} aria-valuemax={100}
+              aria-valuenow={plan.percentComplete}
+              className="h-3 overflow-hidden rounded-full bg-surface-border"
+            >
+              <div className="h-full rounded-full bg-brand-500" style={{ width: `${plan.percentComplete}%` }} />
+            </div>
+            <p className="mt-2 text-xs font-semibold text-slate-500">{plan.percentComplete}% of the way</p>
           </div>
-          <p className="mt-1 text-xs font-semibold text-slate-500">{plan.percentComplete}% of the way</p>
-          {showStatus && (
-            <p className="mt-2 text-sm font-semibold text-slate-700">
-              {TRACK_TEXT[plan.trackStatus]}. Expected today: {fmtNum(plan.expectedWeightToday)} kg.
-            </p>
-          )}
-          <p className={cn('mt-1 text-sm font-semibold', VERDICT_CLASS[verdictTone(plan.verdict)])}>
-            {planMessage(plan, profile.goal)}
-          </p>
-          {plan.bmiWarning && <p className="mt-1 text-sm font-semibold text-amber-600">{BMI_WARNING_TEXT}</p>}
+          <div className="space-y-2.5">
+            {showStatus && (
+              <Note tone="neutral" icon={CalendarDays}>
+                {TRACK_TEXT[plan.trackStatus]}. Expected today: {fmtNum(plan.expectedWeightToday)} kg.
+              </Note>
+            )}
+            <Note tone={tone} icon={tone === 'warn' ? AlertTriangle : tone === 'good' ? Check : Target}>
+              {planMessage(plan, profile.goal)}
+            </Note>
+            {plan.bmiWarning && <Note tone="warn" icon={AlertTriangle}>{BMI_WARNING_TEXT}</Note>}
+          </div>
         </>
       )}
       {(hasTarget || profile.goal === 'stay_fit') && (
-        <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-600">
-          {tips.map((t) => <li key={t}>{t}</li>)}
-        </ul>
+        <Disclosure title="Tips for you" className="border-t border-surface-border pt-2">
+          <TipList items={tips} icon={Check} />
+        </Disclosure>
       )}
-      <p className="mt-3 text-xs text-slate-400">{NOT_MEDICAL_TEXT}</p>
+      <p className="text-xs text-slate-400">{NOT_MEDICAL_TEXT}</p>
     </section>
   )
 }
 
-/** Milestones, weekly template and eating lines. Native details, closed by default. */
+/** Milestones, weekly template and eating lines. */
 function PlanCard({ logs, profile, today }: { logs: BodyLog[]; profile: BodyProfile; today: string }) {
   const weighed = logs.filter((l) => l.weightKg != null)
   const first = weighed[weighed.length - 1]
@@ -350,105 +626,60 @@ function PlanCard({ logs, profile, today }: { logs: BodyLog[]; profile: BodyProf
     currentWeightKg: current, targetWeightKg: profile.targetWeightKg ?? current, targetDate: profile.targetDate ?? today,
   }, today)
   const sign = (profile.targetWeightKg ?? current) >= current ? 1 : -1
-  const heading = 'text-xs font-bold uppercase tracking-widest text-slate-400'
+  const next = plan.checkpointsToday
+  const heading = 'mb-3 text-xs font-bold uppercase tracking-widest text-slate-400'
   return (
-    <details className="tile mb-4 p-4">
-      <summary className="min-h-[44px] cursor-pointer text-base font-bold text-slate-900">Your plan</summary>
-      {plan.milestones.length > 0 && (
-        <>
-          <h3 className={cn(heading, 'mt-2')}>Milestones</h3>
-          <ol className="mt-2 space-y-2 border-l border-surface-border pl-4">
-            {plan.milestones.map((m) => {
-              const reached = (current - m.expectedWeightKg) * sign >= 0
-              return (
-                <li key={m.date} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="text-slate-700">Week {m.week} · {mediumDate(m.date)}</span>
-                  <span className="flex items-center gap-1 font-bold text-slate-900">
-                    {fmtNum(m.expectedWeightKg)} kg
-                    {reached && <Check className="h-4 w-4 text-emerald-600" aria-label="Reached" />}
-                  </span>
-                </li>
-              )
-            })}
-          </ol>
-          {plan.checkpointsToday && (
-            <p className="mt-2 text-sm text-slate-600">
-              Next: {mediumDate(plan.checkpointsToday.milestone.date)}, {fmtNum(plan.checkpointsToday.milestone.expectedWeightKg)} kg.
-              You are {fmtNum(Math.abs(plan.checkpointsToday.diffKg))} kg {plan.checkpointsToday.diffKg * sign >= 0 ? 'ahead of' : 'behind'} it.
-            </p>
-          )}
-        </>
-      )}
-      <h3 className={cn(heading, 'mt-4')}>Every week</h3>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
-        {plan.weekly.map((t) => <li key={t}>{t}</li>)}
-      </ul>
-      <h3 className={cn(heading, 'mt-4')}>Eating</h3>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
-        {plan.nutrition.map((t) => <li key={t}>{t}</li>)}
-      </ul>
-    </details>
-  )
-}
-
-const RAIL_METRICS = [
-  { key: 'weight', label: 'Weight' },
-  { key: 'bmi', label: 'BMI' },
-  { key: 'waist', label: 'Waist' },
-  { key: 'hips', label: 'Hips' },
-] as const
-
-/** Weight, BMI, waist and hips as a swipeable rail; ~140px cards so a third one peeks in and signals scroll. */
-function MetricRail({ logs, profile }: { logs: BodyLog[]; profile: BodyProfile }) {
-  const report = buildReport(logs, profile)
-  return (
-    <div className="rail mb-4">
-      {RAIL_METRICS.map(({ key, label }) => {
-        const row = report.rows.find((r) => r.key === key)
-        const latest = row?.latest ?? null
-        const unit = row?.unit ?? ''
-        let note = 'Not logged yet'
-        if (row && latest != null) {
-          note = row.change == null || row.change === 0
-            ? 'Latest'
-            : `${row.change < 0 ? 'Down' : 'Up'} ${fmtNum(Math.abs(row.change))}${unit === '' ? '' : ` ${unit}`} since start`
-        }
-        return (
-          <div key={key} className="tile w-[140px] p-4">
-            <p className="text-xs font-semibold text-slate-500">{label}</p>
-            <p className="mt-1 text-2xl font-black leading-none tracking-tight text-slate-900">
-              {latest != null
-                ? <><CountUp value={latest} decimals={Number.isInteger(Math.round(latest * 10) / 10) ? 0 : 1} />{unit !== '' && <span className="ml-1 text-xs font-bold text-slate-500">{unit}</span>}</>
-                : '-'}
-            </p>
-            <p className={cn('mt-2 text-xs font-semibold', TONE_CLASS[row?.tone ?? 'neutral'])}>{note}</p>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-/** Latest weight as the page headline, with the change since the first weigh-in under it. */
-function Headline({ logs }: { logs: BodyLog[] }) {
-  // Newest first: latest weight is the first with a weight, the first entry the last.
-  const weighed = logs.filter((l) => l.weightKg != null)
-  if (weighed.length === 0) return <p className="text-lg font-bold text-slate-900">Log your first weight</p>
-  const newest = weighed[0]
-  const oldest = weighed[weighed.length - 1]
-  let change: string | null = null
-  if (weighed.length > 1) {
-    const diff = Math.round(((newest.weightKg as number) - (oldest.weightKg as number)) * 10) / 10
-    const dir = diff === 0 ? 'No change' : `${diff < 0 ? 'Down' : 'Up'} ${fmtNum(Math.abs(diff))} kg`
-    change = `${dir} since ${shortDate(oldest.loggedOn)}`
-  }
-  return (
-    <>
-      <p className="text-5xl font-black leading-none tracking-tight text-slate-900">
-        {fmtNum(newest.weightKg as number)}<span className="ml-1.5 text-xl font-bold text-slate-500">kg</span>
-      </p>
-      {change && <p className="mt-2 text-sm font-semibold text-slate-500">{change}</p>}
-    </>
+    <Disclosure title="Your plan" className="tile mb-4 px-5 py-3">
+      <div className="space-y-6 pb-2">
+        {plan.milestones.length > 0 && (
+          <section>
+            <h3 className={heading}>Milestones</h3>
+            {next && (
+              <p className="mb-3 rounded-2xl bg-brand-50 p-3.5 text-sm font-semibold leading-relaxed text-brand-700">
+                Next: {mediumDate(next.milestone.date)}, {fmtNum(next.milestone.expectedWeightKg)} kg.
+                You are {fmtNum(Math.abs(next.diffKg))} kg {next.diffKg * sign >= 0 ? 'ahead of' : 'behind'} it.
+              </p>
+            )}
+            <ol>
+              {plan.milestones.map((m, i) => {
+                const reached = (current - m.expectedWeightKg) * sign >= 0
+                const isNext = next?.milestone.date === m.date
+                return (
+                  <li key={m.date} className="relative flex items-center gap-3 py-2.5">
+                    {/* Joins this dot to the next one. */}
+                    {i < plan.milestones.length - 1 && (
+                      <span aria-hidden="true" className="absolute left-[11px] top-1/2 h-full w-0.5 bg-surface-border" />
+                    )}
+                    <span
+                      className={cn(
+                        'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2',
+                        reached ? 'border-emerald-500 bg-emerald-500 text-white'
+                          : isNext ? 'border-brand-500 bg-brand-50' : 'border-surface-border bg-surface-card',
+                      )}
+                    >
+                      {reached && <Check className="h-3.5 w-3.5" aria-label="Reached" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className={cn('text-sm font-bold', isNext ? 'text-brand-700' : 'text-slate-900')}>Week {m.week}</p>
+                      <p className="text-xs text-slate-500">{mediumDate(m.date)}</p>
+                    </div>
+                    <span className="text-base font-black text-slate-900">{fmtNum(m.expectedWeightKg)} kg</span>
+                  </li>
+                )
+              })}
+            </ol>
+          </section>
+        )}
+        <section>
+          <h3 className={heading}>Every week</h3>
+          <TipList items={plan.weekly} icon={Dumbbell} />
+        </section>
+        <section>
+          <h3 className={heading}>Eating</h3>
+          <TipList items={plan.nutrition} icon={Utensils} />
+        </section>
+      </div>
+    </Disclosure>
   )
 }
 
@@ -571,7 +802,8 @@ export function BodyClient({ logs, profile, today, memberName }: {
     return (
       <>
         <MemberTopBar variant="root" title="Progress" memberName={memberName} />
-        <div className="page-container py-4">
+        {/* Fills what is left between the top bar and the bottom nav, so the setup uses the whole screen without a forced scroll. */}
+        <div className="page-container flex min-h-[calc(100dvh-var(--bottom-nav-height)-var(--pwa-safe-bottom)-6.5rem)] flex-col py-4">
           <Baseline profile={profile} today={today} onSaved={refresh} />
         </div>
       </>
@@ -593,7 +825,7 @@ export function BodyClient({ logs, profile, today, memberName }: {
     e.preventDefault()
     setError(null)
     setSaved(false)
-    const body: Record<string, unknown> = { logged_on: date, ...tapeBody(tape) }
+    const body: Record<string, unknown> = { logged_on: date || today, ...tapeBody(tape) }
     if (weight.trim() !== '') body.weight_kg = Number(weight)
     if (Object.keys(body).length === 1) {
       setError('Enter your weight or a measurement.')
@@ -633,30 +865,31 @@ export function BodyClient({ logs, profile, today, memberName }: {
       <MemberTopBar
         variant="root" title="Progress" memberName={memberName}
         actions={
-          <button
-            type="button" onClick={() => setEditOpen(true)} aria-label="Edit body profile"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700"
-          >
-            <SlidersHorizontal aria-hidden="true" className="h-5 w-5" />
-          </button>
+          <>
+            <button
+              type="button" onClick={() => { setSaved(false); setLogOpen(true) }}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 text-sm font-bold text-white"
+            >
+              <Plus aria-hidden="true" className="h-4 w-4" /> Log
+            </button>
+            <button
+              type="button" onClick={() => setEditOpen(true)} aria-label="Edit body profile"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700"
+            >
+              <SlidersHorizontal aria-hidden="true" className="h-5 w-5" />
+            </button>
+          </>
         }
       />
 
-      {/* Bottom padding clears the floating Log button and the bottom nav. */}
-      <div className="page-container pb-40 pt-4">
-        <FadeIn>
-          <section className="mb-4"><Headline logs={logs} /></section>
-        </FadeIn>
+      <div className="page-container pb-6 pt-4">
+        <GoalCard logs={logs} profile={profile} today={today} onSetTarget={() => setEditOpen(true)} />
 
         <FadeIn delay={40}>
           <section className="tile mb-4 p-4">
             <WeightChart logs={logs} />
           </section>
         </FadeIn>
-
-        <MetricRail logs={logs} profile={profile} />
-
-        <GoalCard logs={logs} profile={profile} today={today} onSetTarget={() => setEditOpen(true)} />
 
         <PlanCard logs={logs} profile={profile} today={today} />
 
@@ -686,17 +919,6 @@ export function BodyClient({ logs, profile, today, memberName }: {
             )
           })}
         </Stagger>
-      </div>
-
-      <div className="pointer-events-none fixed inset-x-0 z-40" style={{ bottom: 'calc(var(--bottom-nav-height) + var(--pwa-safe-bottom) + 1.5rem)' }}>
-        <div className="mx-auto flex max-w-lg justify-end px-4 xs:px-5 sm:px-6">
-          <button
-            type="button" onClick={() => { setSaved(false); setLogOpen(true) }}
-            className="pointer-events-auto inline-flex min-h-[48px] items-center gap-2 rounded-full bg-brand-500 px-5 text-sm font-bold text-white shadow-lg"
-          >
-            <Plus aria-hidden="true" className="h-5 w-5" /> Log
-          </button>
-        </div>
       </div>
 
       <Sheet open={logOpen} onOpenChange={setLogOpen} title="Weekly weigh-in">
@@ -754,7 +976,7 @@ export function BodyClient({ logs, profile, today, memberName }: {
           <Field label="Date">
             <input
               type="date" value={date} min={yearAgo(today)} max={today}
-              onChange={(e) => setDate(e.target.value || today)}
+              onChange={(e) => setDate(e.target.value)}
               className={numberInput}
             />
           </Field>

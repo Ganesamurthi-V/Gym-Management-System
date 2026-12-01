@@ -373,7 +373,7 @@ export function EditMembersClient({ members }: Props) {
 
       {/* Delete confirmation modal */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
           <div className="bg-surface rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-red-100 rounded-xl flex items-center justify-center flex-shrink-0">

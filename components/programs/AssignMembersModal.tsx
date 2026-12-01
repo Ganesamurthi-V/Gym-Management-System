@@ -156,7 +156,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   const resetToIdle = () => { setMode('idle'); setSelectedIds(new Set()); setSearch('') }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="bg-surface rounded-2xl w-full max-w-lg shadow-xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[85dvh]">
 
         {/* Header */}

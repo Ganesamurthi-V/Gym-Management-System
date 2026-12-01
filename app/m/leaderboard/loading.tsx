@@ -30,9 +30,9 @@ export default function LeaderboardLoading() {
 
       {/* Podium */}
       <div className="mb-4 grid grid-cols-3 items-end gap-2">
-        <div className="h-28 animate-pulse rounded-3xl bg-slate-100" />
-        <div className="h-36 animate-pulse rounded-3xl bg-slate-100" />
-        <div className="h-24 animate-pulse rounded-3xl bg-slate-100" />
+        <div className="h-48 animate-pulse rounded-3xl bg-slate-100" />
+        <div className="h-60 animate-pulse rounded-3xl bg-slate-100" />
+        <div className="h-40 animate-pulse rounded-3xl bg-slate-100" />
       </div>
 
       {/* Rows */}

@@ -206,7 +206,7 @@ export default function WorkoutDetail({ program, lastWeights }: Props) {
                 <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
                   <Check aria-hidden="true" className="h-7 w-7" />
                 </span>
-                <p id="self-log-title" className="mt-4 text-lg font-bold text-slate-900">Mark {activeDay}&apos;s workout as completed?</p>
+                <p id="self-log-title" className="mt-4 text-lg font-bold text-slate-900">Mark today's workout as completed?</p>
                 <p className="mt-2 text-sm text-slate-500">
                   All sets are saved as done, without weights. Use this when you trained without the app.
                 </p>

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, Dumbbell, Flag, Flame, HeartPulse, MoveVertical,
+  AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, Dumbbell, Flag, Flame, HeartPulse, Lightbulb, MoveVertical,
   Plus, Ruler, Scale, SlidersHorizontal, Target, Trash2, TrendingUp, Utensils, type LucideIcon,
 } from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
@@ -16,7 +16,7 @@ import {
 } from '@/lib/progress/plan'
 import { bmi, bmiCategory, buildReport, measurementsDue, weighInDue, type Tone } from '@/lib/progress/report'
 import { cn } from '@/lib/utils'
-import { FadeIn, Sheet, Stagger, StaggerItem } from '@/components/ui/motion'
+import { FadeIn, Sheet } from '@/components/ui/motion'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import type { BodyGoal, BodyLog, BodyProfile } from '@/types/progress'
 
@@ -481,7 +481,7 @@ const GOAL_LABEL: Record<BodyGoal, string> = {
 const TRACK_TEXT = { ahead: 'You are ahead of plan', on_track: 'You are on track', behind: 'You are a little behind' } as const
 
 const NOTE_CLASS = {
-  warn: 'bg-amber-50 text-amber-700', good: 'bg-emerald-50 text-emerald-700', neutral: 'bg-surface text-slate-700',
+  warn: 'bg-amber-50 text-amber-700', good: 'bg-emerald-50 text-emerald-700', neutral: 'bg-surface-card text-slate-700',
 } as const
 
 /** One message in its own tinted box, so stacked verdicts and warnings do not read as one paragraph. */
@@ -499,7 +499,7 @@ function TipList({ items, icon: Icon }: { items: string[]; icon: LucideIcon }) {
   return (
     <ul className="space-y-2.5">
       {items.map((t) => (
-        <li key={t} className="flex gap-3 rounded-2xl bg-surface p-3.5">
+        <li key={t} className="flex gap-3 rounded-2xl bg-surface-card p-3.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
             <Icon aria-hidden="true" className="h-4 w-4" />
           </span>
@@ -510,13 +510,18 @@ function TipList({ items, icon: Icon }: { items: string[]; icon: LucideIcon }) {
   )
 }
 
-/** Native details with a chevron in place of the browser marker. Closed by default. */
-function Disclosure({ title, className, children }: { title: string; className?: string; children: React.ReactNode }) {
+/** Native details as a tinted brand row, so the two openable sections stand out. Closed by default. */
+function Disclosure({ title, icon: Icon, className, children }: {
+  title: string; icon: LucideIcon; className?: string; children: React.ReactNode
+}) {
   return (
     <details className={cn('group', className)}>
-      <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 rounded-xl text-base font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&::-webkit-details-marker]:hidden">
-        {title}
-        <ChevronDown aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+      <summary className="flex min-h-[60px] cursor-pointer list-none items-center gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-3 text-base font-bold text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&::-webkit-details-marker]:hidden">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">
+          <Icon aria-hidden="true" className="h-5 w-5" />
+        </span>
+        <span className="flex-1">{title}</span>
+        <ChevronDown aria-hidden="true" className="h-5 w-5 shrink-0 transition-transform group-open:rotate-180" />
       </summary>
       <div className="pt-3">{children}</div>
     </details>
@@ -525,7 +530,7 @@ function Disclosure({ title, className, children }: { title: string; className?:
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl bg-surface px-2 py-3 text-center">
+    <div className="rounded-2xl bg-surface-card px-2 py-3 text-center">
       <p className="text-xs font-semibold text-slate-500">{label}</p>
       <p className="mt-1 text-lg font-black tracking-tight text-slate-900">{value}</p>
     </div>
@@ -553,7 +558,7 @@ function GoalCard({ logs, profile, today, onSetTarget }: {
   const tone = plan ? verdictTone(plan.verdict) : 'neutral'
 
   return (
-    <section className="tile mb-4 space-y-4 p-5">
+    <section className="mb-6 space-y-4">
       <div className="flex items-center gap-3">
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-500 text-white">
           <GoalIcon aria-hidden="true" className="h-6 w-6" />
@@ -604,7 +609,7 @@ function GoalCard({ logs, profile, today, onSetTarget }: {
         </>
       )}
       {(hasTarget || profile.goal === 'stay_fit') && (
-        <Disclosure title="Tips for you" className="border-t border-surface-border pt-2">
+        <Disclosure title="Tips for you" icon={Lightbulb}>
           <TipList items={tips} icon={Check} />
         </Disclosure>
       )}
@@ -629,7 +634,7 @@ function PlanCard({ logs, profile, today }: { logs: BodyLog[]; profile: BodyProf
   const next = plan.checkpointsToday
   const heading = 'mb-3 text-xs font-bold uppercase tracking-widest text-slate-400'
   return (
-    <Disclosure title="Your plan" className="tile mb-4 px-5 py-3">
+    <Disclosure title="Your plan" icon={CalendarDays} className="mb-4">
       <div className="space-y-6 pb-2">
         {plan.milestones.length > 0 && (
           <section>
@@ -886,7 +891,7 @@ export function BodyClient({ logs, profile, today, memberName }: {
         <GoalCard logs={logs} profile={profile} today={today} onSetTarget={() => setEditOpen(true)} />
 
         <FadeIn delay={40}>
-          <section className="tile mb-4 p-4">
+          <section className="mb-6">
             <WeightChart logs={logs} />
           </section>
         </FadeIn>
@@ -895,30 +900,35 @@ export function BodyClient({ logs, profile, today, memberName }: {
 
         <ReportCard logs={logs} profile={profile} />
 
-        <h2 className="mb-2 text-xs font-bold uppercase tracking-widest text-slate-400">Entries</h2>
-        <Stagger className="space-y-2">
-          {logs.map((l) => {
-            const extra = measurementText(l)
-            return (
-              <StaggerItem key={l.id} className="tile flex items-center gap-3 p-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900">
-                    {l.weightKg != null ? `${fmtNum(l.weightKg)} kg` : 'Measurements'}
-                    <span className="ml-2 text-xs font-semibold text-slate-400">{longDate(l.loggedOn)}</span>
-                  </p>
-                  {extra && <p className="mt-0.5 text-xs text-slate-500">{extra}</p>}
-                </div>
-                <button
-                  type="button" onClick={() => remove(l)} disabled={deletingId === l.id}
-                  aria-label={`Delete entry for ${longDate(l.loggedOn)}`}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-red-600"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </StaggerItem>
-            )
-          })}
-        </Stagger>
+        <details className="group">
+          <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between gap-3 rounded-xl text-base font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&::-webkit-details-marker]:hidden">
+            Entries ({logs.length})
+            <ChevronDown aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+          </summary>
+          <ul className="divide-y divide-surface-border">
+            {logs.map((l) => {
+              const extra = measurementText(l)
+              return (
+                <li key={l.id} className="flex items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900">
+                      {l.weightKg != null ? `${fmtNum(l.weightKg)} kg` : 'Measurements'}
+                      <span className="ml-2 text-xs font-semibold text-slate-400">{longDate(l.loggedOn)}</span>
+                    </p>
+                    {extra && <p className="mt-0.5 text-xs text-slate-500">{extra}</p>}
+                  </div>
+                  <button
+                    type="button" onClick={() => remove(l)} disabled={deletingId === l.id}
+                    aria-label={`Delete entry for ${longDate(l.loggedOn)}`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </details>
       </div>
 
       <Sheet open={logOpen} onOpenChange={setLogOpen} title="Weekly weigh-in">

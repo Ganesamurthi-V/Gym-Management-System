@@ -2,30 +2,25 @@
 
 import { useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
-import { useQueryClient } from '@tanstack/react-query'
-import { memberKeys } from '@/lib/member/queries'
 
 /**
- * Polls for member-scoped data changes and triggers both a TanStack Query
- * invalidation and a Server Component refresh.
+ * Polls for member-scoped data changes with a Server Component refresh.
  *
  * ─── WHAT CHANGED (Phase 4) ─────────────────────────────────────────────────
- * Previously subscribed to Supabase Realtime `postgres_changes` on 5 tables and
- * called `queryClient.invalidateQueries()` + `router.refresh()` on every event.
- * Now it polls on an interval + foreground, producing the same effect without
- * opening a WebSocket to `wss://*.supabase.co`.
+ * Previously subscribed to Supabase Realtime `postgres_changes` on 5 tables.
+ * Now it polls on an interval + foreground, without opening a WebSocket to
+ * `wss://*.supabase.co`.
  *
- * The debounce is kept: if multiple invalidations queue up within 1.5 s (e.g.
+ * The debounce is kept: if multiple triggers queue up within 1.5 s (e.g.
  * batch attendance marks), only one refresh fires.
  *
- * Security: data access is still gated by RLS through the server components and
- * API routes that the refresh hits. No per-table subscription filtering needed.
+ * Security: data access is still gated by RLS through the server components
+ * that the refresh hits. No per-table subscription filtering needed.
  *
  * Usage (unchanged): mount once in the member shell (MemberDataWarmer).
  */
 export function useMemberRealtime() {
   const router = useRouter()
-  const queryClient = useQueryClient()
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -37,7 +32,6 @@ export function useMemberRealtime() {
       if (debounceRef.current) clearTimeout(debounceRef.current)
       debounceRef.current = setTimeout(() => {
         if (cancelled) return
-        queryClient.invalidateQueries({ queryKey: memberKeys.bundle })
         router.refresh()
       }, 1_500)
     }
@@ -60,5 +54,5 @@ export function useMemberRealtime() {
       document.removeEventListener('visibilitychange', handleVisibility)
       if (debounceRef.current) clearTimeout(debounceRef.current)
     }
-  }, [router, queryClient])
+  }, [router])
 }

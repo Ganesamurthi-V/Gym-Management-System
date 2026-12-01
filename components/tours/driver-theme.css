@@ -65,7 +65,6 @@
   --gf-shadow-1: rgb(15 23 42 / 6%);
   --gf-shadow-2: rgb(15 23 42 / 16%);
   --gf-shadow-3: rgb(15 23 42 / 26%);
-  --gf-ascii-opacity: 0.1;
 }
 
 .dark .driver-popover.gymflow-tour-popover {
@@ -85,7 +84,6 @@
   --gf-shadow-1: rgb(0 0 0 / 40%);
   --gf-shadow-2: rgb(0 0 0 / 45%);
   --gf-shadow-3: rgb(0 0 0 / 60%);
-  --gf-ascii-opacity: 0.12;
 }
 
 .driver-popover.gymflow-tour-popover {
@@ -111,30 +109,6 @@
     0 1px 2px var(--gf-shadow-1),
     0 12px 24px -10px var(--gf-shadow-2),
     0 32px 64px -24px var(--gf-shadow-3);
-}
-
-/* ── Character grid behind the card ───────────────────────────────────────
-   Mounted by lib/tours/ascii-card.ts as the card's first child. It fills the card and is
-   clipped to its rounded corners by its own overflow (the card itself cannot clip, or driver's
-   arrow, which sits outside the box, would be cut off). Faint on purpose: the card's text
-   has to keep its contrast over the densest cell, so the opacity is a variable per theme.
-   Everything real in the card is lifted above it. */
-.driver-popover.gymflow-tour-popover .gf-tour-ascii {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: var(--gf-ascii-opacity);
-}
-
-.driver-popover.gymflow-tour-popover .gf-tour-chapter,
-.driver-popover.gymflow-tour-popover .driver-popover-title,
-.driver-popover.gymflow-tour-popover .driver-popover-description,
-.driver-popover.gymflow-tour-popover .driver-popover-footer {
-  position: relative;
-  z-index: 1;
 }
 
 /* ── Progress rail, down the left edge ─────────────────────────────────────

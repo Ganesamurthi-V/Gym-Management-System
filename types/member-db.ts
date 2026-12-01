@@ -219,4 +219,3 @@ export type Gym = GymsRow
 export type Membership = MembershipsRow
 export type Attendance = AttendanceRow
 export type WorkoutProgram = WorkoutProgramsRow
-export type MemberPortalActivity = MemberPortalActivityRow

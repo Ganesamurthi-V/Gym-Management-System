@@ -27,7 +27,7 @@ export default async function AttendancePage() {
   ]
 
   const statTile = (
-    <section aria-label="Attendance totals" className="tile mb-4 grid grid-cols-3 divide-x divide-surface-border">
+    <section aria-label="Attendance totals" className="mb-6 grid grid-cols-3 divide-x divide-surface-border border-y border-surface-border text-center">
       {stats.map(({ label, value }) => (
         <div key={label} className="min-w-0 p-4">
           <p className="text-3xl font-black leading-none tracking-tight text-slate-900 tabular-nums"><CountUp value={value} /></p>

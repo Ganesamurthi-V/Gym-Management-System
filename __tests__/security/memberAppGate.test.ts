@@ -105,27 +105,7 @@ describe('member routes', () => {
     state.rpc.mockResolvedValue({ data: [], error: null })
     vi.doMock('@/lib/member/member-data', () => ({
       getMemberAccessState: async () => { state.accessCalls++; return state.access },
-      getMemberMemberships: async () => [],
-      getMemberAttendance: async () => ({ records: [], thisMonthCount: 0, thisWeekCount: 0, totalCount: 0, checkedInDates: new Set() }),
-      getGymWorkoutPrograms: async () => [],
-      computeMembershipState: () => ({ status: 'none', daysLeft: null, latest: null }),
     }))
-  })
-
-  it('bundle: 403 PLAN_NOT_ALLOWED for a blocked member', async () => {
-    state.access = { state: 'blocked' }
-    const { GET } = await import('@/app/api/member/bundle/route')
-    const res = await GET()
-    expect(res.status).toBe(403)
-    expect((await res.json()).error.code).toBe('PLAN_NOT_ALLOWED')
-  })
-
-  it('bundle: 401 for a non-member, 200 for an allowed member', async () => {
-    const { GET } = await import('@/app/api/member/bundle/route')
-    state.access = { state: 'not_member' }
-    expect((await GET()).status).toBe(401)
-    state.access = { state: 'ok', data: { member: { id: 'm1' }, gym: { id: 'g1' } } }
-    expect((await GET()).status).toBe(200)
   })
 
   it('leaderboard: blocked member gets 403 and the RPC never runs', async () => {

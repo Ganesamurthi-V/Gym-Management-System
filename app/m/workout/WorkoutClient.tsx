@@ -17,9 +17,11 @@ interface Props {
   openProgramId?: string
   /** Program the member marked "For me", when several are assigned. */
   myProgramId?: string
+  /** Program names with a session logged today (India day). */
+  doneToday: string[]
 }
 
-export default function WorkoutClient({ programs, lastWeights, openProgramId, myProgramId }: Props) {
+export default function WorkoutClient({ programs, lastWeights, openProgramId, myProgramId, doneToday }: Props) {
   const router = useRouter()
   // Only meaningful with 2+ programs; a stale id (unassigned program) simply matches nothing.
   const [mineId, setMineId] = useState<string | undefined>(myProgramId)
@@ -113,7 +115,7 @@ export default function WorkoutClient({ programs, lastWeights, openProgramId, my
       </Sheet>
 
       {/* Keyed by program so the selected day and the "Do it by myself" state reset when switching */}
-      <WorkoutDetail key={program.id} program={program} lastWeights={lastWeights} />
+      <WorkoutDetail key={program.id} program={program} lastWeights={lastWeights} doneToday={doneToday.includes(program.name)} />
     </>
   )
 }

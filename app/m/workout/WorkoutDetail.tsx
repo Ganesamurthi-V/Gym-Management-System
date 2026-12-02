@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { api } from '@/lib/api/client'
-import { Check, Dumbbell, Play } from 'lucide-react'
+import { Check, Dumbbell, Play, RotateCcw } from 'lucide-react'
 import type { WorkoutProgram } from '@/types/member-db'
 import type { Json } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
@@ -34,6 +34,8 @@ interface ExerciseInstance {
 interface Props {
   program: WorkoutProgram
   lastWeights: LastWeights
+  /** A session for this program is already logged today (India day). */
+  doneToday: boolean
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
@@ -50,11 +52,12 @@ function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
   return out
 }
 
-export default function WorkoutDetail({ program, lastWeights }: Props) {
+export default function WorkoutDetail({ program, lastWeights, doneToday }: Props) {
   const [activeDay, setActiveDay] = useState<string>(TODAY_KEY)
   const [sessionStarted, setSessionStarted] = useState(false)
   // "Do it by myself": the member trained without the phone, so the day is saved as done in one tap.
   const [selfLog, setSelfLog] = useState<'idle' | 'confirm' | 'saving' | 'saved' | 'error'>('idle')
+  const [confirmRepeat, setConfirmRepeat] = useState(false)
   const selfClientId = useRef<string | null>(null)
   const router = useRouter()
 
@@ -169,7 +172,8 @@ export default function WorkoutDetail({ program, lastWeights }: Props) {
           <div className="sticky bottom-[calc(var(--bottom-nav-height)+0.75rem+var(--pwa-safe-bottom)+0.75rem)] z-10">
             <button
               type="button"
-              onClick={() => setSessionStarted(true)}
+              // Only today's plan counts as "already done"; other days are a deliberate choice.
+              onClick={() => (doneToday && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true))}
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 text-sm font-bold text-white shadow-lg shadow-brand-500/30 transition-transform active:scale-[0.97] hover:bg-brand-600"
             >
               <Play className="h-5 w-5" fill="currentColor" />
@@ -237,6 +241,44 @@ export default function WorkoutDetail({ program, lastWeights }: Props) {
             document.body,
           )}
         </>
+      )}
+
+      {confirmRepeat && createPortal(
+        <div
+          className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-ink-950/60 p-5 backdrop-blur-md"
+          onClick={() => setConfirmRepeat(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmRepeat(false) }}
+        >
+          <div
+            role="dialog" aria-modal="true" aria-labelledby="repeat-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-surface-border bg-surface p-6 text-center shadow-2xl"
+          >
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-amber-600">
+              <RotateCcw aria-hidden="true" className="h-7 w-7" />
+            </span>
+            <p id="repeat-title" className="mt-4 text-lg font-bold text-slate-900">Already completed today</p>
+            <p className="mt-2 text-sm text-slate-500">You finished today&apos;s workout. Want to do it again?</p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmRepeat(false)}
+                className="min-h-[44px] rounded-full bg-slate-100 text-sm font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => { setConfirmRepeat(false); setSessionStarted(true) }}
+                className="min-h-[44px] rounded-full bg-brand-500 text-sm font-bold text-white"
+              >
+                Continue
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
 
       {/* Live session: full-screen focus mode over the whole shell */}

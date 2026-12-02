@@ -186,13 +186,22 @@ describe('each check alerts with the right key and severity', () => {
     await runWatchdog(none.d)
     expect(keys(none.reportAlert)).not.toContain('redis:down')
   })
-  it('db slow is a warning', async () => {
+  it('db slow is a warning when the re-check is slow too', async () => {
     const { d, reportAlert } = deps(() => ({}))
     let n = 0
-    const spy = vi.spyOn(Date, 'now').mockImplementation(() => (n++ === 0 ? 1_000 : 4_000))
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => n++ * 3_000)
     await runWatchdog(d)
     spy.mockRestore()
     expect(sev(reportAlert, 'db:slow')).toBe('warning')
+  })
+  it('a single slow probe that clears on the re-check does not alert', async () => {
+    const { d, reportAlert } = deps(() => ({}))
+    const times = [1_000, 4_000, 4_000, 4_100]
+    let n = 0
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => times[Math.min(n++, times.length - 1)])
+    await runWatchdog(d)
+    spy.mockRestore()
+    expect(keys(reportAlert)).not.toContain('db:slow')
   })
 })
 

@@ -14,19 +14,34 @@ export interface AlertGuide {
   links?: { label: string; url: string }[]
 }
 
-const VERCEL = { label: 'Vercel dashboard', url: 'https://vercel.com/dashboard' }
+const AWS = {
+  label: 'AWS CloudWatch logs (ap-south-1)',
+  url: 'https://ap-south-1.console.aws.amazon.com/cloudwatch/home?region=ap-south-1#logsV2:log-groups',
+}
+const QSTASH = { label: 'QStash console', url: 'https://console.upstash.com/qstash' }
 const SUPABASE = { label: 'Supabase dashboard', url: 'https://supabase.com/dashboard' }
 const UPSTASH = { label: 'Upstash console', url: 'https://console.upstash.com' }
 const META = { label: 'Meta Business Suite', url: 'https://business.facebook.com' }
 const HEALTH = { label: 'Health endpoint (needs the secret header)', url: 'https://app.thegymflow.in/api/health/deep' }
 
-const LOGS = 'Vercel > Project > Logs: filter by the route named in Details.'
+// The app runs on AWS (SST + OpenNext): one server Lambda in ap-south-1 serves every route, so all route logs
+// are in its CloudWatch log group. Server env vars are SST secrets; deploys run from GitHub Actions.
+const LOG_GROUP = 'AWS CloudWatch (ap-south-1) > Log groups > the gymflow-production Web server Lambda'
+const LOGS = `${LOG_GROUP}: search for the route named in Details.`
+const logsFor = (what: string): string => `${LOG_GROUP}: search for ${what}.`
+const secretCheck = (names: string): string =>
+  `SST secrets: in infra/ run "npx sst secret list --stage production" and check ${names}.`
+const secretFix = (names: string): string =>
+  `In infra/ run "npx sst secret set NAME VALUE --stage production" for ${names}, then redeploy.`
+const REDEPLOY = 'Redeploy: GitHub > Actions > aws-deploy > Run workflow (target app).'
+const ROLLBACK = 'If a deploy caused it, GitHub > Actions > aws-deploy: re-run the last good run (it redeploys that commit), or revert the bad commit on main.'
+const DEPLOYS = 'Did a deploy go out in the last hour? GitHub > Actions > aws-deploy.'
 
 export const GENERIC_GUIDE: AlertGuide = {
   happening: 'GymFlow raised an alert that has no specific guide yet.',
   failing: 'Unknown. Read the details below to see which part of the app reported it.',
   check: [
-    'Vercel > Project > Logs: search for the alert key shown at the bottom.',
+    logsFor('the alert key shown at the bottom'),
     'Sentry: look for a matching error in the last hour.',
     'Open /api/health/deep with the x-health-secret header to see which dependency is red.',
   ],
@@ -34,7 +49,7 @@ export const GENERIC_GUIDE: AlertGuide = {
     'If the health check shows a red dependency, follow that dependency (Supabase, Redis, WhatsApp).',
     'If everything is green and it does not repeat, note it and keep watching.',
   ],
-  links: [VERCEL, HEALTH],
+  links: [AWS, HEALTH],
 }
 
 const route5xx: AlertGuide = {
@@ -44,14 +59,14 @@ const route5xx: AlertGuide = {
     LOGS,
     'Open Sentry and find the newest error for the same route.',
     'Supabase > Project status: confirm the database is up.',
-    'Did a deploy go out in the last hour? Vercel > Deployments.',
+    DEPLOYS,
   ],
   fix: [
-    'If a deploy caused it, Vercel > Deployments > previous good one > Promote to Production.',
+    ROLLBACK,
     'If Supabase is down or slow, wait for it and retry the action.',
     'If it is a code bug, copy the error from Sentry and fix it, then redeploy.',
   ],
-  links: [VERCEL, SUPABASE],
+  links: [AWS, SUPABASE],
 }
 
 const cronRerun = (path: string): string =>
@@ -61,15 +76,15 @@ const activation = (step: string): AlertGuide => ({
   happening: `A member hit an error while activating their account (${step} step).`,
   failing: 'That member cannot finish activation from their WhatsApp link, so they cannot use the member app yet.',
   check: [
-    'Vercel > Project > Logs: search the route for the member activation call.',
+    logsFor('/api/activate (the member activation calls)'),
     'Supabase > Authentication > Users: see whether the member account exists.',
     'Supabase > Table editor > members: check the member row for this gym.',
   ],
   fix: [
     'Ask the gym owner to resend the activation link to the member.',
-    'If it keeps failing for everyone, check Supabase status and redeploy the last good build.',
+    'If it keeps failing for everyone, check Supabase status, then roll back: re-run the last good aws-deploy run in GitHub Actions.',
   ],
-  links: [VERCEL, SUPABASE],
+  links: [AWS, SUPABASE],
 })
 
 const authGuide = (what: string, impact: string): AlertGuide => ({
@@ -82,9 +97,9 @@ const authGuide = (what: string, impact: string): AlertGuide => ({
   ],
   fix: [
     'If Supabase Auth is degraded, wait for it to recover, then retry.',
-    'If only this route fails, read the Sentry error and fix or roll back the last deploy.',
+    'If only this route fails, read the Sentry error and fix it, or roll back: re-run the last good aws-deploy run in GitHub Actions.',
   ],
-  links: [SUPABASE, VERCEL],
+  links: [SUPABASE, AWS],
 })
 
 const watchdogRerun = 'Run the watchdog again and confirm the alert clears: GET /api/health/watchdog with the x-health-secret header.'
@@ -102,9 +117,9 @@ const EXACT: Record<string, AlertGuide> = {
     ],
     fix: [
       'If Supabase was down, wait for it and the next daily run re-queues reminders.',
-      'If the table rejects inserts, read the error in Logs and fix the cause (policy or column).',
+      'If the table rejects inserts, read the error in the logs and fix the cause (policy or column).',
     ],
-    links: [SUPABASE, VERCEL],
+    links: [SUPABASE, AWS],
   },
   'wa:qstash_quota': {
     happening: 'The free QStash daily message quota is used up.',
@@ -123,28 +138,29 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'QStash rejected our credentials or URL.',
     failing: 'The WhatsApp queue cannot be drained, so scheduled messages pile up.',
     check: [
-      'Vercel > Settings > Environment Variables: check QSTASH_TOKEN and QSTASH_URL.',
-      'QStash console: compare the token and region URL with Vercel.',
+      secretCheck('QSTASH_TOKEN'),
+      'GitHub > repo Settings > Secrets and variables > Actions > Variables: QSTASH_URL.',
+      'QStash console: compare the token and region URL with those values.',
     ],
     fix: [
-      'Copy the current token and URL from the QStash console into Vercel.',
-      'Redeploy so the new values are used.',
+      secretFix('QSTASH_TOKEN (copied from the QStash console)'),
+      'If the region URL differs, update the QSTASH_URL repo variable in GitHub and redeploy.',
     ],
-    links: [VERCEL, { label: 'QStash console', url: 'https://console.upstash.com/qstash' }],
+    links: [QSTASH, AWS],
   },
   'wa:qstash_publish': {
     happening: 'Publishing the "drain the queue" request to QStash failed or QStash is not configured.',
     failing: 'Queued WhatsApp messages are not sent on time until the next successful kick.',
     check: [
       'QStash console > Logs: look for failed publishes.',
-      'Vercel > Settings > Environment Variables: QSTASH_TOKEN and QSTASH_URL are set.',
+      secretCheck('QSTASH_TOKEN') + ' QSTASH_URL is the GitHub repo variable of the same name.',
       'Check the QStash status page for an outage.',
     ],
     fix: [
-      'Set or correct QSTASH_TOKEN and QSTASH_URL in Vercel and redeploy.',
+      secretFix('QSTASH_TOKEN') + ' Correct the QSTASH_URL repo variable too if it is wrong.',
       'If QStash is down, wait; trigger the drain by hand with the x-cron-secret header if urgent.',
     ],
-    links: [VERCEL],
+    links: [AWS],
   },
   'wa:qstash_budget': {
     happening: 'Today\'s QStash publishes passed 800 of the 1000 free limit.',
@@ -180,7 +196,7 @@ const EXACT: Record<string, AlertGuide> = {
       'Trigger the drain by hand: POST https://app.thegymflow.in/api/whatsapp/queue/drain with header x-cron-secret.',
       'Fix the QStash error shown in its logs (see wa:qstash_publish).',
     ],
-    links: [VERCEL],
+    links: [AWS],
   },
   'wa:queue_persist': {
     happening: 'After sending, the app could not save the queue row\'s new state.',
@@ -204,7 +220,7 @@ const EXACT: Record<string, AlertGuide> = {
       'Meta Business Suite > WhatsApp Manager: template status and quality rating.',
     ],
     fix: [
-      'Token errors: renew WHATSAPP_ACCESS_TOKEN in Vercel.',
+      'Token errors: renew WHATSAPP_ACCESS_TOKEN (SST secret) and redeploy.',
       'Template errors: fix or re-approve the template in Meta.',
       'Bad phone numbers: nothing to fix, the member is not on WhatsApp.',
     ],
@@ -214,21 +230,21 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'The queue drain URL was called with a wrong or missing signature.',
     failing: 'Nothing is lost. Genuine QStash calls may be rejected if the keys are wrong.',
     check: [
-      'Vercel > Settings > Environment Variables: QSTASH_CURRENT_SIGNING_KEY and QSTASH_NEXT_SIGNING_KEY.',
+      secretCheck('QSTASH_CURRENT_SIGNING_KEY and QSTASH_NEXT_SIGNING_KEY'),
       'QStash console: compare the signing keys.',
       'If the queue still drains, this is probably a random probe.',
     ],
     fix: [
-      'Copy the current and next signing keys from QStash into Vercel and redeploy.',
+      secretFix('QSTASH_CURRENT_SIGNING_KEY and QSTASH_NEXT_SIGNING_KEY (copied from QStash)'),
       'If the queue drains fine, ignore it.',
     ],
-    links: [VERCEL],
+    links: [AWS],
   },
   'wa:drain_error': {
     happening: 'The WhatsApp queue drain route crashed.',
     failing: 'Queued messages are not being sent until the drain runs cleanly.',
     check: [
-      'Vercel > Logs: filter /api/whatsapp/queue/drain.',
+      logsFor('/api/whatsapp/queue/drain'),
       'Sentry: newest error for that route.',
       'Supabase > Project status.',
     ],
@@ -236,7 +252,7 @@ const EXACT: Record<string, AlertGuide> = {
       'Fix the cause shown in the error (often Supabase or a token problem).',
       'Trigger the drain by hand with header x-cron-secret to confirm it works.',
     ],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
   'wa:daily_gym_error': {
     happening: 'The 9 AM IST WhatsApp automation failed for one or more gyms.',
@@ -247,10 +263,10 @@ const EXACT: Record<string, AlertGuide> = {
       'Supabase > gyms: is whatsapp_enabled on and the gym active?',
     ],
     fix: [
-      'Fix the error in Logs for that gym.',
+      'Fix the error in the logs for that gym.',
       cronRerun('/api/cron/whatsapp'),
     ],
-    links: [VERCEL],
+    links: [AWS],
   },
   'wa:recipient_reserve_failed': {
     happening: 'The check that enforces Meta\'s 250 unique recipients per 24 h is erroring.',
@@ -282,14 +298,14 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'WhatsApp webhook calls arrived with an invalid signature.',
     failing: 'Delivery receipts may be ignored. It may also be someone probing the URL.',
     check: [
-      'Vercel > Settings > Environment Variables: WHATSAPP_APP_SECRET matches Meta > App settings > App secret.',
+      secretCheck('that WHATSAPP_APP_SECRET matches Meta > App settings > App secret'),
       'Are delivery statuses still being recorded?',
     ],
     fix: [
-      'Correct WHATSAPP_APP_SECRET in Vercel and redeploy.',
+      secretFix('WHATSAPP_APP_SECRET'),
       'If statuses keep arriving normally, ignore it.',
     ],
-    links: [VERCEL, META],
+    links: [AWS, META],
   },
   'wa:webhook_schema_invalid': {
     happening: 'WhatsApp webhook payloads are arriving in a shape the app does not understand.',
@@ -297,55 +313,56 @@ const EXACT: Record<string, AlertGuide> = {
     check: [
       LOGS,
       'Meta app dashboard > Webhooks: did the API version or fields change?',
-      'WHATSAPP_API_VERSION in Vercel Environment Variables.',
+      'GitHub > repo Settings > Secrets and variables > Actions > Variables: WHATSAPP_API_VERSION.',
     ],
     fix: [
       'Align WHATSAPP_API_VERSION with the version configured in Meta.',
-      'If Meta changed the payload, update the webhook parser and redeploy.',
+      'If Meta changed the payload, update the webhook parser and push to main (it deploys).',
     ],
-    links: [META, VERCEL],
+    links: [META, AWS],
   },
   'wa:webhook_error': {
     happening: 'The WhatsApp webhook handler hit an error while processing an event.',
     failing: 'Some delivery receipts or replies may not be recorded.',
     check: [
-      'Vercel > Logs: filter /api/whatsapp/webhook.',
+      logsFor('/api/whatsapp/webhook'),
       'Supabase > Table editor > whatsapp_webhook_logs: recent rows with processed = false.',
     ],
     fix: [
-      'Fix the error shown in Logs and redeploy.',
+      'Fix the error shown in the logs and push to main (it deploys).',
       'Check Supabase status if it is a database error.',
     ],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
   'wa:token_invalid': {
     happening: 'Meta rejected our WhatsApp access token (invalid or expired).',
     failing: 'Every WhatsApp message fails: reminders, welcome messages and OTP codes.',
     check: [
-      'Vercel > Project > Settings > Environment Variables > WHATSAPP_ACCESS_TOKEN: is it set and current?',
+      secretCheck('that WHATSAPP_ACCESS_TOKEN is set and current'),
       'Meta Business Suite > Business settings > System users: is the token still valid?',
       'Supabase > whatsapp_send_queue: recent last_error mentions the token?',
     ],
     fix: [
       'Generate a new permanent token for the system user in Meta.',
-      'Paste it into WHATSAPP_ACCESS_TOKEN in Vercel, then redeploy.',
+      secretFix('WHATSAPP_ACCESS_TOKEN'),
       'Failed rows retry on the next queue drain.',
     ],
-    links: [META, VERCEL],
+    links: [META, AWS],
   },
   'wa:token_expired': {
     happening: 'The watchdog sees token errors in recent WhatsApp sends (or the live Meta check fails).',
     failing: 'Every WhatsApp message fails until the token is replaced.',
     check: [
-      'Vercel > Project > Settings > Environment Variables > WHATSAPP_ACCESS_TOKEN.',
+      secretCheck('WHATSAPP_ACCESS_TOKEN'),
       'Meta Business Suite > Business settings > System users: token status.',
       'Supabase > whatsapp_send_queue: last_error for recent failed rows.',
     ],
     fix: [
-      'Generate a new permanent token in Meta and paste it into WHATSAPP_ACCESS_TOKEN.',
-      'Redeploy, then confirm the alert clears on the next watchdog run (every 5 minutes).',
+      'Generate a new permanent token in Meta.',
+      secretFix('WHATSAPP_ACCESS_TOKEN'),
+      'Confirm the alert clears on the next watchdog run.',
     ],
-    links: [META, VERCEL],
+    links: [META, AWS],
   },
   'wa:meta_rate_limited': {
     happening: 'Meta is rate-limiting our WhatsApp sends.',
@@ -392,27 +409,27 @@ const EXACT: Record<string, AlertGuide> = {
     failing: 'Members get their WhatsApp messages late, or not at all.',
     check: [
       'QStash console > Logs: is the drain being called every 5 minutes?',
-      'Vercel > Logs: filter /api/whatsapp/queue/drain.',
+      logsFor('/api/whatsapp/queue/drain'),
       'Supabase > whatsapp_send_queue: oldest pending scheduled_at.',
     ],
     fix: [
       'Trigger the drain by hand: POST /api/whatsapp/queue/drain with header x-cron-secret.',
       'Fix the QStash or token problem found in the logs.',
     ],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
   'wa:queue_stuck_sending': {
     happening: 'A queue row has been "sending" for over 15 minutes.',
     failing: 'That message may never go out, and it blocks retry of itself.',
     check: [
       'Supabase > whatsapp_send_queue: filter status = sending, look at locked_at.',
-      'Vercel > Logs: any crash in the drain route?',
+      logsFor('crashes on /api/whatsapp/queue/drain'),
     ],
     fix: [
       'Run the drain by hand with x-cron-secret; it releases expired locks.',
-      'If it persists, fix the crash shown in Logs.',
+      'If it persists, fix the crash shown in the logs.',
     ],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
   'wa:queue_failed_high': {
     happening: '10 or more WhatsApp queue rows failed in the last 24 hours.',
@@ -432,71 +449,71 @@ const EXACT: Record<string, AlertGuide> = {
     failing: 'Delivery receipts and replies are not being applied.',
     check: [
       'Supabase > whatsapp_webhook_logs: rows with processed = false.',
-      'Vercel > Logs: filter /api/whatsapp/webhook for errors.',
+      logsFor('errors on /api/whatsapp/webhook'),
     ],
     fix: [
-      'Fix the processing error shown in Logs and redeploy.',
+      'Fix the processing error shown in the logs and push to main (it deploys).',
       'After the fix, new events process normally.',
     ],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
 
   // ── Crons, subscriptions ───────────────────────────────────────────────────
   'cron:secret_missing': {
     happening: 'CRON_SECRET is not set in production.',
     failing: 'The daily WhatsApp and subscription crons refuse to run, so reminders and expiries stop.',
-    check: ['Vercel > Project > Settings > Environment Variables > CRON_SECRET (Production).'],
+    check: [secretCheck('CRON_SECRET')],
     fix: [
-      'Add CRON_SECRET (a long random string) for Production.',
-      'Redeploy, then use the same value in the Worker or QStash headers.',
+      secretFix('CRON_SECRET (a long random string)'),
+      'Then run infra/set-qstash-schedules.sh so the QStash schedules send the same value.',
     ],
-    links: [VERCEL],
+    links: [AWS],
   },
   'cron:whatsapp:failed': {
     happening: 'The daily 9 AM IST WhatsApp cron failed.',
     failing: 'Today\'s renewal and gamification reminders were not queued.',
     check: [LOGS, 'Supabase > Project status.'],
-    fix: [cronRerun('/api/cron/whatsapp'), 'Fix the error shown in Logs first, otherwise the re-run fails again.'],
-    links: [VERCEL, SUPABASE],
+    fix: [cronRerun('/api/cron/whatsapp'), 'Fix the error shown in the logs first, otherwise the re-run fails again.'],
+    links: [AWS, SUPABASE],
   },
   'cron:subscription:failed': {
     happening: 'The daily subscription cron failed.',
     failing: 'Expired trials and plans may not be locked, and reminders may be missing.',
     check: [LOGS, 'Supabase > Project status.'],
-    fix: [cronRerun('/api/cron/subscription'), 'Fix the error shown in Logs first.'],
-    links: [VERCEL, SUPABASE],
+    fix: [cronRerun('/api/cron/subscription'), 'Fix the error shown in the logs first.'],
+    links: [AWS, SUPABASE],
   },
   'cron:whatsapp:stale': {
     happening: 'The daily WhatsApp cron has not succeeded for over 26 hours.',
     failing: 'No daily reminders have been queued since then.',
     check: [
-      'Vercel > Project > Settings > Cron Jobs: is /api/cron/whatsapp listed?',
-      'Vercel > Logs: filter /api/cron/whatsapp.',
-      'Vercel > Environment Variables: CRON_SECRET set.',
+      'QStash console > Schedules: is /api/cron/whatsapp listed, and did its last call succeed?',
+      logsFor('/api/cron/whatsapp'),
+      secretCheck('CRON_SECRET'),
     ],
-    fix: [cronRerun('/api/cron/whatsapp'), 'Fix what the logs show, then confirm the next scheduled run succeeds.'],
-    links: [VERCEL],
+    fix: [cronRerun('/api/cron/whatsapp'), 'If the schedule is missing, run infra/set-qstash-schedules.sh. Fix what the logs show, then confirm the next scheduled run succeeds.'],
+    links: [AWS],
   },
   'cron:subscription:stale': {
     happening: 'The daily subscription cron has not succeeded for over 26 hours.',
     failing: 'Gym trials and plans are not being expired on time.',
     check: [
-      'Vercel > Project > Settings > Cron Jobs: is /api/cron/subscription listed?',
-      'Vercel > Logs: filter /api/cron/subscription.',
-      'Vercel > Environment Variables: CRON_SECRET set.',
+      'QStash console > Schedules: is /api/cron/subscription listed, and did its last call succeed?',
+      logsFor('/api/cron/subscription'),
+      secretCheck('CRON_SECRET'),
     ],
-    fix: [cronRerun('/api/cron/subscription'), 'Fix what the logs show, then confirm the next scheduled run succeeds.'],
-    links: [VERCEL],
+    fix: [cronRerun('/api/cron/subscription'), 'If the schedule is missing, run infra/set-qstash-schedules.sh. Fix what the logs show, then confirm the next scheduled run succeeds.'],
+    links: [AWS],
   },
   'sub:cron_missed': {
     happening: 'Some gyms are more than a day past their end date but still not marked expired.',
     failing: 'Gyms keep access they should have lost.',
     check: [
       'Supabase > Table editor > gyms: trial or active gyms with an end date in the past.',
-      'Did the subscription cron run? Vercel > Logs: /api/cron/subscription.',
+      'Did the subscription cron run? QStash console > Schedules, and ' + logsFor('/api/cron/subscription'),
     ],
     fix: [cronRerun('/api/cron/subscription'), 'Fix the cron error if it fails.'],
-    links: [SUPABASE, VERCEL],
+    links: [SUPABASE, AWS],
   },
   'sub:requests_waiting': {
     happening: 'A payment request from a gym has been waiting for approval over 24 hours.',
@@ -525,8 +542,8 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'Saving a gym\'s subscription request failed after the proof uploaded.',
     failing: 'The gym\'s renewal request is not recorded.',
     check: ['Supabase > Project status.', 'Supabase > subscription_requests: can you insert a row?', LOGS],
-    fix: ['Ask the gym owner to submit again.', 'Fix the database error shown in Logs.'],
-    links: [SUPABASE, VERCEL],
+    fix: ['Ask the gym owner to submit again.', 'Fix the database error shown in the logs.'],
+    links: [SUPABASE, AWS],
   },
 
   // ── Other app areas ────────────────────────────────────────────────────────
@@ -534,8 +551,8 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'A bulk member import (Excel or CSV) failed at the final save step.',
     failing: 'The gym\'s members were not imported.',
     check: ['Read Details for the failing step.', LOGS, 'Supabase > members: were any rows partly saved?'],
-    fix: ['Ask the owner to upload the file again.', 'If it repeats, fix the error shown in Logs.'],
-    links: [VERCEL, SUPABASE],
+    fix: ['Ask the owner to upload the file again.', 'If it repeats, fix the error shown in the logs.'],
+    links: [AWS, SUPABASE],
   },
   'reports:rpc_failed': {
     happening: 'The owner Reports page could not load its data.',
@@ -545,8 +562,8 @@ const EXACT: Record<string, AlertGuide> = {
       'Supabase > SQL editor: confirm the reports function exists (missing migration is common).',
       LOGS,
     ],
-    fix: ['Run the latest migrations in the Supabase SQL editor.', 'Redeploy if the response shape changed.'],
-    links: [SUPABASE, VERCEL],
+    fix: ['Run the latest migrations in the Supabase SQL editor.', 'Redeploy if the response shape changed. ' + REDEPLOY],
+    links: [SUPABASE, AWS],
   },
   'auth:login_error': authGuide('login', 'Owners or members may be unable to sign in.'),
   'auth:signup_error': authGuide('owner signup', 'New gym owners may be unable to register.'),
@@ -558,16 +575,16 @@ const EXACT: Record<string, AlertGuide> = {
   'auth:signup_index_error': {
     happening: 'Writing the owner signup helper index to Redis failed.',
     failing: 'Low impact: resending signup from another device falls back to a slower lookup.',
-    check: ['Upstash console: is the database up?', 'Vercel > Environment Variables: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.'],
-    fix: ['If Redis is down, wait for it.', 'Correct the Upstash variables and redeploy if they are wrong.'],
-    links: [UPSTASH, VERCEL],
+    check: ['Upstash console: is the database up?', secretCheck('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN')],
+    fix: ['If Redis is down, wait for it.', secretFix('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN')],
+    links: [UPSTASH, AWS],
   },
   'activate:activity_log_error': {
     happening: 'A member activated their account but the activity log entry was not saved.',
     failing: 'Low impact: the member can use the app; only the log line is missing.',
     check: [LOGS, 'Supabase > Project status.'],
     fix: ['Usually no action. Fix the cause if it repeats.'],
-    links: [VERCEL, SUPABASE],
+    links: [AWS, SUPABASE],
   },
   'activate:redeem_error': activation('redeem link'),
   'activate:complete_error': activation('complete'),
@@ -577,9 +594,9 @@ const EXACT: Record<string, AlertGuide> = {
   'redis:down': {
     happening: 'Redis (Upstash) is configured but does not answer.',
     failing: 'Rate limiting and caching are degraded; some pages are slower, alert de-duplication falls back to memory.',
-    check: ['Upstash console: database status.', 'Vercel > Environment Variables: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.'],
-    fix: ['If Upstash is down, wait for it.', 'If the token changed, update both variables in Vercel and redeploy.'],
-    links: [UPSTASH, VERCEL],
+    check: ['Upstash console: database status.', secretCheck('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN')],
+    fix: ['If Upstash is down, wait for it.', 'If the token changed: ' + secretFix('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN')],
+    links: [UPSTASH, AWS],
   },
   'db:slow': {
     happening: 'A simple database query took over 2 seconds.',
@@ -600,9 +617,9 @@ const PREFIX: [string, AlertGuide][] = [
     {
       happening: 'One of the automatic health checks itself failed or timed out.',
       failing: 'That check is blind right now, so a real problem might go unnoticed.',
-      check: ['Vercel > Logs: filter /api/health/watchdog.', 'Supabase > Project status.', 'Upstash console: status.'],
-      fix: ['Fix the error shown in Logs.', watchdogRerun],
-      links: [VERCEL],
+      check: [logsFor('/api/health/watchdog'), 'Supabase > Project status.', 'Upstash console: status.'],
+      fix: ['Fix the error shown in the logs.', watchdogRerun],
+      links: [AWS],
     },
   ],
   [
@@ -610,9 +627,9 @@ const PREFIX: [string, AlertGuide][] = [
     {
       happening: 'Sentry raised an alert (new issue, error alert rule or metric alert) and forwarded it here.',
       failing: 'Depends on the issue: see the title and the Sentry link in the details.',
-      check: ['Open the Sentry link in the details and read the stack trace and affected release.', 'Check whether it started with the latest deploy.'],
+      check: ['Open the Sentry link in the details and read the stack trace and affected release.', 'Check whether it started with the latest deploy (GitHub > Actions > aws-deploy).'],
       fix: ['Fix the error in code and deploy, or resolve/ignore the issue in Sentry if it is harmless.'],
-      links: [VERCEL],
+      links: [AWS],
     },
   ],
   [

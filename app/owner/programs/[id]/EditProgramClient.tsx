@@ -152,7 +152,7 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
       )}
 
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="bg-surface rounded-2xl w-full max-w-md shadow-xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between p-5 border-b border-slate-100">
               <div className="flex items-center gap-3">

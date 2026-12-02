@@ -173,12 +173,12 @@ export function WhatsAppTemplateModal({ open, onClose, context, memberId, defaul
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/40 backdrop-blur-sm z-40"
+        className="modal-fade fixed inset-0 bg-black/40 backdrop-blur-sm z-40"
         onClick={status === 'sending' ? undefined : onClose}
       />
 
       {/* Sheet */}
-      <div className="fixed inset-x-0 bottom-0 z-50 flex flex-col bg-surface rounded-t-3xl shadow-2xl max-h-[90vh]">
+      <div className="modal-sheet fixed inset-x-0 bottom-0 z-50 flex flex-col bg-surface rounded-t-3xl shadow-2xl max-h-[90vh]">
 
         {/* Handle */}
         <div className="flex justify-center pt-3 pb-1">

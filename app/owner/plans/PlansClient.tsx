@@ -279,7 +279,7 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
 function Overlay({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   if (typeof document === 'undefined') return null
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-ink-900/60 p-0 sm:p-4" onClick={onClose}>
+    <div className="modal-overlay fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-ink-900/60 p-0 sm:p-4" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"

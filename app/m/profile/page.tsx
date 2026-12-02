@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import {
-  User, Phone, Mail, MapPin, Calendar, Heart, Shield, CreditCard,
+  User, Phone, Mail, MapPin, Calendar, CalendarCheck, ChevronRight, Heart, Shield, CreditCard,
 } from 'lucide-react'
 import { getMembershipPageData } from '@/lib/member/member-data'
 import { formatDate, formatPlan } from '@/lib/member/member-utils'
@@ -115,16 +115,6 @@ export default async function ProfilePage() {
                 </section>
               )}
               <div className="flex flex-wrap gap-2">
-                <Pressable className="flex-1">
-                  <Link href="/m/membership" className={`${actionLink} bg-surface-secondary text-slate-800`}>
-                    Details
-                  </Link>
-                </Pressable>
-                <Pressable className="flex-1">
-                  <Link href="/m/membership/renew" className={`${actionLink} bg-emphasis text-emphasis-fg`}>
-                    Renew
-                  </Link>
-                </Pressable>
                 {member.pending_amount > 0 && (
                   <Pressable className="w-full">
                     <Link href="/m/membership/pay-due" className={`${actionLink} w-full bg-red-600 text-white`}>
@@ -134,6 +124,25 @@ export default async function ProfilePage() {
                 )}
               </div>
             </div>
+          </StaggerItem>
+
+          {/* Attendance calendar */}
+          <StaggerItem>
+            <Pressable>
+              <Link
+                href="/m/attendance"
+                className="tile flex min-h-[64px] items-center gap-3 p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+                  <CalendarCheck aria-hidden="true" className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold text-slate-900">Show attendance</span>
+                  <span className="block text-xs text-slate-500">See the days you checked in</span>
+                </span>
+                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />
+              </Link>
+            </Pressable>
           </StaggerItem>
 
           {/* Personal details */}

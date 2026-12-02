@@ -703,7 +703,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
       )}
 
       {showExportModal && (
-        <div className="fixed inset-0 z-50 bg-ink-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="modal-overlay fixed inset-0 z-50 bg-ink-900/40 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             <div className="p-5 border-b border-slate-100">
               <h2 className="text-lg font-bold text-slate-900">Customize Export</h2>

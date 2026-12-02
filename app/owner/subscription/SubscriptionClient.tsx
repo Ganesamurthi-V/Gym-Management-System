@@ -524,7 +524,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
     { id: 'done', label: 'Done' },
   ]
   const modalIdx = MODAL_STEPS.findIndex(s => s.id === modalStep)
-  const supportHref = 'https://wa.me/919384886895?text=Hello GymFlow Support. I am having issues with my subscription payment.'
+  const supportHref = 'https://wa.me/919585738766?text=Hello GymFlow Support. I am having issues with my subscription payment.'
   const closeModal = () => {
     if (modalStep === 'done') {
       // The pending-request screen takes over once the server state is refreshed.
@@ -537,7 +537,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }
   const qrModal = qrOpen && step === 2 && typeof document !== 'undefined' ? createPortal(
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-md"
+      className="modal-overlay fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-ink-950/50 backdrop-blur-md"
       onClick={modalStep === 'upload' ? undefined : closeModal}
     >
       <div
@@ -1095,7 +1095,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
                 {/* The upload form lives in the payment card (Upload step); this reopens it there. */}
                 <div className="border-t border-slate-200 pt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <a
-                    href="https://wa.me/919384886895?text=Hello GymFlow Support. I am having issues with my subscription payment."
+                    href="https://wa.me/919585738766?text=Hello GymFlow Support. I am having issues with my subscription payment."
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 min-h-[44px] text-sm font-semibold text-brand-600 hover:text-brand-700 hover:underline transition-all"

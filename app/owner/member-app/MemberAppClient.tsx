@@ -2,63 +2,23 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Users, MailQuestion, Trophy } from 'lucide-react'
-import type { MemberAppData, MemberAppOverview, MemberPortalRow, InvitationActivity as InvitationRow } from '@/types/member-app'
+import { Users, Trophy } from 'lucide-react'
+import type { MemberAppData, MemberPortalRow } from '@/types/member-app'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
-import OverviewCards from '@/features/member-app/components/OverviewCards'
+import AppSummary from '@/features/member-app/components/AppSummary'
 import MemberPortalTable from '@/features/member-app/components/MemberPortalTable'
-import InvitationActivity from '@/features/member-app/components/InvitationActivity'
 import GamificationPanel from '@/features/member-app/components/GamificationPanel'
 import { tourAttr } from '@/lib/tours/anchors'
 
-type TabId = 'portal' | 'invitations' | 'gamification'
+type TabId = 'portal' | 'gamification'
 
 const TABS: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'portal',       label: 'Portal Access', icon: Users },
-  { id: 'invitations',  label: 'Invitations',   icon: MailQuestion },
-  { id: 'gamification', label: 'Gamification',  icon: Trophy },
+  { id: 'portal',       label: 'Members', icon: Users },
+  { id: 'gamification', label: 'Rewards', icon: Trophy },
 ]
-
-/**
- * Derives overview stats from the current portal rows so the cards update
- * immediately after mutations without waiting for a server round-trip.
- */
-function deriveOverview(rows: MemberPortalRow[]): MemberAppOverview {
-  const now = Date.now()
-  const todayStart = new Date().setHours(0, 0, 0, 0)
-  const weekAgo = now - 7 * 86_400_000
-  const monthAgo = now - 30 * 86_400_000
-
-  let active = 0
-  let pending = 0
-  let todayLogins = 0
-  let weeklyActive = 0
-  let monthlyActive = 0
-
-  for (const row of rows) {
-    if (row.portalStatus === 'enabled' && !row.suspended) active++
-    if (row.invitationStatus === 'pending') pending++
-    if (row.lastLogin) {
-      const t = new Date(row.lastLogin).getTime()
-      if (t >= todayStart) todayLogins++
-      if (t >= weekAgo) weeklyActive++
-      if (t >= monthAgo) monthlyActive++
-    }
-  }
-
-  return {
-    appStatus: 'Online',
-    activeMembers: active,
-    pendingInvitations: pending,
-    todaysLogins: todayLogins,
-    weeklyActiveUsers: weeklyActive,
-    monthlyActiveUsers: monthlyActive,
-  }
-}
 
 export default function MemberAppClient({
   gymId,
-  gymName,
   initialData,
 }: {
   gymId: string
@@ -68,19 +28,10 @@ export default function MemberAppClient({
   const router = useRouter()
   const [tab, setTab] = useState<TabId>('portal')
   const [portalRows, setPortalRows] = useState<MemberPortalRow[]>(initialData.portalRows)
-  const [invitations, setInvitations] = useState<InvitationRow[]>(initialData.invitations)
-  const [overview, setOverview] = useState<MemberAppOverview>(initialData.overview)
-
-  // Keep overview in sync with portal rows
-  useEffect(() => {
-    setOverview(deriveOverview(portalRows))
-  }, [portalRows])
 
   // Sync from server when initialData changes (after router.refresh())
   useEffect(() => {
     setPortalRows(initialData.portalRows)
-    setInvitations(initialData.invitations)
-    setOverview(initialData.overview)
   }, [initialData])
 
   // Realtime: subscribe to member table changes for this gym
@@ -125,7 +76,7 @@ export default function MemberAppClient({
     if (updatedRows) {
       setPortalRows(updatedRows)
     }
-    // Trigger server re-render to update invitations + any other derived state
+    // Trigger server re-render to pick up the authoritative rows
     router.refresh()
   }, [router])
 
@@ -137,13 +88,13 @@ export default function MemberAppClient({
           Member App
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Monitor portal health and manage member access for {gymName}.
+          See who uses the member app and invite the rest.
         </p>
       </div>
 
-      {/* Overview cards — always visible, derived from current state */}
+      {/* Summary: derived from current rows so it updates right after a mutation */}
       <div {...tourAttr('memberAppOverview')}>
-        <OverviewCards overview={overview} />
+        <AppSummary rows={portalRows} onMutationComplete={onMutationComplete} />
       </div>
 
       {/* Tabs */}
@@ -177,7 +128,6 @@ export default function MemberAppClient({
       {/* Panel */}
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
         {tab === 'portal' && <MemberPortalTable rows={portalRows} onMutationComplete={onMutationComplete} />}
-        {tab === 'invitations' && <InvitationActivity invitations={invitations} />}
         {tab === 'gamification' && (
           <GamificationPanel summary={initialData.gamification} leaderboard={initialData.leaderboard} />
         )}

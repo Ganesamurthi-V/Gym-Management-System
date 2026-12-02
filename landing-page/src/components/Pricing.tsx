@@ -6,7 +6,6 @@ import {
   PLANS,
   WHATSAPP_ADDON_PRICE,
   formatINR,
-  perMonth,
   savingPercent,
 } from '../data/plans';
 
@@ -43,6 +42,15 @@ const FREE_CARD: Card = {
   ],
 };
 
+/* Both billing terms include the same things, so they share one list; only the price differs. */
+const PAID_FEATURES = [
+  'Everything in Free and:',
+  'Unlimited members',
+  'Member app and workouts',
+  'Reports and analytics',
+  'WhatsApp reminders',
+];
+
 /* One paid card whose contents follow the Monthly / Yearly switch above it. */
 const PAID_CARDS: Record<'monthly' | 'yearly', Card> = {
   monthly: {
@@ -52,13 +60,7 @@ const PAID_CARDS: Record<'monthly' | 'yearly', Card> = {
     price: MONTHLY.price,
     unit: '/ month',
     cta: 'Start free trial',
-    features: [
-      'Everything in Free and:',
-      'Unlimited members',
-      'Member app and workouts',
-      'Reports and analytics',
-      'WhatsApp reminders',
-    ],
+    features: PAID_FEATURES,
     highlight: true,
   },
   yearly: {
@@ -67,16 +69,9 @@ const PAID_CARDS: Record<'monthly' | 'yearly', Card> = {
     tagline: 'Best value, billed once a year',
     price: YEARLY.price,
     unit: '/ year',
-    note: `${formatINR(perMonth(YEARLY))} / month`,
     badge: `Save ${savingPercent(YEARLY)}%`,
     cta: 'Start free trial',
-    features: [
-      'Everything in Free and:',
-      'Unlimited members, member app and WhatsApp reminders',
-      `Save ${formatINR(MONTHLY.price * YEARLY.months - YEARLY.price)} compared with paying monthly`,
-      'About 2 months free',
-      'Pay once, covered for 12 months',
-    ],
+    features: PAID_FEATURES,
     highlight: true,
   },
 };

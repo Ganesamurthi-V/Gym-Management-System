@@ -589,20 +589,8 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
         }
       }
     }
-    // ── Member Web Push (expiring, body progress, we-miss-you, weekly quote) ──
-    // Last and fully isolated: a push failure must never fail or alter the WhatsApp run. Not a Vercel cron;
-    // it rides this one (09:00 IST, inside the 07:00-21:00 push window). No-op unless VAPID is configured.
-    try {
-      const { isPushConfigured } = await import('@/lib/push/config')
-      if (isPushConfigured()) {
-        const { runDailyPushStep } = await import('@/lib/push/daily')
-        await runDailyPushStep()
-      }
-    } catch (err) {
-      console.error('[WA Automation] Push step failed:', err instanceof Error ? err.message : String(err))
-    }
     // ── Owner activity retention (15 days) ──
-    // Isolated like the push step: a cleanup failure must never fail the WhatsApp run.
+    // Isolated: a cleanup failure must never fail the WhatsApp run.
     try {
       const { data: deleted, error } = await supabase.rpc('delete_old_owner_activity', { p_days: 15 })
       if (error) throw new Error(error.message)

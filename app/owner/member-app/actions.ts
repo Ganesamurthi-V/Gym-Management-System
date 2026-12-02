@@ -755,6 +755,15 @@ export async function markGamificationPrizeAwarded(input: unknown): Promise<Gami
     gamificationLog.error('prize message failed', { detail: err instanceof Error ? err.message : String(err) })
   }
 
+  // Tell the winner in the app too. Only reached on a fresh insert (the 23505 duplicate path returned above).
+  // Awaited like the WhatsApp message above; publishPushJob never throws.
+  const { publishPushJob } = await import('@/lib/push/publish')
+  const { PUSH_COPY } = await import('@/lib/push/payload')
+  await publishPushJob({
+    gymId: owner.gymId, kind: 'prize', ref: data.id, memberIds: [memberId], tag: `prize-${data.id}`,
+    body: PUSH_COPY.prize(board, prize), url: '/m/rewards',
+  })
+
   const award = mapAward(data) ?? undefined
   return {
     success: true,

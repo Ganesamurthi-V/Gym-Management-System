@@ -46,7 +46,7 @@ Short, quotable answers to what people most often ask. Each matches the website.
   any issues we are working on. If it shows all clear and something still looks
   wrong, message us on WhatsApp or email support@thegymflow.in.
 - **How do I contact GymFlow?** Email support@thegymflow.in, or phone / WhatsApp
-  +91 93848 86895.
+  +91 95857 38766.
 
 ## Pricing
 
@@ -108,6 +108,7 @@ One page per feature, each explaining what it does and how it works:
 - [Gym software for India](https://www.thegymflow.in/gym-management-software-india): how GymFlow fits Indian gyms: rupees, UPI, WhatsApp and Indian time.
 - [Support across India](https://www.thegymflow.in/gym-software-india-support): direct support within 24 hours, in English and Tamil, for gyms anywhere in India.
 - [Gym software under ₹1,000 a month](https://www.thegymflow.in/gym-management-software-under-1000-india): what GymFlow costs, what the price includes and what is not charged.
+- [Best gym management software in India](https://www.thegymflow.in/best-gym-management-software-india): 11 tools compared on price, WhatsApp, UPI, biometric and member apps, from each vendor's own website.
 
 ## Not to be confused with
 
@@ -160,7 +161,7 @@ in the plan rather than sold as an add-on.
 
 - Status: https://status.thegymflow.in
 - Email: support@thegymflow.in
-- Phone: +91 93848 86895
+- Phone: +91 95857 38766
 - Registered address: No. 126, Anbu Nagar, Achariyapuram, Villianur,
   Puducherry 605110, India
 

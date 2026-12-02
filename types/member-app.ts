@@ -20,21 +20,6 @@ import type { TemplateId } from '@/types/whatsapp'
 import type { GamificationSettings, LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Section 1 — Overview
-// ─────────────────────────────────────────────────────────────────────────────
-
-export type AppStatus = 'Online' | 'Offline'
-
-export interface MemberAppOverview {
-  appStatus: AppStatus
-  activeMembers: number
-  pendingInvitations: number
-  todaysLogins: number
-  weeklyActiveUsers: number
-  monthlyActiveUsers: number
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Section 2 — Member Portal Management
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -85,22 +70,6 @@ export type MemberBulkAction =
   | 'bulk_send_invitation'
   | 'bulk_suspend'
   | 'bulk_export'
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 3 — Invitation Activity
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface InvitationActivity {
-  id: string
-  memberId: string
-  memberName: string
-  memberNumber: number
-  /** ISO datetime */
-  sentOn: string
-  status: Exclude<InvitationStatus, 'not_sent'>
-  /** ISO datetime */
-  activatedOn: string | null
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 4 — Member Activity
@@ -285,9 +254,7 @@ export interface PortalSettingsData {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface MemberAppData {
-  overview: MemberAppOverview
   portalRows: MemberPortalRow[]
-  invitations: InvitationActivity[]
   gamification: GamificationSummary
   /** Server-rendered first page of the default board (last 7 days); the panel polls from there. */
   leaderboard: LeaderboardRow[]

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildPushPayload, sanitizePushUrl, PUSH_COPY } from '@/lib/push/payload'
 import { PUSH_LIMITS } from '@/types/push'
+import { DAILY_QUOTES } from '@/lib/member/daily-quote'
 
 describe('buildPushPayload', () => {
   it('uses the gym name as title and defaults the tag to the kind', () => {
@@ -25,27 +26,48 @@ describe('sanitizePushUrl', () => {
     it(`replaces ${JSON.stringify(u)}`, () => expect(sanitizePushUrl(u)).toBe('/m/home'))
 })
 
+describe('emoji truncation', () => {
+  it('never leaves half of a surrogate pair', () => {
+    for (let pad = 0; pad < 3; pad++) {
+      const long = 'x'.repeat(pad) + '💪'.repeat(200)
+      const p = buildPushPayload('notice', { gymName: long, body: long, url: '/m/home' })
+      for (const s of [p.title, p.body]) {
+        expect(s).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+        expect(s.endsWith('…')).toBe(true)
+      }
+      expect(p.title.length).toBeLessThanOrEqual(PUSH_LIMITS.titleMax)
+      expect(p.body.length).toBeLessThanOrEqual(PUSH_LIMITS.bodyMax)
+    }
+  })
+})
+
 describe('PUSH_COPY', () => {
-  const emoji = /[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}]/u
+  const rotating = [
+    'motivation', 'eveningMotivation', 'weighIn', 'measurements', 'bodyNudge', 'goalDateNear',
+    'goalReached', 'goalNudge', 'leaderboard', 'missYou', 'streakRisk',
+  ] as const
+  const variants = (k: (typeof rotating)[number]) => [...new Set(Array.from({ length: 12 }, (_, i) => PUSH_COPY[k](i)))]
   const all: string[] = [
     PUSH_COPY.renewalApproved, PUSH_COPY.renewalRejected, PUSH_COPY.dueApproved, PUSH_COPY.dueRejected,
-    PUSH_COPY.expiring(1), PUSH_COPY.expiring(3), PUSH_COPY.weighIn, PUSH_COPY.measurements,
-    PUSH_COPY.goalDateNear, PUSH_COPY.goalReached,
-    ...[0, 1, 2].map(i => PUSH_COPY.missYou(i)), ...[0, 1].map(i => PUSH_COPY.streakRisk(i)),
+    PUSH_COPY.expiring(1), PUSH_COPY.expiring(3), ...rotating.flatMap(variants),
   ]
-  it('has no emojis, money or weights, and fits the body limit', () => {
+  it('has one or two emojis, no money, weights or grace wording, and fits the body limit', () => {
     for (const s of all) {
-      expect(s).not.toMatch(emoji)
-      expect(s).not.toMatch(/₹|\brs\b|\bkg\b/i)
+      const n = s.match(/\p{Extended_Pictographic}/gu)?.length ?? 0
+      expect(n, s).toBeGreaterThanOrEqual(1)
+      expect(n, s).toBeLessThanOrEqual(2)
+      expect(s).not.toMatch(/₹|\brs\b|\bkg\b|grace|overdue/i)
       expect(s.length).toBeLessThanOrEqual(PUSH_LIMITS.bodyMax)
     }
   })
-  it('rotates the variants', () => {
-    expect(new Set([0, 1, 2].map(i => PUSH_COPY.missYou(i))).size).toBe(3)
-    expect(new Set([0, 1].map(i => PUSH_COPY.streakRisk(i))).size).toBe(2)
+  it('rotates enough variants', () => {
+    expect(variants('motivation').length).toBeGreaterThanOrEqual(5)
+    expect(variants('eveningMotivation').length).toBeGreaterThanOrEqual(5)
+    for (const k of rotating) expect(variants(k).length, k).toBeGreaterThanOrEqual(3)
   })
-  it('passes the notice title and quote through', () => {
-    expect(PUSH_COPY.notice('Holiday')).toBe('Holiday')
-    expect(PUSH_COPY.weeklyQuote('Keep going')).toBe('Keep going')
+  it('adds an emoji to the notice title and the quote, which stays within the limit', () => {
+    expect(PUSH_COPY.notice('Holiday')).toBe('📢 Holiday')
+    expect(PUSH_COPY.weeklyQuote('Keep going')).toBe('Keep going ✨')
+    for (const q of DAILY_QUOTES) expect(PUSH_COPY.weeklyQuote(q).length).toBeLessThanOrEqual(PUSH_LIMITS.bodyMax)
   })
 })

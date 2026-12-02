@@ -2,6 +2,9 @@ import { withAuth, apiError, apiSuccess } from '@/lib/api/withAuth'
 import { handleSupabaseError } from '@/app/api/_guard'
 import { EVENT_LIMITS } from '@/lib/gamification/constants'
 import { createEventSchema } from '@/lib/gamification/events'
+import { publishPushJob } from '@/lib/push/publish'
+import { PUSH_COPY } from '@/lib/push/payload'
+import { todayIST } from '@/lib/utils'
 import { GYM_EVENT_COLUMNS, mapGymEventRow, type GymEventRow } from '@/lib/gamification/mapEvents'
 
 export const dynamic = 'force-dynamic'
@@ -113,6 +116,15 @@ export const POST = withAuth('GAMIFICATION_EVENTS_POST', async (req, { gym, supa
     const { data: n, error: evalError } = await supabase.rpc('evaluate_gym_events', { p_event_id: event.id })
     if (evalError) log.error('evaluate_gym_events failed after create', evalError)
     else newCompletions = typeof n === 'number' ? n : 0
+
+    // Tell members about a challenge they can still join. Best effort and not awaited: a push problem must never
+    // fail or slow the owner's save. gym.id is the session's gym.
+    if (event.endDate >= todayIST()) {
+      void publishPushJob({
+        gymId: gym.id, kind: 'challenge', ref: event.id, tag: `challenge-${event.id}`,
+        body: PUSH_COPY.challenge(event.title, event.endDate), url: '/m/rewards',
+      }).catch(err => log.error('Challenge push publish failed', err))
+    }
   }
 
   return apiSuccess({ event, newCompletions }, 201)

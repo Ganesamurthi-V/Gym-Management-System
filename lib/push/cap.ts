@@ -84,7 +84,8 @@ export async function readPushHistory(memberIds: string[], now = new Date()): Pr
 
 /** Counts a sent non-essential push. Essential kinds are not counted. Never throws. */
 export async function recordPush(memberId: string, kind: PushKind, now = new Date()): Promise<void> {
-  if (isEssential(kind) || !redisConfigured()) return
+  // leaderboard_event has its own cap (leaderboardCap.ts) and must not eat the five scheduled pushes.
+  if (isEssential(kind) || kind === 'leaderboard_event' || !redisConfigured()) return
   try {
     const { redis } = await import('@/lib/redis')
     const dk = dayKey(memberId, now)

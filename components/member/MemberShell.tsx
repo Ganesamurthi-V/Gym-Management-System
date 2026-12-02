@@ -8,7 +8,7 @@ export function MemberShell({ children }: Readonly<{ children: React.ReactNode }
         {children}
       </main>
       <BottomNav />
-      {/* Warms the Router Cache + client data cache after paint. Renders nothing. */}
+      {/* Warms the Router Cache after paint. Renders nothing. */}
       <MemberDataWarmer />
     </div>
   )

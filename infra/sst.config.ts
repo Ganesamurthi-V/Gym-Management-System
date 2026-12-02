@@ -67,6 +67,20 @@ export default $config({
       environment,
       // SST also applies this timeout as the CloudFront origin read timeout, so no transform is needed.
       server: { timeout: '60 seconds', memory: '1024 MB', architecture: 'x86_64' },
+      // _next/static is already immutable for a year. Images in public/ default to max-age=0, so every page view
+      // re-checks each one; let browsers keep them for 7 days. Their names are not hashed: give a replaced image
+      // a new filename, or phones show the old one for up to a week. sw.js, the manifests and offline.html
+      // stay on the default so app updates arrive at once.
+      assets: {
+        fileOptions: [
+          {
+            files: ['badges/**', 'level/**', 'upi/**', '*.{png,jpeg,ico}'],
+            cacheControl: 'public,max-age=604800,stale-while-revalidate=86400',
+          },
+        ],
+      },
+      // HTTP/3 connects faster and stalls less on lossy mobile networks; older clients keep using HTTP/2.
+      transform: { cdn: { transform: { distribution: { httpVersion: 'http2and3' } } } },
     })
   },
 })

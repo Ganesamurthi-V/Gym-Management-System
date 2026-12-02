@@ -10,7 +10,7 @@
  * (see `experimental.staleTimes` in next.config.mjs), so this skeleton is only
  * shown on a genuine first load — never on a cached tab switch.
  *
- * Shaped like the shared frame: top bar row, headline, week strip, wide card, tile.
+ * Shaped like the shared frame: top bar row, headline, tile, wide card.
  */
 export default function MemberLoading() {
   return (
@@ -31,18 +31,11 @@ export default function MemberLoading() {
           <div className="mt-2 h-8 w-64 max-w-full animate-pulse rounded-full bg-slate-200" />
         </div>
 
-        {/* Week strip: 7 chips */}
-        <div className="mb-6 grid grid-cols-7 gap-1.5">
-          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-            <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />
-          ))}
-        </div>
+        {/* Tile */}
+        <div className="mb-6 h-28 animate-pulse rounded-3xl bg-slate-100" />
 
         {/* Wide card */}
-        <div className="mb-6 h-44 w-[85%] animate-pulse rounded-3xl bg-slate-100" />
-
-        {/* Tile */}
-        <div className="h-28 animate-pulse rounded-3xl bg-slate-100" />
+        <div className="h-44 animate-pulse rounded-3xl bg-slate-100" />
       </div>
     </div>
   )

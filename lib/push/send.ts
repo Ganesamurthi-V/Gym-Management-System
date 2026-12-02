@@ -10,6 +10,7 @@ import { configureWebPush } from './config'
 import { isAllowedPushEndpoint } from './validate'
 import { buildPushPayload } from './payload'
 import { recordPush } from './cap'
+import { claimLeaderboardEventSlot, inLeaderboardEventWindow, releaseLeaderboardEventSlot } from './leaderboardCap'
 
 export const PUSH_TIME_BUDGET_MS = 40_000
 const PAGE_SIZE = 100
@@ -72,6 +73,8 @@ export async function sendPushToMembers(
 
   const now = opts.now ?? Date.now
   const deadline = now() + (opts.budgetMs ?? PUSH_TIME_BUDGET_MS)
+  // Rank-change pushes only go out in waking hours, checked at send time (a queued job can arrive late).
+  if (job.kind === 'leaderboard_event' && !inLeaderboardEventWindow(new Date(now()))) return result
   const db = opts.db ?? createAdminClient()
 
   // Same rule as member_app_allowed(), at gym level: gym writable, plan includes the member app, and on a
@@ -155,8 +158,11 @@ async function sendToMember(
 ): Promise<void> {
   const dedupeKey = `push:${job.kind}:${job.ref}:${memberId}`
   if (!(await claimDedupe(dedupeKey))) return
+  // Own daily budget (2 per member), taken before sending and given back if nothing was delivered.
+  const lbEvent = job.kind === 'leaderboard_event'
+  if (lbEvent && !(await claimLeaderboardEventSlot(memberId))) return
 
-  const payload = JSON.stringify(buildPushPayload(job.kind, { gymName, body: job.body, url: job.url, tag: job.tag }))
+  const payload = JSON.stringify(buildPushPayload(job.kind, { gymName, body: job.body, url: job.url, tag: job.tag, title: job.title }))
   let delivered = 0
   let transientFailures = 0
 
@@ -201,6 +207,10 @@ async function sendToMember(
   }
 
   if (delivered > 0) await recordPush(memberId, job.kind)
-  // Nothing reached any device because of transient errors: let a retry try again.
-  else if (transientFailures > 0) await releaseDedupe(dedupeKey)
+  else {
+    // Nothing reached a phone: hand the daily slot back.
+    if (lbEvent) await releaseLeaderboardEventSlot(memberId)
+    // Transient errors: let a retry try again.
+    if (transientFailures > 0) await releaseDedupe(dedupeKey)
+  }
 }

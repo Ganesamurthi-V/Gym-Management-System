@@ -16,14 +16,21 @@ export function sanitizePushUrl(url: string): string {
 
 export function buildPushPayload(
   kind: PushKind,
-  input: { gymName: string; body: string; url: string; tag?: string },
+  input: { gymName: string; body: string; url: string; tag?: string; title?: string },
 ): PushPayload {
   return {
-    title: trimTo(input.gymName || 'Your gym', PUSH_LIMITS.titleMax),
+    title: trimTo(input.title || input.gymName || 'Your gym', PUSH_LIMITS.titleMax),
     body: trimTo(input.body, PUSH_LIMITS.bodyMax),
     url: sanitizePushUrl(input.url),
     tag: input.tag || kind,
   }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** 'YYYY-MM-DD' -> '5 Dec'. Pure string work: no timezone shift. */
+export function shortDate(date: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(date)
+  return m ? `${Number(m[2])} ${MONTHS[Number(m[1]) - 1] ?? ''}`.trim() : date
 }
 
 const pick = (variants: readonly string[], seed: number) => variants[Math.abs(seed) % variants.length]
@@ -40,7 +47,17 @@ export const PUSH_COPY = {
   dueApproved: 'Your due payment was approved ✅ Thank you 🙏',
   dueRejected: 'Your due payment could not be approved ⚠️ Open the app to see why.',
   /** The notice title is the owner's own text; the builder trims it to the body limit. */
-  notice: (title: string) => `📢 ${title}`,
+  notice: (title: string, body?: string) => `📢 ${title}${body && body.trim() ? `: ${body}` : ''}`,
+  /** Title for a notice push: the gym name is cut first so the label survives a long name. */
+  noticeTitle: (gymName: string) => `${trimTo(gymName || 'Your gym', PUSH_LIMITS.titleMax - ' · Announcement'.length)} · Announcement`,
+  /** `endDate` is a YYYY-MM-DD IST date; the challenge title is the owner's own text (cut so "Ends" always fits). */
+  challenge: (title: string, endDate: string) => `🎯 New challenge: ${trimTo(title, 70)}. Ends ${shortDate(endDate)}. Join in!`,
+  prize: (board: 'week' | 'month', prize: string) =>
+    `🏆 You won the ${board === 'week' ? 'weekly' : 'monthly'} leaderboard prize: ${trimTo(prize, 80)}. Collect it at the desk.`,
+  /** `name` must already be masked ("Akhil P."). */
+  passed: (name: string, rank: number) =>
+    `🔥 ${name} just moved ahead of you on this week's board. You are #${rank} now. One visit gets you back in the race 💪`,
+  topRank: (rank: number, gymName: string) => `🏆 You are #${rank} on this week's board at ${gymName}!`,
   expiring: (daysLeft: 1 | 3) =>
     daysLeft === 1
       ? 'Your membership ends tomorrow ⏰ Renew to keep training 💪'

@@ -62,6 +62,24 @@ beforeEach(() => {
 })
 
 describe('sendPushToMembers', () => {
+  it('uses the job title instead of the gym name', async () => {
+    send.mockResolvedValue({})
+    const { db } = fakeDb([sub('s1', 'm1')])
+    await sendPushToMembers({ ...job, title: 'Iron Gym · Announcement' }, { db })
+    expect(JSON.parse(send.mock.calls[0][1]).title).toBe('Iron Gym · Announcement')
+  })
+
+  it('sends a leaderboard_event only inside 05:00-22:00 IST and only with Redis (own cap)', async () => {
+    send.mockResolvedValue({})
+    const lb = { ...job, kind: 'leaderboard_event' as const, ref: 'r1' }
+    const night = Date.UTC(2026, 10, 9, 17, 0) // 22:30 IST
+    expect(await sendPushToMembers(lb, { db: fakeDb([sub('s1', 'm1')]).db, now: () => night })).toMatchObject({ sent: 0 })
+    // Daytime but no Redis configured: fails closed.
+    const day = Date.UTC(2026, 10, 9, 6, 0) // 11:30 IST
+    expect(await sendPushToMembers(lb, { db: fakeDb([sub('s1', 'm1')]).db, now: () => day })).toMatchObject({ sent: 0 })
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('sends the payload with TTL and normal urgency and resets failure_count', async () => {
     send.mockResolvedValue({})
     const { db, updates } = fakeDb([sub('s1', 'm1', GOOD + 's1', 2)])

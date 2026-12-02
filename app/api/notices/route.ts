@@ -41,7 +41,7 @@ export const POST = withAuth(
 
     // Best effort and not awaited: a push problem must never fail or slow the owner's save.
     if (data.is_active && (!data.expires_on || data.expires_on >= todayIST())) {
-      void publishPushJob({ gymId: gym.id, kind: 'notice', ref: data.id, body: PUSH_COPY.notice(data.title), url: '/m/notifications' })
+      void publishPushJob({ gymId: gym.id, kind: 'notice', ref: data.id, title: PUSH_COPY.noticeTitle(gym.name), body: PUSH_COPY.notice(data.title, data.body), url: '/m/notifications' })
         .catch(err => log.error('Notice push publish failed', err))
     }
 

@@ -5,6 +5,7 @@ import { deleteCache } from '@/lib/cache'
 import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
 import { toggleAttendance } from '@/lib/attendance/toggle'
+import { scheduleLeaderboardPush } from '@/lib/push/leaderboardEvents'
 
 export const dynamic = 'force-dynamic'
 
@@ -106,6 +107,9 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
   if (result.action === 'check_in') {
     // Dashboard caches today's attendance count for 5 minutes; same key it writes.
     await deleteCache(cacheKeys.dashboard(gym.id, todayIST()))
+
+    // Rank-change pushes run after the response; gym.id is the server-resolved gym.
+    scheduleLeaderboardPush({ gymId: gym.id, memberId: memberData.id, attendanceId: result.attendanceId, date })
 
     return NextResponse.json({
       success: true,

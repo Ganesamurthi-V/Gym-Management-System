@@ -53,10 +53,26 @@ Production runs on AWS with SST (`infra/sst.config.ts`). The public values and `
 
 ## Anti-spam
 
-- Essential kinds (`notice`, `payment_decision`) always go out.
+- Essential kinds (`notice`, `payment_decision`, `challenge`, `prize`) always go out.
 - All other kinds share a limit of 5 per day and 35 per week per member, by priority. They only go out between 07:00 and 21:00 IST.
 - Before publishing, call `pickPushesForDay(candidates, history, now)` with `readPushHistory`.
 - `sendPushToMembers` calls `recordPush` after a successful non-essential send.
+
+- `leaderboard_event` is neither essential nor part of the five scheduled pushes: it has its own cap (`leaderboardCap.ts`), at most 2 per member per IST day (Redis key `push:lbev:d:<YYYYMMDD>:<memberId>`), only 05:00 to 21:59 IST, checked at send time. Without Redis none are sent. It never touches the scheduled counter (`recordPush` skips it).
+
+## Event pushes (real details)
+
+Lock-screen rule for these: owner-written text, ranks, masked names, prize names and dates are allowed. Still never money amounts, weights or body measurements. A job may carry `title` (max 60); without it the title is the gym name. All of them go through `publishPushJob`, so the plan gate in `sendPushToMembers` still applies. Copy is in `PUSH_COPY` (`payload.ts`); `bodyMax` is 180.
+
+| Event | Trigger | Title | Body | Url | Who |
+|-------|---------|-------|------|-----|-----|
+| `notice` | `POST /api/notices`, active and not expired | `<gym> · Announcement` | `📢 <title>: <body>` | `/m/notifications` | all subscribed members |
+| `challenge` | `POST /api/gamification/events`, active and `end_date` today or later | gym name | `🎯 New challenge: <title>. Ends <d MMM>. Join in!` | `/m/rewards` | all subscribed members |
+| `prize` | `markGamificationPrizeAwarded` (`app/owner/member-app/actions.ts`), fresh insert only (not the 23505 path) | gym name | `🏆 You won the <weekly or monthly> leaderboard prize: <prize>. Collect it at the desk.` | `/m/rewards` | the winner (`ref` = award id) |
+| `leaderboard_event`, passed | after a check-in that adds the checker's first attended day today | gym name | `🔥 <masked name> just moved ahead of you on this week's board. You are #<rank> now. One visit gets you back in the race 💪` | `/m/leaderboard` | members the checker passed (up to 20, one job each; `ref` = `passed-<attendance id>-<member id>`) |
+| `leaderboard_event`, top 3 | same check-in, checker's new weekly rank is 1 to 3 and better than before | gym name | `🏆 You are #<rank> on this week's board at <gym>!` | `/m/leaderboard` | the checker (`ref` = `top-<attendance id>-<member id>`) |
+
+Leaderboard events: `scheduleLeaderboardPush` (`leaderboardEvents.ts`) is called after a successful check-in (not check-out or undo) from `/api/attendance/check` and from biometric punches (`processPunch.ts`). It runs through `after()` so the kiosk is not slowed, and never throws. It is skipped when the check-in is not for today, when a device punch is older than 10 minutes, when `gym_gamification_settings.leaderboards_enabled` is false, when the checker opted out, or when the board has fewer than `MIN_BOARD_SIZE_FOR_RANK_UP` members. The pure `boardChanges(before, after, checkerId)` (`boardChanges.ts`) compares the weekly board without and with the new attendance row: a member is "passed" when their rank was level with or ahead of the checker's and is now strictly behind. A second session on the same day adds no attended day, so both boards are equal and nothing is sent. `boardChanges.ts` mirrors `get_gym_leaderboard('week')`; change them together. Only the masked name (`maskName`) is ever used.
 
 ## Scheduled pushes
 
@@ -82,8 +98,8 @@ Every subscribed member with an active membership (latest `end_date` today or la
 
 ## Adding an event kind
 
-1. Add the kind to `PushKind`, `PUSH_PRIORITY` and `PUSH_TTL_SECONDS` in `types/push.ts`. Add it to `ESSENTIAL_PUSH_KINDS` only if it must bypass the cap.
-2. Add the kind to the enum in `app/api/push/send/route.ts`.
+1. Add the kind to `PushKind`, `PUSH_PRIORITY` and `PUSH_TTL_SECONDS` in `types/push.ts`. Add it to `ESSENTIAL_PUSH_KINDS` only if it must bypass the cap. Owner-triggered, per-member texts need a `ref` unique per member and event, because the QStash dedup id is `push-{kind}-{ref}-{gym}`.
+2. Add the kind to the enum in `app/api/push/send/route.ts` (the optional `title` is validated there too).
 3. Add copy to `PUSH_COPY` in `payload.ts`. Keep it short and positive, with one or two emojis and no amounts or weights (lock screens are public).
 4. At the trigger, call `publishPushJob({ gymId, kind, ref, memberIds?, body, url })`. Use a `ref` that stays the same for the event, because it is the dedupe key. The `url` must start with `/m/`.
 5. Add a test in `__tests__/push/`.

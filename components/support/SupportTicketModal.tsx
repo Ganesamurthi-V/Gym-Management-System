@@ -156,7 +156,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
   */
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200"
       onClick={resetAndClose}
     >
       <div

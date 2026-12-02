@@ -130,13 +130,17 @@ cron.
 |-------------|------|-----------|------------|
 | `gymflow-cron-whatsapp` | `/api/cron/whatsapp` | 03:30 | 09:00 |
 | `gymflow-cron-subscription` | `/api/cron/subscription` | 00:00 | 05:30 |
-| `gymflow-cron-push-evening` | `/api/cron/push-evening` | 13:30 | 19:00 |
+| `gymflow-cron-push-morning` | `/api/cron/push/morning` | 02:30 | 08:00 |
+| `gymflow-cron-push-body` | `/api/cron/push/body` | 05:30 | 11:00 |
+| `gymflow-cron-push-goal` | `/api/cron/push/goal` | 08:30 | 14:00 |
+| `gymflow-cron-push-leaderboard` | `/api/cron/push/leaderboard` | 11:30 | 17:00 |
+| `gymflow-cron-push-evening` | `/api/cron/push/evening` | 14:30 | 20:00 |
 
-- `/api/cron/push-evening` does nothing unless `PUSH_EVENING_ENABLED=true`.
+- The five `/api/cron/push/*` routes do nothing unless `PUSH_EVENING_ENABLED=true`.
 - Retries are 0 on purpose. A failed run shows up as a missing Better Stack heartbeat.
 - Run only one scheduler. If you also keep Vercel crons live, the daily WhatsApp automation runs twice.
   `vercel.json` currently has only an `ignoreCommand`, so it does not define crons.
-- To remove the schedules, delete the three `gymflow-cron-*` schedules in the Upstash console.
+- To remove the schedules, delete the `gymflow-cron-*` schedules in the Upstash console.
 
 ## Admin panel (separate SST app)
 

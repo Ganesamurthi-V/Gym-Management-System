@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates or updates the two daily cron schedules in QStash. Run from infra/ once, and again after any change.
+# Creates or updates the daily cron schedules in QStash. Run from infra/ once, and again after any change.
 # QStash POSTs to the app on AWS with the x-cron-secret header the cron routes already check, so the routes
 # need no change. Upsert is keyed on the schedule id, so re-running never duplicates a schedule.
 #
@@ -31,11 +31,15 @@ for n in QSTASH_TOKEN CRON_SECRET; do
   if [ -z "${!n}" ]; then echo "MISSING: $n"; exit 1; fi
 done
 
-# id | path | cron in UTC (same times as the old vercel.json crons)
+# id | path | cron in UTC (whatsapp and subscription keep the old vercel.json times)
 SCHEDULES=(
   "gymflow-cron-whatsapp|/api/cron/whatsapp|30 3 * * *"       # 09:00 IST
   "gymflow-cron-subscription|/api/cron/subscription|0 0 * * *" # 05:30 IST
-  "gymflow-cron-push-evening|/api/cron/push-evening|30 13 * * *" # 19:00 IST
+  "gymflow-cron-push-morning|/api/cron/push/morning|30 2 * * *"         # 08:00 IST
+  "gymflow-cron-push-body|/api/cron/push/body|30 5 * * *"               # 11:00 IST
+  "gymflow-cron-push-goal|/api/cron/push/goal|30 8 * * *"               # 14:00 IST
+  "gymflow-cron-push-leaderboard|/api/cron/push/leaderboard|30 11 * * *" # 17:00 IST
+  "gymflow-cron-push-evening|/api/cron/push/evening|30 14 * * *"        # 20:00 IST
 )
 
 for entry in "${SCHEDULES[@]}"; do

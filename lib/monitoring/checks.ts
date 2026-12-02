@@ -24,9 +24,9 @@ async function providerIndicator(url: string, f: Fetcher): Promise<string> {
 
 export function runtimeInfo() {
   return {
-    region: process.env.VERCEL_REGION,
-    env: process.env.VERCEL_ENV,
-    commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7),
+    // Lambda sets AWS_REGION itself; the VERCEL_* values these used to read are always empty on AWS.
+    region: process.env.AWS_REGION,
+    env: process.env.NODE_ENV,
   }
 }
 
@@ -129,11 +129,9 @@ export function buildChecks(f: Fetcher = fetch): CheckDefinition[] {
       critical: false,
       run: async () => {
         if (!providerCache || Date.now() - providerCache.at >= STATUS_CACHE_MS) {
-          const [v, s] = await Promise.all([
-            providerIndicator('https://www.vercel-status.com/api/v2/status.json', f).catch(() => 'unavailable'),
-            providerIndicator('https://status.supabase.com/api/v2/status.json', f).catch(() => 'unavailable'),
-          ])
-          providerCache = { at: Date.now(), detail: `vercel=${v} supabase=${s}` }
+          // Vercel's status was dropped when hosting moved to AWS, which has no comparable status JSON.
+          const s = await providerIndicator('https://status.supabase.com/api/v2/status.json', f).catch(() => 'unavailable')
+          providerCache = { at: Date.now(), detail: `supabase=${s}` }
         }
         // Informational: unavailable is ok; an upstream incident only ever degrades.
         const incident = /=(minor|major|critical)/.test(providerCache.detail)

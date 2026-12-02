@@ -2,8 +2,6 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { useQueryClient } from '@tanstack/react-query'
-import { prefetchMemberBundle } from '@/lib/member/queries'
 import { useMemberRealtime } from '@/lib/hooks/useMemberRealtime'
 
 /** Routes reachable from the bottom nav and the home quick-actions. */
@@ -19,23 +17,17 @@ const WARM_ROUTES = [
 ] as const
 
 /**
- * Warms both caches once the current page has painted:
- *
- * 1. The Next.js Router Cache — `router.prefetch()` pulls each tab's RSC
- *    payload into memory so a tap renders instantly with no server round trip.
- * 2. The TanStack Query cache — so client components can read member data
- *    without waiting on a request.
+ * Warms the Next.js Router Cache once the current page has painted:
+ * `router.prefetch()` pulls each tab's RSC payload into memory so a tap renders
+ * instantly with no server round trip.
  *
  * Runs after a short idle delay so it never competes with the render of the
  * page the user is actually looking at. Renders nothing.
  */
 export function MemberDataWarmer() {
   const router = useRouter()
-  const queryClient = useQueryClient()
 
-  // Subscribe to Supabase Realtime for the member's own data.
-  // When memberships, attendance, program assignments, or profile changes
-  // happen, both TanStack Query and Server Components auto-refresh.
+  // Polls so changes to memberships, attendance, programs or the profile show up.
   useMemberRealtime()
 
   useEffect(() => {
@@ -44,7 +36,6 @@ export function MemberDataWarmer() {
     const warm = () => {
       if (cancelled) return
       for (const route of WARM_ROUTES) router.prefetch(route)
-      void prefetchMemberBundle(queryClient)
     }
 
     // Prefer real idle time; fall back to a timeout on Safari/older browsers.
@@ -58,7 +49,7 @@ export function MemberDataWarmer() {
       if (supportsIdle) window.cancelIdleCallback(handle)
       else window.clearTimeout(handle)
     }
-  }, [router, queryClient])
+  }, [router])
 
   return null
 }

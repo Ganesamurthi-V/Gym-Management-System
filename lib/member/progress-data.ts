@@ -2,6 +2,7 @@ import 'server-only'
 import { cache } from 'react'
 import { getServerClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { todayIST } from '@/lib/utils'
 import { buildLastWeights } from '@/lib/progress/lastWeights'
 import { mapBodyLogRow, mapExercises, mapSessionRow } from '@/lib/progress/validate'
 import { BODY_GOALS, type BodyGoal, type BodyLog, type BodyProfile, type LastWeights, type WorkoutSessionSummary } from '@/types/progress'
@@ -74,5 +75,27 @@ export const getLastWeights = cache(async (): Promise<LastWeights> => {
   } catch (err) {
     logger.error('get_last_weights_failed', { error: err instanceof Error ? err.message : String(err) })
     return {}
+  }
+})
+
+/**
+ * Names of the programs the member logged a session for today (India day), so Start workout can
+ * warn before a repeat. Never throws: a failure only drops the warning, not the workout screen.
+ */
+export const getProgramsDoneToday = cache(async (): Promise<string[]> => {
+  try {
+    const supabase = await getServerClient()
+    const { data, error } = await supabase
+      .from('member_workout_sessions')
+      .select('program_name')
+      .gte('started_at', `${todayIST()}T00:00:00+05:30`)
+    if (error) {
+      logger.error('get_programs_done_today_failed', { error: error.message })
+      return []
+    }
+    return [...new Set((data ?? []).map((r) => String((r as { program_name: unknown }).program_name)))]
+  } catch (err) {
+    logger.error('get_programs_done_today_failed', { error: err instanceof Error ? err.message : String(err) })
+    return []
   }
 })

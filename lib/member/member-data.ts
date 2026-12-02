@@ -439,16 +439,10 @@ export const getMemberLeaderboard = cache(async (board: LeaderboardBoard): Promi
   return mapLeaderboard(data)
 })
 
-// Keep the old helper available for the /api/member/bundle route which may
-// still want all gym programs. Aliased so nothing breaks.
-export const getGymWorkoutPrograms = getAssignedWorkoutPrograms
-
 // ─── Page bundles (parallel fetch — one round trip per page) ──────────────────
 //
 // Each bundle fires its independent queries with Promise.all so the page pays
 // the cost of the SLOWEST query (~300ms) rather than the SUM of all of them.
-
-export type MemberPageBundle = MemberWithGym
 
 /** Home / Membership / Membership card: member + gym + memberships. */
 export const getMembershipPageData = cache(async () => {

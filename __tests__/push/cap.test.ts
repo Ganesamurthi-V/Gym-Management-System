@@ -11,19 +11,20 @@ describe('pickPushesForDay', () => {
     const out = pickPushesForDay([c('a', 'notice'), c('a', 'payment_decision'), c('a', 'expiring')], { a: { today: 5, week: 9 } }, night)
     expect(out.map(x => x.kind)).toEqual(['notice', 'payment_decision'])
   })
-  it('keeps one non-essential per member per day, highest priority first', () => {
-    const out = pickPushesForDay([c('a', 'weekly_quote'), c('a', 'expiring'), c('a', 'miss_you')], {}, noon)
+  it('keeps the highest priority first when only one push is left today', () => {
+    const out = pickPushesForDay([c('a', 'weekly_quote'), c('a', 'expiring'), c('a', 'miss_you')], { a: { today: 4, week: 4 } }, noon)
     expect(out).toEqual([c('a', 'expiring')])
   })
-  it('skips a member who already has a non-essential push today', () => {
-    expect(pickPushesForDay([c('a', 'expiring')], { a: { today: 1, week: 1 } }, noon)).toEqual([])
+  it('allows 5 non-essential pushes a day', () => {
+    expect(pickPushesForDay([c('a', 'motivation')], { a: { today: 4, week: 4 } }, noon)).toHaveLength(1)
+    expect(pickPushesForDay([c('a', 'motivation')], { a: { today: 5, week: 5 } }, noon)).toEqual([])
   })
-  it('skips a member at the weekly cap', () => {
-    expect(pickPushesForDay([c('a', 'expiring')], { a: { today: 0, week: 4 } }, noon)).toEqual([])
-    expect(pickPushesForDay([c('a', 'expiring')], { a: { today: 0, week: 3 } }, noon)).toHaveLength(1)
+  it('skips a member at the weekly cap of 35', () => {
+    expect(pickPushesForDay([c('a', 'expiring')], { a: { today: 0, week: 35 } }, noon)).toEqual([])
+    expect(pickPushesForDay([c('a', 'expiring')], { a: { today: 0, week: 34 } }, noon)).toHaveLength(1)
   })
   it('handles members independently', () => {
-    const out = pickPushesForDay([c('a', 'goal'), c('b', 'goal')], { a: { today: 1, week: 1 } }, noon)
+    const out = pickPushesForDay([c('a', 'goal'), c('b', 'goal')], { a: { today: 5, week: 5 } }, noon)
     expect(out).toEqual([c('b', 'goal')])
   })
   it('sends nothing non-essential outside 07:00-21:00 IST', () => {

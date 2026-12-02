@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { QrCode } from 'lucide-react'
 import { Sheet } from '@/components/ui/motion'
 import MembershipQR from '@/app/m/membership/MembershipQR'
@@ -62,6 +63,12 @@ export function MembershipWalletCard({ plan, status, endDate, daysLeft, memberCo
 
       <Sheet open={open} onOpenChange={setOpen} title="Membership QR">
         <MembershipQR memberCode={memberCode} />
+        <Link
+          href="/m/membership/renew"
+          className="mt-4 flex h-12 w-full items-center justify-center rounded-2xl bg-emphasis text-sm font-bold text-emphasis-fg transition-transform active:scale-[0.99]"
+        >
+          Renew membership
+        </Link>
       </Sheet>
     </>
   )

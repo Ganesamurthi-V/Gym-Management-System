@@ -7,6 +7,8 @@ vi.mock('@/lib/logger', () => ({
   apiLogger: () => ({ start() {}, end() {}, summary() {}, error() {}, warn() {}, info() {} }),
 }))
 
+vi.mock('@/lib/push/leaderboardEvents', () => ({ scheduleLeaderboardPush: vi.fn() }))
+
 import { ingestPunches, replayUnmappedPunches } from '@/lib/devices/processPunch'
 
 const NOW = new Date('2026-11-09T05:00:00Z') // 10:30 IST

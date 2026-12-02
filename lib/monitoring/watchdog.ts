@@ -29,8 +29,12 @@ export const WEBHOOK_UNPROCESSED_THRESHOLD = 5
 export const QSTASH_BUDGET_WARN = 800
 /** A trivial query slower than this means the database is struggling. */
 export const DB_SLOW_MS = 2000
-/** Per-check budget so one hung query cannot stall the 10 s route. */
-export const CHECK_TIMEOUT_MS = 3000
+/**
+ * Per-check budget so one hung query cannot stall the 10 s route. 3 s was shorter than one ~2.7 s
+ * instance stall plus a follow-up call, so token_expired (two queries + a Meta call) and the db_slow
+ * re-check timed out as "check failed to run". 6 s rides out one stall and still ends well inside 10 s.
+ */
+export const CHECK_TIMEOUT_MS = 6000
 /**
  * Precise token-failure phrases only. A bare '401' matched phone numbers and ids inside error text
  * and raised false CRITICALs, so the status code must appear as 'http 401'.
@@ -211,12 +215,21 @@ const redisDown: Check = async (d) => {
 }
 
 const dbSlow: Check = async (d) => {
-  const t0 = Date.now()
-  const { error } = await d.supabase.from('gyms').select('id', head).limit(1)
-  if (error) throw new Error(error.message)
-  const ms = Date.now() - t0
-  return ms <= DB_SLOW_MS ? pass('db_slow', `${ms}ms`)
-    : fail('db_slow', 'warning', 'db:slow', 'Database is slow', `A trivial query took ${ms} ms (limit ${DB_SLOW_MS}).`)
+  const probe = async () => {
+    const t0 = Date.now()
+    const { error } = await d.supabase.from('gyms').select('id', head).limit(1)
+    if (error) throw new Error(error.message)
+    return Date.now() - t0
+  }
+  const first = await probe()
+  if (first <= DB_SLOW_MS) return pass('db_slow', `${first}ms`)
+  // The small Supabase instance stalls for ~2-3 s now and then (every request in the same second,
+  // PostgREST and Auth alike, then back to <300 ms), which raised "Database is slow" several times a
+  // day. A real slowdown is still slow a moment later, so only a slow re-check alerts.
+  const second = await probe()
+  return second <= DB_SLOW_MS ? pass('db_slow', `${second}ms (first ${first}ms)`)
+    : fail('db_slow', 'warning', 'db:slow', 'Database is slow',
+        `A trivial query took ${first} ms, then ${second} ms on a re-check (limit ${DB_SLOW_MS}).`)
 }
 
 /** Every table and column the checks query; the schema-conformance test reads this. */

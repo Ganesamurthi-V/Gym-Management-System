@@ -2751,7 +2751,7 @@ END;
 $$;
 
 -- Members of one gym whose streak is alive (>= 2 days) but who have not checked in today (IST). Used by the evening
--- push nudge (/api/cron/push-evening). Mirrors get_gym_leaderboard() / get_member_gamification() and lib/gamification/streak.ts
+-- push nudge (/api/cron/push/evening). Mirrors get_gym_leaderboard() / get_member_gamification() and lib/gamification/streak.ts
 -- streakFromDays: effective day with the 05:00 IST rollover, days after the IST today ignored, alive while
 -- last day >= (IST date of now - 5 h) - 1, pending while last day < IST today. Only members with a push subscription.
 -- Service-role only: it takes a gym id, so it must never be callable by clients.

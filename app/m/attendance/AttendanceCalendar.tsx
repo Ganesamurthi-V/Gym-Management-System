@@ -109,17 +109,17 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
 
   return (
     <>
-      {/* Attendance Overview card */}
-      <section className="tile mb-4 p-4">
+      {/* Attendance overview */}
+      <section className="mb-6">
         {/* Month navigation */}
         <div className="mb-4 flex items-center justify-between">
-          <button type="button" onClick={goBack} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-secondary transition-transform active:scale-95" aria-label="Previous month">
+          <button type="button" onClick={goBack} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-card transition-transform active:scale-95" aria-label="Previous month">
             <ChevronLeft className="h-4 w-4 text-slate-600" />
           </button>
           <button type="button" onClick={goToToday} className="min-h-[44px] text-base font-bold tracking-tight text-slate-900 transition-colors hover:text-brand-600">
             {monthName}
           </button>
-          <button type="button" onClick={goForward} disabled={isCurrentMonth} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-secondary transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed" aria-label="Next month">
+          <button type="button" onClick={goForward} disabled={isCurrentMonth} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-card transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed" aria-label="Next month">
             <ChevronRight className="h-4 w-4 text-slate-600" />
           </button>
         </div>
@@ -146,7 +146,7 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
                     onClick={() => handleDateTap(cell.dateStr)}
                     className={`
                       mx-auto flex h-10 w-10 items-center justify-center rounded-full transition-all cursor-pointer
-                      ${cell.isToday ? 'ring-2 ring-brand-500 ring-offset-2 ring-offset-surface-card' : ''}
+                      ${cell.isToday ? 'ring-2 ring-brand-500 ring-offset-2 ring-offset-surface' : ''}
                       ${cell.checked
                         ? isSelected
                           ? 'bg-brand-500 shadow-md shadow-brand-200 scale-110'
@@ -197,7 +197,7 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
 
       {/* Details section below */}
       {selectedDate ? (
-        <section className="tile p-4">
+        <section>
           <h2 className="mb-3 text-sm font-semibold text-slate-700">{formatDateFull(selectedDate)}</h2>
           {selectedRecords.length > 0 ? (
             <div className="divide-y divide-slate-100">
@@ -225,7 +225,7 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
             </div>
           ) : (
             <div className="flex items-center gap-3 py-3">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-secondary text-slate-400">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-card text-slate-400">
                 <CalendarCheck className="h-4 w-4" />
               </span>
               <p className="text-sm text-slate-500">No check-in recorded on this day</p>
@@ -233,7 +233,7 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
           )}
         </section>
       ) : (
-        <section className="tile p-4">
+        <section>
           <h2 className="mb-3 text-sm font-semibold text-slate-700">Recent check-ins</h2>
           {records.length > 0 ? (
             <div className="divide-y divide-slate-100">

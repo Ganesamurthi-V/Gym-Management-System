@@ -9,7 +9,7 @@ import MemberAppSkeleton from '@/features/member-app/components/MemberAppSkeleto
  * Member App Management — operational dashboard.
  *
  * No Redis caching here — router.refresh() must always get fresh data so
- * the overview cards and table update immediately after mutations.
+ * the summary and table update immediately after mutations.
  */
 export const revalidate = 0
 
@@ -24,10 +24,7 @@ export default async function MemberAppPage() {
   const data = await getMemberAppData(gym.id, gym.name)
   logger.end('LOAD_MEMBER_APP_DATA')
 
-  logger.info('Payload ready', {
-    portalRows: data.portalRows.length,
-    invitations: data.invitations.length,
-  })
+  logger.info('Payload ready', { portalRows: data.portalRows.length })
   logger.summary(200)
 
   return (

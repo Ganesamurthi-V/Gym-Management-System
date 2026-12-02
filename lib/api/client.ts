@@ -66,14 +66,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
-  } catch (err) {
+  } catch {
     // Network-level failure (offline, DNS, aborted). Surface it in the same
-    // shape as an API error so callers only need one catch path.
-    throw new GymFlowAPIError(
-      0,
-      'NETWORK_ERROR',
-      err instanceof Error ? err.message : 'Network request failed',
-    )
+    // shape as an API error so callers only need one catch path. The browser's own
+    // text ("Failed to fetch (host)") is shown to users as-is, so replace it.
+    throw new GymFlowAPIError(0, 'NETWORK_ERROR', 'Could not connect. Check your internet and try again.')
   }
 
   if (!res.ok) {

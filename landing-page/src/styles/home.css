@@ -649,7 +649,7 @@
 }
 .hero__stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 24px;
   margin: 0;
   text-align: center;
@@ -672,6 +672,10 @@
   .hero__stats {
     grid-template-columns: repeat(2, 1fr);
     gap: 24px 16px;
+  }
+  /* Three stats on two columns: centre the odd one out instead of leaving a gap beside it. */
+  .hero__stat:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 .hero__product {
@@ -1297,10 +1301,10 @@
   margin: 0;
   padding: 0;
 }
-@media (min-width: 1024px) {
-  .faq-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* One question under another, in a single readable column, on every screen width. */
+.faq-grid {
+  max-width: 820px;
+  margin-inline: auto;
 }
 .faq-item {
   border: 1px solid var(--border);

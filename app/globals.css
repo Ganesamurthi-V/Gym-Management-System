@@ -371,3 +371,52 @@
     --auth-logo-h: clamp(2.5rem, 6vh, 3.25rem);
   }
 }
+
+/* Smooth open and close for every <details> drawer. Pure CSS, so server-rendered drawers need no JavaScript.
+   Height animates where the browser supports interpolate-size; elsewhere the content only fades in. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { interpolate-size: allow-keywords; }
+
+  details::details-content {
+    block-size: 0;
+    opacity: 0;
+    /* Clip while moving; the margin keeps focus rings at the edges visible once open. */
+    overflow: clip;
+    overflow-clip-margin: 4px;
+    /* content-visibility must switch late on close, or the content vanishes before the drawer shuts. */
+    transition:
+      block-size 350ms var(--ease-in-out-soft),
+      opacity 350ms var(--ease-in-out-soft),
+      content-visibility 350ms allow-discrete;
+  }
+
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+
+  /* Browsers without ::details-content (older phones) still get a soft entrance. */
+  @supports not selector(::details-content) {
+    details[open] > :not(summary) { animation: rise-in 350ms var(--ease-in-out-soft) both; }
+  }
+}
+
+/* One soft ease-in-out for drawers, bottom sheets and pop-ups. */
+:root { --ease-in-out-soft: cubic-bezier(0.45, 0, 0.25, 1); }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Bottom sheets (vaul). It injects its own curve at runtime, hence !important. */
+  [data-vaul-drawer][data-vaul-drawer],
+  [data-vaul-overlay][data-vaul-overlay] { animation-timing-function: var(--ease-in-out-soft) !important; }
+
+  /* Pop-ups, opening only: they unmount on close. `backwards` leaves no transform behind afterwards,
+     which would otherwise trap any fixed-position child inside the card. */
+  .modal-overlay, .modal-fade { animation: modal-fade 300ms var(--ease-in-out-soft) backwards; }
+  .modal-overlay > *, .modal-card { animation: modal-rise 350ms var(--ease-in-out-soft) backwards; }
+  .modal-sheet { animation: modal-sheet 350ms var(--ease-in-out-soft) backwards; }
+}
+
+@keyframes modal-fade { from { opacity: 0; } }
+@keyframes modal-rise { from { opacity: 0; transform: translateY(24px) scale(0.97); } }
+@keyframes modal-sheet { from { transform: translateY(100%); } }
+

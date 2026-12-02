@@ -15,21 +15,6 @@
 /** Landing route for an authenticated member. */
 export const MEMBER_HOME = '/m/home'
 
-/** Every member-facing route prefix, relative to the app root. */
-export const MEMBER_ROUTE_PREFIXES = [
-  '/m/home',
-  '/m/workout',
-  '/m/progress',
-  '/m/rewards',
-  '/m/leaderboard',
-  '/m/profile',
-  '/m/membership',
-  '/m/attendance',
-  '/m/payments',
-  '/m/notifications',
-  '/m/diet',
-] as const
-
 /** True for any route inside the member experience (including bare `/m`). */
 export function isMemberPath(pathname: string) {
   return pathname === '/m' || pathname.startsWith('/m/')
@@ -79,16 +64,6 @@ export function memberAppOrigin(): string {
     process.env.NEXT_PUBLIC_APP_URL ||
     'https://app.thegymflow.in'
   ).replace(/\/+$/, '')
-}
-
-/**
- * Absolute activation link for an invitation token.
- *
- * `/activate/*` deliberately sits OUTSIDE `/m` because it must be reachable
- * with no session at all — the member opens it straight from WhatsApp.
- */
-export function activationUrl(token: string): string {
-  return `${memberAppOrigin()}/activate/${token}`
 }
 
 /**

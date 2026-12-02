@@ -402,11 +402,11 @@
           },
           "image": "https://www.thegymflow.in/og-image.jpg",
           "email": "support@thegymflow.in",
-          "telephone": "+91-93848-86895",
+          "telephone": "+91-95857-38766",
           "contactPoint": {
             "@type": "ContactPoint",
             "contactType": "customer support",
-            "telephone": "+91-93848-86895",
+            "telephone": "+91-95857-38766",
             "email": "support@thegymflow.in",
             "availableLanguage": [
               "en",
@@ -596,18 +596,18 @@
           "mainEntity": [
             {
               "@type": "Question",
-              "name": "Is there free gym management software?",
+              "name": "How does gym management software help owners?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. GymFlow has a free forever plan for up to 50 members, with member management, fees and dues, attendance tracking and member import. A 14-day trial with every feature unlocked comes first, with no credit card required."
+                "text": "It replaces the register and the spreadsheet. GymFlow keeps your member records, tracks fees and dues, records attendance, and sends renewal reminders on WhatsApp automatically, so routine front-desk work takes less of your day and you can see who is about to expire."
               }
             },
             {
               "@type": "Question",
-              "name": "Is there a free trial?",
+              "name": "Can gym management software improve member experience?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. GymFlow has a 14-day free trial with every feature unlocked and no credit card required. Import your members, send WhatsApp reminders, and run the trial before you decide."
+                "text": "Yes. With GymFlow, members get WhatsApp messages for welcome, renewal and dues, and on the paid plans a member app on their phone with their digital card, workout programs, streaks and leaderboards. GymFlow records payments but does not collect them, and it does not do class booking."
               }
             },
             {
@@ -620,18 +620,10 @@
             },
             {
               "@type": "Question",
-              "name": "Are WhatsApp messages really unlimited?",
+              "name": "Is there free gym management software?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes, on the GymFlow paid plans. Welcome messages, renewal reminders, and payment due alerts are all included, so there is no per-message charge. On the free plan, WhatsApp reminders are a ₹299 per month add-on."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "How do I send gym membership expiry reminders on WhatsApp?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "GymFlow sends them automatically on WhatsApp. The first expiry reminder goes out 18 days before the plan ends, then one every 3 days, up to 7 times, until you record the renewal. On the free plan this needs the ₹299 per month WhatsApp add-on."
+                "text": "Yes. GymFlow has a free forever plan for up to 50 members, with member management, fees and dues, attendance tracking and member import. A 14-day trial with every feature unlocked comes first, with no credit card required."
               }
             },
             {
@@ -640,62 +632,6 @@
               "acceptedAnswer": {
                 "@type": "Answer",
                 "text": "Yes. Upload your CSV or Excel file and GymFlow matches your column headings to its own fields, then shows a preview so you can correct anything before saving. Nothing is written until you confirm."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "Does GymFlow work with biometric fingerprint and face attendance devices?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Yes. GymFlow works with fingerprint and face attendance devices that have an ADMS or Cloud Server (push) setting. When a member punches on the device, GymFlow records the check-in automatically. Fingerprint and face data stay on the device and are never sent to GymFlow. Setup takes about 15 minutes."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "Can I track gym attendance without a biometric device?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Yes. The GymFlow check-in kiosk is a web page on a phone, tablet or computer at your desk. Members type their member ID, and GymFlow records check-in and check-out times. No turnstile, scanner or fingerprint device is needed, and you can add one later."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "Is GymFlow suitable for a small gym?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Yes. GymFlow is built for independent gyms in India, and the free plan covers up to 50 members. It is built for one gym, not a chain of branches. Start with the 14-day trial, with every feature unlocked."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "Is my gym's data safe?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "GymFlow keeps each gym's data separate, and you sign in with your own account. Data is encrypted in transit. You can export members, attendance and payments to Excel, and delete your gym's data from account settings."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "How fast does support reply?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Every GymFlow paid plan includes direct founder support. Message us on WhatsApp or email support@thegymflow.in and we reply within 24 hours."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "How do I reach support?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Over WhatsApp, phone, or email. You talk to the person who builds GymFlow rather than a ticket queue, and we reply within 24 hours. Support in English and Tamil."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "Where can I check if GymFlow is working?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Our public status page at status.thegymflow.in shows whether GymFlow is running normally and lists any issues we are working on. If it shows all clear and something still looks wrong, message us on WhatsApp or email support@thegymflow.in."
               }
             }
           ]
@@ -721,8 +657,9 @@
     }
     </script>
   <!--
-      Google Analytics 4, in Consent Mode. analytics_storage starts "denied": the tag is set up
-      (gtag.js is fetched only after consent, see gfLoadGtag) and sets no cookies and keeps no identifier until
+      Google Analytics 4 through Google Tag Manager (container GTM-PCHFLRF2, whose Google tag sends to the
+      thegymflow.in stream), in Consent Mode. analytics_storage starts "denied": the container
+      is fetched only after consent (see gfLoadGtag) and sets no cookies and keeps no identifier until
       the visitor allows visit counting in the cookie card, which calls
       gtag('consent', 'update', ...) (src/lib/analytics.ts). A returning visitor who already
       allowed it is granted straight away from the saved choice. Only on the real domain, so
@@ -730,8 +667,7 @@
     -->
   <script>
     (function () {
-      if (!/(^|\.)gymflow\.sbs$/.test(location.hostname)) return;
-      var ID = 'G-X851XRNHBD';
+      if (!/^(www\.)?thegymflow\.in$/.test(location.hostname)) return;
       window.dataLayer = window.dataLayer || [];
       function gtag() { dataLayer.push(arguments); }
       window.gtag = gtag;
@@ -746,18 +682,21 @@
         ad_personalization: 'denied',
       });
       gtag('js', new Date());
-      gtag('config', ID);
-      // gtag.js itself is fetched only once visit counting is allowed: at once for a returning
+      // The GTM container is fetched only once visit counting is allowed: at once for a returning
       // visitor who already allowed it, and for a new one when they accept (analytics.ts calls
       // this). Until then the commands above only queue in dataLayer and nothing is requested.
+      // The container's Google tag is the only GA4 tag on the page, so there is no direct gtag.js
+      // or config call here (that would count every visit twice).
       var loaded = false;
       window.gfLoadGtag = function () {
         if (loaded) return;
         loaded = true;
-        var s = document.createElement('script');
-        s.async = true;
-        s.src = 'https://www.googletagmanager.com/gtag/js?id=' + ID;
-        document.head.appendChild(s);
+        // The consent defaults above are already in dataLayer, so tags inside the container respect them.
+        window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+        var g = document.createElement('script');
+        g.async = true;
+        g.src = 'https://www.googletagmanager.com/gtm.js?id=GTM-PCHFLRF2';
+        document.head.appendChild(g);
       };
       if (allowed) window.gfLoadGtag();
     })();
@@ -827,54 +766,16 @@
 
       <h2 id="faq">Gym management software FAQ</h2>
       <p>Straight answers about pricing, setup, WhatsApp reminders and your data.</p>
-      <h3>Is there free gym management software?</h3>
-      <p>Yes. GymFlow has a free forever plan for up to 50 members, with member management, fees and dues,
-        attendance tracking and member import. A 14-day trial with every feature unlocked comes first, with no
-        credit card required.</p>
-      <h3>Is there a free trial?</h3>
-      <p>Yes. GymFlow has a 14-day free trial with every feature unlocked and no credit card required. Import
-        your members, send WhatsApp reminders, and run the trial before you decide.</p>
+      <h3>How does gym management software help owners?</h3>
+      <p>It replaces the register and the spreadsheet. GymFlow keeps your member records, tracks fees and dues, records attendance, and sends renewal reminders on WhatsApp automatically, so routine front-desk work takes less of your day and you can see who is about to expire.</p>
+      <h3>Can gym management software improve member experience?</h3>
+      <p>Yes. With GymFlow, members get WhatsApp messages for welcome, renewal and dues, and on the paid plans a member app on their phone with their digital card, workout programs, streaks and leaderboards. GymFlow records payments but does not collect them, and it does not do class booking.</p>
       <h3>How much does gym management software cost in India?</h3>
-      <p>GymFlow costs ₹999 per month or ₹9,999 for a year (save 17%), with every feature, unlimited members,
-        and unlimited WhatsApp messages. A free forever plan covers up to 50 members, and gyms on it can add
-        WhatsApp reminders for ₹299 per month. No GST, no per-member charges, and no setup fee.</p>
-      <h3>Are WhatsApp messages really unlimited?</h3>
-      <p>Yes, on the GymFlow paid plans. Welcome messages, renewal reminders, and payment due alerts are all
-        included, so there is no per-message charge. On the free plan, WhatsApp reminders are a ₹299 per month
-        add-on.</p>
-      <h3>How do I send gym membership expiry reminders on WhatsApp?</h3>
-      <p>GymFlow sends them automatically on WhatsApp. The first expiry reminder goes out 18 days before the
-        plan ends, then one every 3 days, up to 7 times, until you record the renewal. On the free plan this
-        needs the ₹299 per month WhatsApp add-on.</p>
+      <p>GymFlow costs ₹999 per month or ₹9,999 for a year (save 17%), with every feature, unlimited members, and unlimited WhatsApp messages. A free forever plan covers up to 50 members, and gyms on it can add WhatsApp reminders for ₹299 per month. No GST, no per-member charges, and no setup fee.</p>
+      <h3>Is there free gym management software?</h3>
+      <p>Yes. GymFlow has a free forever plan for up to 50 members, with member management, fees and dues, attendance tracking and member import. A 14-day trial with every feature unlocked comes first, with no credit card required.</p>
       <h3>Can I move my existing members from Excel?</h3>
-      <p>Yes. Upload your CSV or Excel file and GymFlow matches your column headings to its own fields, then
-        shows a preview so you can correct anything before saving. Nothing is written until you confirm.</p>
-      <h3>Does GymFlow work with biometric fingerprint and face attendance devices?</h3>
-      <p>Yes. GymFlow works with fingerprint and face attendance devices that have an ADMS or Cloud Server
-        (push) setting. When a member punches on the device, GymFlow records the check-in automatically.
-        Fingerprint and face data stay on the device and are never sent to GymFlow. Setup takes about 15
-        minutes.</p>
-      <h3>Can I track gym attendance without a biometric device?</h3>
-      <p>Yes. The GymFlow check-in kiosk is a web page on a phone, tablet or computer at your desk. Members type
-        their member ID, and GymFlow records check-in and check-out times. No turnstile, scanner or fingerprint
-        device is needed, and you can add one later.</p>
-      <h3>Is GymFlow suitable for a small gym?</h3>
-      <p>Yes. GymFlow is built for independent gyms in India, and the free plan covers up to 50 members. It is
-        built for one gym, not a chain of branches. Start with the 14-day trial, with every feature unlocked.</p>
-      <h3>Is my gym&#x27;s data safe?</h3>
-      <p>GymFlow keeps each gym&#x27;s data separate, and you sign in with your own account. Data is encrypted
-        in transit. You can export members, attendance and payments to Excel, and delete your gym&#x27;s data
-        from account settings.</p>
-      <h3>How fast does support reply?</h3>
-      <p>Every GymFlow paid plan includes direct founder support. Message us on WhatsApp or email
-        support@thegymflow.in and we reply within 24 hours.</p>
-      <h3>How do I reach support?</h3>
-      <p>Over WhatsApp, phone, or email. You talk to the person who builds GymFlow rather than a ticket queue,
-        and we reply within 24 hours. Support in English and Tamil.</p>
-      <h3>Where can I check if GymFlow is working?</h3>
-      <p>Our public status page at status.thegymflow.in shows whether GymFlow is running normally and lists any
-        issues we are working on. If it shows all clear and something still looks wrong, message us on WhatsApp
-        or email support@thegymflow.in.</p>
+      <p>Yes. Upload your CSV or Excel file and GymFlow matches your column headings to its own fields, then shows a preview so you can correct anything before saving. Nothing is written until you confirm.</p>
 
       <h2 id="cta">Start your free trial today</h2>
       <p>Direct support from the person who builds GymFlow. We reply within 24 hours.</p>
@@ -884,7 +785,7 @@
       <h2>Contact</h2>
       <p>
         Email <a href="mailto:support@thegymflow.in">support@thegymflow.in</a>, phone and WhatsApp
-        <a href="tel:+919384886895">+91 93848 86895</a>. No. 126, Anbu Nagar, Achariyapuram,
+        <a href="tel:+919585738766">+91 95857 38766</a>. No. 126, Anbu Nagar, Achariyapuram,
         Villianur, Puducherry 605110, India. Support in English and Tamil.
       </p>
       <p><a href="https://status.thegymflow.in">System status</a><br />

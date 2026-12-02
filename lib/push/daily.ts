@@ -8,13 +8,12 @@ import { mapBodyLogRow } from '@/lib/progress/validate'
 import type { BodyGoal, BodyLog } from '@/types/progress'
 import { pickPushesForDay, readPushHistory } from './cap'
 import { publishPushJob } from './publish'
-import { dueForMember, groupIntoJobs, type DuePush, type MemberPushFacts } from './rules'
+import { candidateFor, groupIntoJobs, type DuePush, type MemberPushFacts, type PushSlot } from './rules'
 
 const PAGE = 1000
 const ID_CHUNK = 100
-/** Attendance older than this is not read: a member absent for 45+ days is treated like "never attended" (no nudge). */
+/** Attendance older than this is not read: a member absent for 45+ days is treated like "never attended" (no we-miss-you). */
 const ATTENDANCE_LOOKBACK_DAYS = 45
-const IST_MS = 5.5 * 3600_000
 
 type Page = { data: Record<string, unknown>[] | null; error: { message: string } | null }
 
@@ -36,7 +35,7 @@ function chunk<T>(xs: T[], n: number): T[][] {
 }
 
 /** Subscribed member ids per gym. Server-side read with the service role; nothing comes from a request. */
-export async function loadSubscribersByGym(db: SupabaseClient): Promise<Map<string, string[]>> {
+async function loadSubscribersByGym(db: SupabaseClient): Promise<Map<string, string[]>> {
   const rows = await readAll((from, to) =>
     db.from('member_push_subscriptions').select('gym_id, member_id').order('id').range(from, to))
   const byGym = new Map<string, Set<string>>()
@@ -49,7 +48,7 @@ export async function loadSubscribersByGym(db: SupabaseClient): Promise<Map<stri
 }
 
 /** Applies the anti-spam cap and publishes one job per (kind, ref, body, chunk). Returns members queued. */
-export async function capAndPublish(gymId: string, candidates: DuePush[], now: Date): Promise<number> {
+async function capAndPublish(gymId: string, candidates: DuePush[], now: Date): Promise<number> {
   if (candidates.length === 0) return 0
   const history = await readPushHistory([...new Set(candidates.map(c => c.memberId))], now)
   if (history === null) {
@@ -64,24 +63,26 @@ export async function capAndPublish(gymId: string, candidates: DuePush[], now: D
 
 async function loadFacts(
   db: SupabaseClient, gymId: string, memberIds: string[], today: string,
-): Promise<{ facts: MemberPushFacts[]; openedToday: Set<string> }> {
+): Promise<Omit<MemberPushFacts, 'streakAtRisk'>[]> {
   const latestEnd = new Map<string, string>()
   const lastAttendance = new Map<string, string>()
   const profiles = new Map<string, NonNullable<MemberPushFacts['profile']>>()
   const logs = new Map<string, BodyLog[]>()
-  const openedToday = new Set<string>()
+  const optedOut = new Set<string>()
   const since = addDays(today, -ATTENDANCE_LOOKBACK_DAYS)
+  // A gym that switched leaderboards off gets motivation instead (missing settings row = on).
+  const settings = await readAll((f, t) => db.from('gym_gamification_settings').select('gym_id, leaderboards_enabled').eq('gym_id', gymId).order('gym_id').range(f, t))
+  const boardsOff = settings[0]?.leaderboards_enabled === false
 
   for (const ids of chunk(memberIds, ID_CHUNK)) {
     const [members, ships, att, profs] = await Promise.all([
-      readAll((f, t) => db.from('members').select('id, last_portal_login').eq('gym_id', gymId).in('id', ids).order('id').range(f, t)),
+      readAll((f, t) => db.from('members').select('id, show_on_leaderboard').eq('gym_id', gymId).in('id', ids).order('id').range(f, t)),
       readAll((f, t) => db.from('memberships').select('id, member_id, end_date').eq('gym_id', gymId).in('member_id', ids).order('id').range(f, t)),
       readAll((f, t) => db.from('attendance').select('id, member_id, date').eq('gym_id', gymId).in('member_id', ids).gte('date', since).order('id').range(f, t)),
       readAll((f, t) => db.from('member_body_profile').select('member_id, goal, height_cm, target_weight_kg, target_date').eq('gym_id', gymId).in('member_id', ids).order('member_id').range(f, t)),
     ])
     for (const m of members) {
-      const at = m.last_portal_login as string | null
-      if (at && new Date(new Date(at).getTime() + IST_MS).toISOString().slice(0, 10) === today) openedToday.add(String(m.id))
+      if (m.show_on_leaderboard === false) optedOut.add(String(m.id))
     }
     for (const s of ships) {
       const id = String(s.member_id), end = String(s.end_date)
@@ -115,45 +116,47 @@ async function loadFacts(
     }
   }
 
-  return {
-    openedToday,
-    facts: memberIds.map(id => ({
-      memberId: id,
-      latestEnd: latestEnd.get(id) ?? null,
-      profile: profiles.get(id) ?? null,
-      logs: logs.get(id) ?? [],
-      lastAttendance: lastAttendance.get(id) ?? null,
-    })),
-  }
+  return memberIds.map(id => ({
+    memberId: id,
+    latestEnd: latestEnd.get(id) ?? null,
+    profile: profiles.get(id) ?? null,
+    logs: logs.get(id) ?? [],
+    lastAttendance: lastAttendance.get(id) ?? null,
+    showOnLeaderboard: !boardsOff && !optedOut.has(id),
+  }))
+}
+
+/** Members of the gym with a live streak and no check-in today (SQL function, service role only). */
+async function loadStreakAtRisk(db: SupabaseClient, gymId: string): Promise<Set<string>> {
+  // The gym id comes from our own subscriptions table, never from a request.
+  const { data, error } = await db.rpc('members_streak_at_risk', { p_gym_id: gymId })
+  if (error) throw new Error(error.message)
+  return new Set(((data ?? []) as Array<{ member_id: string }>).map(r => r.member_id))
 }
 
 /**
- * Daily scheduled pushes (expiring, body progress, we-miss-you, weekly quote), run as a step of the 09:00 IST
- * WhatsApp cron. Never throws: a failure is logged and the counts so far are returned. Whether the gym's plan
- * allows the member app is enforced by the sender (sendPushToMembers) and the cap is only counted on a real send.
- * "Already opened the app today" uses members.last_portal_login (written by record_member_login).
+ * One scheduled slot: one push for every subscribed member with an active membership. A failing gym is logged
+ * and the others still run; a failure to read the subscribers throws. Whether the gym's plan allows the member
+ * app is enforced by the sender (sendPushToMembers) and the cap is only counted on a real send.
  */
-export async function runDailyPushStep(
-  now: Date = new Date(), opts: { db?: SupabaseClient } = {},
+export async function runPushSlot(
+  slot: PushSlot, now: Date = new Date(), opts: { db?: SupabaseClient } = {},
 ): Promise<{ considered: number; queued: number }> {
   let considered = 0
   let queued = 0
-  try {
-    const db = opts.db ?? createAdminClient()
-    const today = istToday(now)
-    const subscribers = await loadSubscribersByGym(db)
-    for (const [gymId, memberIds] of subscribers) {
-      try {
-        const { facts, openedToday } = await loadFacts(db, gymId, memberIds, today)
-        const candidates = facts.filter(f => !openedToday.has(f.memberId)).flatMap(f => dueForMember(f, today))
-        considered += candidates.length
-        queued += await capAndPublish(gymId, candidates, now)
-      } catch (err) {
-        logger.error('push_daily_gym_failed', { gymId, error: err instanceof Error ? err.message : String(err) })
-      }
+  const db = opts.db ?? createAdminClient()
+  const today = istToday(now)
+  const subscribers = await loadSubscribersByGym(db)
+  for (const [gymId, memberIds] of subscribers) {
+    try {
+      const facts = await loadFacts(db, gymId, memberIds, today)
+      const atRisk = slot === 'evening' ? await loadStreakAtRisk(db, gymId) : new Set<string>()
+      const candidates = facts.flatMap(f => candidateFor({ ...f, streakAtRisk: atRisk.has(f.memberId) }, slot, today) ?? [])
+      considered += candidates.length
+      queued += await capAndPublish(gymId, candidates, now)
+    } catch (err) {
+      logger.error('push_slot_gym_failed', { slot, gymId, error: err instanceof Error ? err.message : String(err) })
     }
-  } catch (err) {
-    logger.error('push_daily_failed', { error: err instanceof Error ? err.message : String(err) })
   }
   return { considered, queued }
 }

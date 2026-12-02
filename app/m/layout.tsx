@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next'
 import { redirect } from 'next/navigation'
 import { MemberShell } from '@/components/member/MemberShell'
 import { SessionLifecycle } from '@/components/member/SessionLifecycle'
-import { QueryProvider } from '@/components/providers/QueryProvider'
 import { getMemberAccessState } from '@/lib/member/member-data'
 import { getAuthUser } from '@/lib/dal'
 import { roleFromClaims } from '@/lib/auth/roles'
@@ -27,9 +26,6 @@ import { isPushConfigured } from '@/lib/push/config'
  * same `error=not_member` signal the middleware used to produce. Middleware
  * clears the stale session when it sees that state on `/auth/*`, so this cannot
  * loop: it declines to bounce non-members back to /m/home.
- *
- * `QueryProvider` and `SessionLifecycle` live here rather than in the root
- * layout so the owner console does not pay for TanStack Query in its bundle.
  */
 export const metadata: Metadata = {
   applicationName: 'GymFlow Member',
@@ -112,10 +108,10 @@ export default async function MemberLayout({
   }
 
   return (
-    <QueryProvider>
+    <>
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
       <MemberShell>{children}</MemberShell>
-    </QueryProvider>
+    </>
   )
 }

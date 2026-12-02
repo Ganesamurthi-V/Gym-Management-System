@@ -34,7 +34,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   if (!mounted) return null
   // Portalled: inside AppShell a fixed overlay would be clipped.
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-900/60" onClick={onClose}>
+    <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink-900/60" onClick={onClose}>
       <div
         ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
         className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-surface-border bg-surface-card p-4 space-y-4 outline-none shadow-xl"

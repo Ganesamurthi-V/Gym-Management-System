@@ -3,7 +3,7 @@ import { logger } from '@/lib/logger'
 import { getAlertGuide } from '@/lib/monitoring/alertGuides'
 
 /**
- * Failure alerting: Telegram (independent of Vercel/Supabase) + admin app history/push
+ * Failure alerting: Telegram (independent of AWS/Supabase) + admin app history/push
  * (a `notifications` row of type 'alert'). Callers use reportAlert / reportAlertInBackground.
  * Never throws; every stage has its own timeout so a hung dependency cannot stall a request.
  */
@@ -439,7 +439,7 @@ export function createAlerter(deps: AlertDeps) {
       if (g.notice) {
         const text = buildSystemText(
           'Alert cap reached',
-          `alert cap reached, ${g.suppressed ?? 0} suppressed. See the admin app and Vercel logs for what is failing.`,
+          `alert cap reached, ${g.suppressed ?? 0} suppressed. See the admin app and the AWS CloudWatch logs (ap-south-1) for what is failing.`,
           envName,
           deps.now(),
         )

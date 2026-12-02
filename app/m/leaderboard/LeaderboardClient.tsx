@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'framer-motion'
-import { Crown, EyeOff, Gift, Medal, RefreshCw, Target, Trophy, type LucideIcon } from 'lucide-react'
+import { Crown, EyeOff, Gift, RefreshCw, Target, Trophy, type LucideIcon } from 'lucide-react'
 import { FadeIn } from '@/components/ui/motion'
 import { spring } from '@/lib/motion'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
@@ -67,9 +67,9 @@ export default function LeaderboardClient({
   const view = useMemo(() => {
     const ranked = rankedRows(rows)
     const me = rows.find(r => r.isMe) ?? null
-    const hasPodium = ranked.length >= PODIUM_SIZE
-    const podium = hasPodium ? ranked.slice(0, PODIUM_SIZE) : []
-    const list = hasPodium ? ranked.slice(PODIUM_SIZE) : ranked
+    // The podium stands even for one or two members; the open steps invite the rest.
+    const podium = ranked.slice(0, PODIUM_SIZE)
+    const list = ranked.slice(PODIUM_SIZE)
     // The RPC always returns the caller, even with nothing to rank; show that
     // row last and unranked so the member can see where they will appear.
     const unrankedMe = me && me.value <= 0 ? me : null
@@ -277,6 +277,11 @@ function YouPill() {
   )
 }
 
+/** First letter for the avatar circle; Array.from keeps multi-byte characters whole. */
+function initialOf(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
+}
+
 /** The board's value for one row. On the streak board it carries the pending state. */
 function RowValue({ row, board }: { row: LeaderboardRow; board: LeaderboardBoard }) {
   if (board === 'streak') {
@@ -322,7 +327,7 @@ function BoardRow({ row, board, reduce }: { row: LeaderboardRow; board: Leaderbo
           row.isMe ? 'bg-brand-500 text-white' : 'bg-slate-100 text-slate-600'
         }`}
       >
-        {Array.from(row.displayName.trim())[0]?.toUpperCase() ?? '?'}
+        {initialOf(row.displayName)}
       </span>
 
       <div className="min-w-0 flex-1">
@@ -343,17 +348,58 @@ function BoardRow({ row, board, reduce }: { row: LeaderboardRow; board: Leaderbo
   )
 }
 
-// Heights differ per place (visual order 2-1-3). 1st is the one filled brand element on the screen.
-const PODIUM_STYLES = [
-  { order: 'order-2', height: 'min-h-[10.5rem]', icon: 'h-7 w-7 text-amber-300', plate: 'border-transparent bg-brand-500', name: 'text-white', rank: 'text-white/80', value: 'text-white' },
-  { order: 'order-1', height: 'min-h-[8.5rem]', icon: 'h-5 w-5 text-slate-400', plate: 'border-surface-border bg-surface-card', name: 'text-slate-900', rank: 'text-slate-500', value: 'text-slate-900' },
-  { order: 'order-3', height: 'min-h-[7.5rem]', icon: 'h-5 w-5 text-orange-500', plate: 'border-orange-200 bg-orange-50', name: 'text-slate-900', rank: 'text-slate-500', value: 'text-slate-900' },
+// Metal colours are literal hex on purpose: gold, silver and bronze must not flip with the theme.
+// Indexed by place (1st, 2nd, 3rd).
+const MEDALS = [
+  {
+    label: 'Gold medal',
+    disc: '#FBBF24',
+    rim: '#B45309',
+    ink: '#78350F',
+    ring: 'ring-[#FBBF24]',
+    step: 'h-24 bg-gradient-to-b from-[#FDE68A] to-[#F59E0B] text-[#78350F]',
+  },
+  {
+    label: 'Silver medal',
+    disc: '#CBD5E1',
+    rim: '#64748B',
+    ink: '#1E293B',
+    ring: 'ring-[#CBD5E1]',
+    step: 'h-16 bg-gradient-to-b from-[#F1F5F9] to-[#A8B5C7] text-[#1E293B]',
+  },
+  {
+    label: 'Bronze medal',
+    disc: '#E09A5F',
+    rim: '#9A4F1C',
+    ink: '#4A2308',
+    ring: 'ring-[#E09A5F]',
+    step: 'h-12 bg-gradient-to-b from-[#F3C39B] to-[#C97B3F] text-[#4A2308]',
+  },
 ] as const
 
+// Visual order 2-1-3, so first place stands in the middle.
+const PODIUM_ORDER = ['order-2', 'order-1', 'order-3'] as const
+
+function MedalIcon({ place }: { place: number }) {
+  const medal = MEDALS[place]
+  return (
+    <svg viewBox="0 0 32 40" role="img" aria-label={medal.label} className="h-9 w-7 drop-shadow">
+      <path d="M5 0h8l6 17h-8z" fill="#2563EB" />
+      <path d="M27 0h-8l-6 17h8z" fill="#EF4444" />
+      <circle cx="16" cy="26" r="13" fill={medal.rim} />
+      <circle cx="16" cy="26" r="10.5" fill={medal.disc} />
+      <text x="16" y="31" textAnchor="middle" fontSize="14" fontWeight="900" fill={medal.ink}>
+        {place + 1}
+      </text>
+    </svg>
+  )
+}
+
 /**
- * Top three, drawn 2-1-3 so first place stands in the middle and tallest.
+ * Top three on a stepped podium, drawn 2-1-3 so first place stands in the middle.
  * That is visual order only (`order-*`): the DOM stays 1-2-3 so a screen reader
- * hears the leader first.
+ * hears the leader first. Medal and step height follow the RPC's rank, not the
+ * slot, so two members sharing #1 both get gold.
  */
 function Podium({
   rows,
@@ -366,30 +412,73 @@ function Podium({
 }) {
   return (
     <FadeIn>
-      <ol aria-label="Top three" className="mb-4 grid grid-cols-3 items-end gap-2">
-        {rows.map((row, i) => {
-          const style = PODIUM_STYLES[i]
-          const Icon = i === 0 ? Crown : Medal
-          return (
-            <li
-              key={keys.get(row) ?? i}
-              aria-current={row.isMe ? 'true' : undefined}
-              className={`${style.order} ${style.height} flex min-w-0 flex-col items-center justify-end rounded-3xl border px-2 pb-4 pt-3 text-center ${style.plate} ${
-                row.isMe ? 'ring-2 ring-brand-400' : ''
-              }`}
-            >
-              <Icon aria-hidden="true" className={style.icon} />
-              {/* The RPC's rank, not the slot: two members can share #1. */}
-              <span className={`mt-1 text-[10px] font-black uppercase tracking-wide ${style.rank}`}>#{row.rank}</span>
-              <span className={`mt-1 w-full truncate text-xs font-bold ${style.name}`}>{row.displayName || 'Member'}</span>
-              {row.isMe && <span className="mt-1 inline-flex"><YouPill /></span>}
-              <span className={`mt-1.5 flex justify-center ${style.value}`}>
-                <RowValue row={row} board={board} />
-              </span>
-            </li>
-          )
-        })}
-      </ol>
+      <div className="relative mb-4 overflow-hidden rounded-3xl border border-surface-border bg-surface-card px-2 pt-4">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.22),transparent_65%)]"
+        />
+        <ol aria-label="Top three" className="relative grid grid-cols-3 items-end gap-1.5">
+          {PODIUM_ORDER.map((order, i) => {
+            const row = rows[i]
+            const place = row ? Math.min(Math.max(row.rank, 1), PODIUM_SIZE) - 1 : i
+            const medal = MEDALS[place]
+            const first = place === 0
+
+            if (!row) {
+              return (
+                <li key={`open-${i}`} aria-hidden="true" className={`${order} flex min-w-0 flex-col items-center text-center`}>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-dashed border-slate-300 text-base font-black text-slate-400">
+                    ?
+                  </span>
+                  <span className="mb-2 mt-3 text-xs font-bold text-slate-400">Open spot</span>
+                  <span className={`flex w-full items-center justify-center rounded-t-2xl text-2xl font-black opacity-40 ${medal.step}`}>
+                    {place + 1}
+                  </span>
+                </li>
+              )
+            }
+
+            return (
+              <li
+                key={keys.get(row) ?? i}
+                aria-current={row.isMe ? 'true' : undefined}
+                className={`${order} flex min-w-0 flex-col items-center text-center`}
+              >
+                {first && <Crown aria-hidden="true" className="mb-1.5 h-7 w-7 fill-[#FBBF24] text-[#B45309]" />}
+                <span className="relative flex flex-col items-center">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'flex items-center justify-center rounded-full font-black ring-4',
+                      first ? 'h-16 w-16 text-2xl' : 'h-12 w-12 text-lg',
+                      row.isMe ? 'bg-brand-500 text-white' : 'bg-slate-100 text-slate-700',
+                      medal.ring,
+                    )}
+                  >
+                    {initialOf(row.displayName)}
+                  </span>
+                  <span className="relative -mt-3">
+                    <MedalIcon place={place} />
+                  </span>
+                </span>
+                <span className="mt-1 flex w-full items-center justify-center gap-1">
+                  <span className="truncate text-xs font-bold text-slate-900">{row.displayName || 'Member'}</span>
+                  {row.isMe && <YouPill />}
+                </span>
+                <span className="mb-2 mt-0.5 flex justify-center">
+                  <RowValue row={row} board={board} />
+                </span>
+                <span
+                  className={`flex w-full items-center justify-center rounded-t-2xl text-3xl font-black shadow-inner ${medal.step}`}
+                >
+                  <span className="sr-only">Rank </span>
+                  {row.rank}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
     </FadeIn>
   )
 }

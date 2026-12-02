@@ -633,7 +633,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
 
       {/* ============ EDIT MODAL ============ */}
       {showEditModal && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
+        <div className="modal-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-surface z-10">
               <h3 className="font-bold text-slate-900">Edit Product</h3>
@@ -794,7 +794,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
 
       {/* ============ SELL MODAL ============ */}
       {showSellModal && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
+        <div className="modal-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-bold text-slate-900">Sell Stock</h3>
@@ -884,7 +884,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
 
       {/* ============ DELETE CONFIRM ============ */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
+        <div className="modal-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm">
             <div className="p-6 text-center space-y-4">
               <div className="w-14 h-14 bg-red-50 rounded-full flex items-center justify-center mx-auto">
@@ -914,7 +914,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
 
       {/* ============ ADD VARIANT MODAL ============ */}
       {showAddVariantModal && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
+        <div className="modal-overlay fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-ink-900/60 backdrop-blur-sm">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-surface z-10">
               <h3 className="font-bold text-slate-900">Add Variant for {product.product_name}</h3>

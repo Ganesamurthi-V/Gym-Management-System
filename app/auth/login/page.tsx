@@ -335,7 +335,7 @@ export default function LoginPage() {
       if (resolvedRole === 'member') {
         const next = safeMemberRedirect(new URLSearchParams(window.location.search).get('next'))
 
-        // Show welcome screen + prefetch all member data in background
+        // Show welcome screen + prefetch member pages in background
         const nameFromEmail = email
           .split('@')[0]
           .replace(/[._-]/g, ' ')
@@ -343,15 +343,14 @@ export default function LoginPage() {
         setMemberName(json.userName || nameFromEmail)
         setMemberLoginSuccess(true)
 
-        // Prefetch member routes + bundle API while animation plays
+        // Prefetch member routes while animation plays
         router.prefetch(next)
         router.prefetch('/m/home')
         router.prefetch('/m/workout')
         router.prefetch('/m/rewards')
         router.prefetch('/m/membership')
 
-        // Fetch the member bundle API (all member data) + RSC pages
-        fetch('/api/member/bundle', { credentials: 'same-origin' }).catch(() => {})
+        // Fetch the landing page's RSC payload
         fetch(next, { headers: { 'RSC': '1', 'Next-Router-Prefetch': '1' }, credentials: 'same-origin' }).catch(() => {})
 
         setTimeout(() => {

@@ -1,7 +1,7 @@
 import { Dumbbell, History } from 'lucide-react'
 import { getWorkoutPageData } from '@/lib/member/member-data'
 import { startPageTimer } from '@/lib/perf'
-import { getLastWeights } from '@/lib/member/progress-data'
+import { getLastWeights, getProgramsDoneToday } from '@/lib/member/progress-data'
 import { cookies } from 'next/headers'
 import { MY_PROGRAM_COOKIE } from '@/lib/member/todays-workout'
 import { MemberTopBar, TopBarButton } from '@/components/member/MemberTopBar'
@@ -12,7 +12,7 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
   const { program: openProgramId } = await searchParams
   const myProgramId = (await cookies()).get(MY_PROGRAM_COOKIE)?.value
 
-  const [data, lastWeights] = await Promise.all([getWorkoutPageData(), getLastWeights()])
+  const [data, lastWeights, doneToday] = await Promise.all([getWorkoutPageData(), getLastWeights(), getProgramsDoneToday()])
   if (!data) {
     done()
     // Null also means a plan-blocked member: render nothing; the layout shows the notice.
@@ -46,7 +46,7 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
           <p className="mt-1 text-xs text-slate-400">Your gym will assign workout programs to you soon.</p>
         </div>
       ) : (
-        <WorkoutClient programs={programs} lastWeights={lastWeights} openProgramId={openProgramId} myProgramId={myProgramId} />
+        <WorkoutClient programs={programs} lastWeights={lastWeights} doneToday={doneToday} openProgramId={openProgramId} myProgramId={myProgramId} />
       )}
 
       </div>

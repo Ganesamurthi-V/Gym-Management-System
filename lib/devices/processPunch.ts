@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { toggleAttendance } from '@/lib/attendance/toggle'
 import { DEFAULT_DEVICE_TZ, DUPLICATE_WINDOW_MS, deviceLocalToInstant, isStale, isValidTimeZone, istDateOf, sessionOf } from '@/lib/devices/time'
 import { apiLogger } from '@/lib/logger'
+import { scheduleLeaderboardPush } from '@/lib/push/leaderboardEvents'
 
 export type PunchInput = { pin: string; time: string; status?: number | null; verify?: number | null }
 export type DeviceRow = { id: string; gym_id: string; timezone: string }
@@ -65,6 +66,8 @@ async function processRow(
     gymId: device.gym_id, memberId: member, date: istDateOf(at), session: sessionOf(at), at, source: 'device',
   })
   if (!result.ok) { log.error(`device attendance ${result.step} failed`, result.error); return 'error' }
+  // Check-ins only. device.gym_id comes from the device serial, never from the punch.
+  if (result.action === 'check_in') scheduleLeaderboardPush({ gymId: device.gym_id, memberId: member, attendanceId: result.attendanceId, date: istDateOf(at), at })
   return finish(result.action === 'already_out' ? 'duplicate' : 'applied', member)
 }
 

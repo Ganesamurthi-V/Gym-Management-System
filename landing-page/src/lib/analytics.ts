@@ -14,8 +14,8 @@ import Clarity from '@microsoft/clarity';
 const PROJECT_ID = import.meta.env.VITE_CLARITY_PROJECT_ID as string | undefined;
 
 /**
- * Google Analytics 4 is set up by the snippet in index.html, in Google's Consent Mode with
- * analytics storage denied, and its gtag.js is fetched only after consent (gfLoadGtag below)
+ * Google Analytics 4 runs through the Google Tag Manager container set up by the snippet in index.html,
+ * in Google's Consent Mode with analytics storage denied, and the container is fetched only after consent (gfLoadGtag below)
  * so a new visitor makes no request to Google before choosing. It sets no cookies and stores
  * nothing on the device until then. Here we only flip it to "granted" when
  * the visitor allows visit counting. Injecting the tag from JavaScript after consent was
@@ -25,7 +25,7 @@ declare global {
   interface Window {
     dataLayer?: unknown[];
     gtag?: (...args: unknown[]) => void;
-    /** Set by the snippet in index.html: fetches gtag.js (once), only ever called with consent. */
+    /** Set by the snippet in index.html: loads the GTM container (once), only ever called with consent. */
     gfLoadGtag?: () => void;
   }
 }

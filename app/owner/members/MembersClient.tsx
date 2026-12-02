@@ -700,10 +700,10 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       {showAdvFilterModal && (
         <div className="fixed inset-0 z-50 overflow-y-auto">
           {/* Backdrop */}
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowAdvFilterModal(false)} />
+          <div className="modal-fade fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowAdvFilterModal(false)} />
           
           {/* Modal Container */}
-          <div className="flex min-h-full items-center justify-center p-4">
+          <div className="modal-card flex min-h-full items-center justify-center p-4">
             <div className="relative w-full max-w-3xl bg-surface rounded-2xl shadow-2xl overflow-hidden animate-pop-in">
               {/* Header */}
               <div className="bg-gradient-to-r from-brand-600 to-brand-700 p-6 text-white relative">
@@ -901,7 +901,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
 
       {/* Export Modal */}
       {showExportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
           <div className="bg-surface rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-pop-in">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-bold text-lg text-slate-800">Export Members</h3>

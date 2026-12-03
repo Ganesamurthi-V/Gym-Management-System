@@ -80,6 +80,7 @@ const EXEMPT_PREFIXES = [
   'devices/commands/', // same receiver, same bearer secret
   'whatsapp/queue/', // QStash / Meta / Vercel cron callers authenticate by secret or signature
   'push/send/', // QStash-signed job
+  'webhooks/razorpay/', // Razorpay-signed webhook (HMAC), no user
   'gamification/leaderboard/', 'gamification/member-events/', // shared with members; the owner branch checks inside
   'import/route.ts', // 501 stub
   // Deliberately open to a lapsed gym: renewal request, subscription state, support, activity beacon.

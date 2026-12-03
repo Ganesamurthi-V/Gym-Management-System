@@ -43,6 +43,8 @@ export interface RenewalOptions {
   plans: RenewalPlanOption[]
   /** null when the owner has not uploaded a UPI QR: the member cannot pay in the app. */
   upi: RenewalUpi | null
+  /** The gym has an ACTIVE Razorpay connection and online payments are enabled for it: show "Pay online". */
+  online: boolean
 }
 
 export type RenewalStatus = 'pending' | 'approved' | 'rejected'

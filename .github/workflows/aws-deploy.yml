@@ -102,6 +102,8 @@ jobs:
       QSTASH_URL: ${{ vars.QSTASH_URL }}
       VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT }}
       PUSH_EVENING_ENABLED: ${{ vars.PUSH_EVENING_ENABLED }}
+      RAZORPAY_MODE: ${{ vars.RAZORPAY_MODE }}
+      RAZORPAY_PILOT_GYM_IDS: ${{ vars.RAZORPAY_PILOT_GYM_IDS }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

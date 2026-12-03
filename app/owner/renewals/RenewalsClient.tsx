@@ -9,10 +9,13 @@ import { api, GymFlowAPIError } from '@/lib/api/client'
 import { cn, formatCurrency, formatDate, todayIST } from '@/lib/utils'
 import { formatMemberId } from '@/types'
 import type { OwnerRenewalRequest, DueApproveResult } from '@/types/renewal'
+import type { OwnerOnlinePayment } from '@/lib/owner/renewal-data'
 
 interface Props {
   pending: OwnerRenewalRequest[]
   reviewed: OwnerRenewalRequest[]
+  /** Razorpay payments of the last 30 days. Read straight from props (no state copy), so router.refresh() updates it. */
+  online: OwnerOnlinePayment[]
 }
 
 type Dialog = { kind: 'approve' | 'reject'; req: OwnerRenewalRequest } | null
@@ -34,7 +37,7 @@ function endDateFor(start: string, months: number): string {
   return format(addMonths(parseISO(start), months), 'yyyy-MM-dd')
 }
 
-export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp }: Props) {
+export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, online }: Props) {
   const router = useRouter()
   const [tab, setTab] = useState<'pending' | 'reviewed'>('pending')
   const [pending, setPending] = useState(pendingProp)
@@ -190,6 +193,8 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp }:
         </div>
       )}
 
+      {online.length > 0 && <OnlinePayments payments={online} />}
+
       {dialog?.kind === 'approve' && (
         <ApproveDialog req={dialog.req} onClose={() => setDialog(null)} onDone={msg => done(msg)} onStale={() => done('This request was already handled.')} />
       )}
@@ -210,6 +215,60 @@ function PlanLine({ req, className }: { req: OwnerRenewalRequest; className: str
     )
   }
   return <p className={className}>{req.planName} {req.duration && <span className="text-slate-400">({req.duration})</span>}</p>
+}
+
+const METHOD_LABEL: Record<string, string> = {
+  upi: 'UPI', card: 'Card', netbanking: 'Net banking', wallet: 'Wallet', emi: 'EMI', paylater: 'Pay later',
+}
+
+const REVIEW_REASON: Record<NonNullable<OwnerOnlinePayment['reviewReason']>, string> = {
+  excess: 'The member paid more than the amount due.',
+  second_payment: 'The member paid twice for the same order.',
+  mismatch: 'The amount paid does not match the order.',
+  refunded_before_apply: 'The payment was refunded before it could be recorded.',
+  repeat_payment: 'This was paid again after it was already recorded.',
+}
+
+const badge = 'inline-block text-xs font-semibold px-2 py-0.5 rounded-full'
+
+function OnlinePayments({ payments }: { payments: OwnerOnlinePayment[] }) {
+  return (
+    <section className="space-y-3" aria-labelledby="online-payments-title">
+      <div>
+        <h2 id="online-payments-title" className="text-base font-bold text-slate-900">Online payments</h2>
+        <p className="text-sm text-slate-500">Paid through Razorpay in the last 30 days. Recorded automatically.</p>
+      </div>
+      {payments.map(p => (
+        <div key={p.id} className="card p-4">
+          <div className="flex items-start gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="font-bold text-slate-900 text-sm">{p.memberName}</p>
+              <p className="text-sm text-slate-700 mt-1">
+                {p.kind === 'due'
+                  ? <span className={cn(badge, 'bg-amber-50 text-amber-700')}>Dues payment</span>
+                  : p.planName ?? 'Renewal'}
+              </p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {p.method ? `${METHOD_LABEL[p.method] ?? p.method} · ` : ''}{fmtTimestamp(p.appliedAt ?? p.createdAt)}
+              </p>
+              {p.status === 'needs_review' && p.reviewReason && (
+                <p className="text-xs text-slate-500 mt-1">{REVIEW_REASON[p.reviewReason] ?? 'Check this payment in your Razorpay dashboard.'}</p>
+              )}
+            </div>
+            <div className="text-right flex-shrink-0 space-y-1">
+              <p className="font-bold text-slate-900">{formatCurrency(p.amount)}</p>
+              <div className="flex flex-col items-end gap-1">
+                {p.status === 'needs_review' && <span className={cn(badge, 'bg-amber-50 text-amber-700')}>Needs review</span>}
+                {p.excessAmount > 0 && <span className={cn(badge, 'bg-amber-50 text-amber-700')}>Excess {formatCurrency(p.excessAmount)} to refund</span>}
+                {p.refundedPaise > 0 && <span className={cn(badge, 'bg-slate-100 text-slate-700')}>Refunded {formatCurrency(p.refundedPaise / 100)}</span>}
+                {p.disputed && <span className={cn(badge, 'bg-red-50 text-red-700')}>Disputed</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </section>
+  )
 }
 
 function Empty() {

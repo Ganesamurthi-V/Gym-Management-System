@@ -1,13 +1,14 @@
 import { requireOwnerAccess } from '@/lib/owner/access'
-import { getOwnerRenewalRequests } from '@/lib/owner/renewal-data'
+import { getOwnerOnlinePayments, getOwnerRenewalRequests } from '@/lib/owner/renewal-data'
 import { RenewalsClient } from './RenewalsClient'
 
 export default async function RenewalsPage() {
   const { gym } = await requireOwnerAccess()
 
-  const [pending, reviewedAll] = await Promise.all([
+  const [pending, reviewedAll, online] = await Promise.all([
     getOwnerRenewalRequests(gym.id, 'pending'),
     getOwnerRenewalRequests(gym.id),
+    getOwnerOnlinePayments(gym.id),
   ])
 
   // Recently reviewed: approved/rejected in the last 30 days, capped at 50 (list is newest first).
@@ -16,5 +17,5 @@ export default async function RenewalsPage() {
     .filter(r => r.status !== 'pending' && new Date(r.reviewedAt ?? r.createdAt).getTime() >= cutoff)
     .slice(0, 50)
 
-  return <RenewalsClient pending={pending} reviewed={reviewed} />
+  return <RenewalsClient pending={pending} reviewed={reviewed} online={online} />
 }

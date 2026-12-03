@@ -9,6 +9,7 @@ import type { RenewalPageData } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from '../renew/UpiPayPanel'
 import ProofUpload from '../renew/ProofUpload'
 import { DUE_DRAFT_KEY, loadDraft, saveDraft } from '../renew/paymentDraft'
+import RazorpayPayButton from '../renew/RazorpayPayButton'
 
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
 
@@ -17,6 +18,8 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
   const { options, pendingDue, latestDue } = data
   const upi = options.upi
   const [amountText, setAmountText] = useState(String(pendingDue))
+  // Message from a finished Razorpay payment. Client state so it survives the refresh that lowers pendingDue.
+  const [paidOnline, setPaidOnline] = useState<string | null>(null)
   // Resync when the server value changes (router.refresh after a payment is confirmed).
   const [prevDue, setPrevDue] = useState(pendingDue)
   if (prevDue !== pendingDue) {
@@ -49,10 +52,18 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     !!latestDue.reviewedAt &&
     Date.now() - new Date(latestDue.reviewedAt).getTime() < APPROVED_VISIBLE_MS
 
+  const paidOnlineBanner = paidOnline && (
+    <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" role="status">
+      <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
+      {paidOnline}
+    </p>
+  )
+
   if (pendingDue === 0) {
     return (
       <div className="space-y-4">
-        {recentlyApproved && (
+        {paidOnlineBanner}
+        {!paidOnline && recentlyApproved && (
           <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" aria-live="polite">
             <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
             Your payment was confirmed.
@@ -83,7 +94,8 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     )
   }
 
-  if (!upi) {
+  // Online payment alone is enough to pay in the app; without it the UPI QR is required, as before.
+  if (!upi && !options.online) {
     return (
       <section className="tile p-5">
         <p className="text-sm font-bold text-slate-900">Please pay your dues at the front desk.</p>
@@ -139,6 +151,7 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
           <p className="mt-1 text-xs text-slate-500">You can try again below.</p>
         </div>
       )}
+      {paidOnlineBanner}
       {recentlyApproved && (
         <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" role="status">
           <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
@@ -171,17 +184,49 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
         )}
       </section>
 
-      {!amountError && (
+      {options.online && !amountError && (
+        <section aria-labelledby="pay-title">
+          <h2 id="pay-title" className={stepTitle}>2. Pay {formatCurrency(amount)}</h2>
+          <div className="mt-3">
+            {/* Keyed on the balance so a partial payment leaves a fresh button for the rest. */}
+            <RazorpayPayButton
+              key={pendingDue}
+              kind="due"
+              amount={amount}
+              label={`Pay ${formatCurrency(amount)} online`}
+              onDone={setPaidOnline}
+            />
+            <p className="mt-2 text-center text-xs text-slate-500">UPI, card or net banking. Updates your dues automatically.</p>
+          </div>
+          {upi && (
+            <>
+              <h3 className="mt-8 text-sm font-bold text-slate-700">Or pay by UPI and upload proof</h3>
+              <UpiPayPanel upi={upi} amount={amount} note="Dues payment" />
+            </>
+          )}
+        </section>
+      )}
+
+      {options.online && upi && (
+        <section aria-labelledby="proof-title">
+          <h2 id="proof-title" className="text-sm font-bold text-slate-700">Upload proof of your UPI payment</h2>
+          <ProofUpload onSubmit={submit} disabled={!!amountError} />
+        </section>
+      )}
+
+      {!options.online && upi && !amountError && (
         <section aria-labelledby="pay-title">
           <h2 id="pay-title" className={stepTitle}>2. Pay {formatCurrency(amount)}</h2>
           <UpiPayPanel upi={upi} amount={amount} note="Dues payment" />
         </section>
       )}
 
-      <section aria-labelledby="proof-title">
-        <h2 id="proof-title" className={stepTitle}>3. Upload proof</h2>
-        <ProofUpload onSubmit={submit} disabled={!!amountError} />
-      </section>
+      {!options.online && (
+        <section aria-labelledby="proof-title">
+          <h2 id="proof-title" className={stepTitle}>3. Upload proof</h2>
+          <ProofUpload onSubmit={submit} disabled={!!amountError} />
+        </section>
+      )}
     </div>
   )
 }

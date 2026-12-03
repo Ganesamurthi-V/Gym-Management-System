@@ -16,6 +16,8 @@ import { invalidateAllGymCaches } from './actions'
 import { computeSubscriptionState } from '@/lib/subscription-utils'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import UPIQRSetup from '@/components/upi/UPIQRSetup'
+import RazorpayConnect from '@/components/razorpay/RazorpayConnect'
+import type { RazorpayStatus } from '@/types/razorpay'
 import { CodeSlots } from '@/components/ui/CodeSlots'
 import HoldButton from '@/components/ui/HoldButton'
 import type { UPIConfig } from './upi-actions'
@@ -51,6 +53,7 @@ interface Props {
   trialEndsAt?: string | null
   subscriptionEndsAt?: string | null
   upiConfig?: UPIConfig | null
+  razorpayStatus: RazorpayStatus
 }
 
 type ModalType = 'gym-name' | 'gym-info' | 'password' | 'delete-data' | 'delete-gym' | null
@@ -74,6 +77,7 @@ export function AccountClient({
   trialEndsAt,
   subscriptionEndsAt,
   upiConfig: initialUpiConfig = null,
+  razorpayStatus,
 }: Props) {
   const router = useRouter()
 
@@ -615,6 +619,22 @@ export function AccountClient({
         </div>
         <UPIQRSetup initialConfig={initialUpiConfig} />
       </div>
+
+      {/* Razorpay online payments. Hidden entirely when the feature is not configured or not enabled for this gym. */}
+      {razorpayStatus.available && (
+        <div className="card p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 bg-brand-100 rounded-lg flex items-center justify-center">
+              <CreditCard className="w-4 h-4 text-brand-600" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-brand-600 uppercase tracking-widest">Online payments</p>
+              <p className="text-xs text-slate-400 mt-0.5">Let members pay renewals and dues by UPI or card, recorded automatically</p>
+            </div>
+          </div>
+          <RazorpayConnect status={razorpayStatus} />
+        </div>
+      )}
 
       {/* Settings Actions */}
       <div className="card divide-y divide-slate-100 overflow-hidden">

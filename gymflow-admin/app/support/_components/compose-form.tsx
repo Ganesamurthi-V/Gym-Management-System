@@ -39,7 +39,7 @@ export function ComposeForm({
 }) {
   return (
     <form onSubmit={onSubmit}>
-      <Card className="max-w-3xl">
+      <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <HeadphonesIcon className="size-4" /> New Message

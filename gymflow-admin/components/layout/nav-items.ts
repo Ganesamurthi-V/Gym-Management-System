@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Building2, ScrollText, Bug,
-  HeadphonesIcon, CreditCard, Megaphone, Cloud,
+  HeadphonesIcon, CreditCard, Megaphone, Cloud, Mail, Bell,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -20,7 +20,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'overview',
     label: 'Overview',
-    items: [{ title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard }],
+    items: [
+      { title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard },
+      { title: 'Notifications', url: '/notifications', icon: Bell },
+    ],
   },
   {
     id: 'gyms',
@@ -35,6 +38,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Support',
     items: [
       { title: 'Support', url: '/support', icon: HeadphonesIcon },
+      { title: 'Inbox', url: '/inbox', icon: Mail },
       { title: 'Announcements', url: '/announcements', icon: Megaphone },
     ],
   },

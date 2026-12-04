@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Suspense, useState, useEffect } from 'react'
 import { Wifi, WifiOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation'
@@ -8,13 +8,12 @@ import { PageToolbar } from '@/components/dashboard/page-toolbar'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ComposeForm } from './_components/compose-form'
 import { ResolveDialog } from './_components/resolve-dialog'
-import { TicketList, type TicketFilter } from './_components/ticket-list'
+import { MessagePreview } from './_components/message-preview'
+import { TicketList } from './_components/ticket-list'
 import type { Gym, Ticket } from './_components/types'
 
 export default function SupportPage() {
   const [activeTab, setActiveTab] = useState<'send' | 'tickets'>('send')
-  // Distinguish owner feedback (type='feedback', carries a star rating) from support tickets.
-  const [ticketFilter, setTicketFilter] = useState<TicketFilter>('all')
   
   // Existing state
   const [gyms, setGyms] = useState<Gym[]>([])
@@ -212,34 +211,39 @@ export default function SupportPage() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="send">
-          <ComposeForm
-            gyms={gyms}
-            loading={loading}
-            sending={sending}
-            selectedGym={selectedGym}
-            subject={subject}
-            body={body}
-            type={type}
-            onGymChange={setSelectedGym}
-            onSubjectChange={setSubject}
-            onBodyChange={setBody}
-            onTypeChange={setType}
-            onSubmit={handleSend}
-          />
+        <TabsContent value="send" className="grid items-start gap-4 xl:grid-cols-5">
+          <div className="xl:col-span-3">
+            <ComposeForm
+              gyms={gyms}
+              loading={loading}
+              sending={sending}
+              selectedGym={selectedGym}
+              subject={subject}
+              body={body}
+              type={type}
+              onGymChange={setSelectedGym}
+              onSubjectChange={setSubject}
+              onBodyChange={setBody}
+              onTypeChange={setType}
+              onSubmit={handleSend}
+            />
+          </div>
+          <MessagePreview subject={subject} body={body} type={type} className="xl:col-span-2" />
         </TabsContent>
 
         <TabsContent value="tickets">
-          <TicketList
-            tickets={tickets}
-            filter={ticketFilter}
-            loading={loadingTickets}
-            hasResolved={hasResolvedTickets}
-            onFilterChange={setTicketFilter}
-            onClearResolved={() => handleClear()}
-            onClearOne={id => handleClear(id)}
-            onResolve={openResolveModal}
-          />
+          {/* useSearchParams (URL filters) needs a Suspense boundary for the prerender. */}
+          <Suspense>
+            <TicketList
+              tickets={tickets}
+              gyms={gyms}
+              loading={loadingTickets}
+              hasResolved={hasResolvedTickets}
+              onClearResolved={() => handleClear()}
+              onClearOne={id => handleClear(id)}
+              onResolve={openResolveModal}
+            />
+          </Suspense>
         </TabsContent>
       </Tabs>
 

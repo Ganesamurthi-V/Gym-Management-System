@@ -11,6 +11,7 @@ import type { RenewalCategory, RenewalPageData } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
 import { RENEW_DRAFT_KEY, loadDraft, saveDraft } from './paymentDraft'
+import RazorpayPayButton from './RazorpayPayButton'
 
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
 
@@ -30,6 +31,9 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
 
   const [categoryPick, setCategoryPick] = useState<RenewalCategory | null>(null)
   const [planKey, setPlanKey] = useState<string | null>(null)
+  // Set once a Razorpay payment is applied or sent for review. Kept in client state because an online payment
+  // creates no renewal request, so the refreshed server data alone would show the plan picker again.
+  const [paidOnline, setPaidOnline] = useState<string | null>(null)
 
   // Restore the member's choice if the page was reloaded while they were in a UPI app, and keep it up to date.
   useEffect(() => {
@@ -50,6 +54,23 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   const upi = options.upi
 
   // --- terminal / blocked states ---
+  if (paidOnline) {
+    return (
+      <section className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5" aria-live="polite">
+        <p className="flex items-center gap-2 text-sm font-bold text-emerald-600">
+          <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
+          {paidOnline}
+        </p>
+        <Link
+          href="/m/membership"
+          className={cn('mt-4 inline-flex min-h-[44px] items-center rounded-full bg-brand-500 px-5 text-sm font-bold text-white', focus)}
+        >
+          Back to membership
+        </Link>
+      </section>
+    )
+  }
+
   if (latest?.status === 'pending') {
     return (
       <section className="tile p-5" aria-live="polite">
@@ -90,7 +111,8 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
     )
   }
 
-  if (options.plans.length === 0 || !upi) {
+  // Online payment alone is enough to renew in the app; without it the UPI QR is required, as before.
+  if (options.plans.length === 0 || (!upi && !options.online)) {
     return (
       <section className="tile p-5">
         <p className="text-sm font-bold text-slate-900">Online renewal isn&apos;t available</p>
@@ -191,7 +213,42 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
         </fieldset>
       )}
 
-      {plan && (
+      {plan && options.online && (
+        <section aria-labelledby="pay-title">
+          <h2 id="pay-title" className={stepTitle}>{planStep + 1}. Pay {formatCurrency(plan.price)}</h2>
+          <div className="tile mt-3 flex items-center justify-between bg-brand-50 p-4">
+            <div>
+              <p className="text-xs text-slate-500">{plan.name} · {durationLabel(plan.months)}</p>
+              <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Amount to pay</p>
+            </div>
+            <p className="text-3xl font-bold tracking-tight text-slate-900">{formatCurrency(plan.price)}</p>
+          </div>
+          <div className="mt-3">
+            <RazorpayPayButton
+              kind="renewal"
+              planKey={plan.key}
+              label={`Pay ${formatCurrency(plan.price)} online`}
+              onDone={setPaidOnline}
+            />
+            <p className="mt-2 text-center text-xs text-slate-500">UPI, card or net banking. Renews automatically.</p>
+          </div>
+          {upi && (
+            <>
+              <h3 className="mt-8 text-sm font-bold text-slate-700">Or pay by UPI and upload proof</h3>
+              <UpiPayPanel upi={upi} amount={plan.price} note={`Renewal ${plan.name}`} />
+            </>
+          )}
+        </section>
+      )}
+
+      {plan && options.online && upi && (
+        <section aria-labelledby="proof-title">
+          <h2 id="proof-title" className="text-sm font-bold text-slate-700">Upload proof of your UPI payment</h2>
+          <ProofUpload onSubmit={submit} />
+        </section>
+      )}
+
+      {plan && !options.online && upi && (
         <section aria-labelledby="pay-title">
           <h2 id="pay-title" className={stepTitle}>{planStep + 1}. Pay {formatCurrency(plan.price)}</h2>
           <div className="tile mt-3 flex items-center justify-between bg-brand-50 p-4">
@@ -205,7 +262,7 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
         </section>
       )}
 
-      {plan && (
+      {plan && !options.online && (
         <section aria-labelledby="proof-title">
           <h2 id="proof-title" className={stepTitle}>{planStep + 2}. Upload proof</h2>
           <ProofUpload onSubmit={submit} />

@@ -1,15 +1,11 @@
 import { NextRequest } from 'next/server'
 import type { DueApproveResult } from '@/types/renewal'
 import { withAuth, apiError, apiSuccess, isValidUUID } from '@/lib/api/withAuth'
-import { deleteCache } from '@/lib/cache'
-import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
 import { isIsoDate } from '@/app/api/_guard'
-import { sendRenewalMessage, cancelReminderCycles } from '@/lib/whatsapp/automation'
-import { renewalStartDate, renewalEndDate } from '@/lib/renewal/dates'
+import { renewalEndDate } from '@/lib/renewal/dates'
 import { approveRenewalSchema, isStartDateInWindow } from '@/lib/renewal/validate'
-import { publishPushJob } from '@/lib/push/publish'
-import { PUSH_COPY } from '@/lib/push/payload'
+import { runAfterApproval } from '@/lib/renewal/afterApproval'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,16 +48,10 @@ export const POST = withAuth('RENEWAL_REQUEST_APPROVE', async (req: NextRequest,
       log.error('Approve due payment failed', dueError)
       return apiError(500, 'SERVER_ERROR', 'Could not approve the request. Please try again.')
     }
-    try {
-      await Promise.all([
-        deleteCache(cacheKeys.paymentsAll(gym.id)),
-        deleteCache(cacheKeys.dashboard(gym.id, todayIST())),
-      ])
-    } catch (err) {
-      log.error('Due payment cache bust failed', err)
-    }
-    void publishPushJob({ gymId: gym.id, kind: 'payment_decision', ref: `${id}-approved`, memberIds: [request.member_id], body: PUSH_COPY.dueApproved, url: '/m/notifications' })
-      .catch(err => log.error('Due approval push publish failed', err))
+    await runAfterApproval({
+      kind: 'due', db: supabase, gymId: gym.id, gymName: gym.name ?? '', memberId: request.member_id,
+      pushRef: `${id}-approved`, log,
+    })
     return apiSuccess(result as DueApproveResult)
   }
 
@@ -69,27 +59,14 @@ export const POST = withAuth('RENEWAL_REQUEST_APPROVE', async (req: NextRequest,
     return apiError(400, 'BAD_REQUEST', 'start_date must be within 30 days before and 365 days after today')
   }
 
-  const { data: latest, error: latestError } = await supabase
-    .from('memberships')
-    .select('end_date')
-    .eq('member_id', request.member_id)
-    .eq('gym_id', gym.id)
-    .order('end_date', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (latestError) {
-    log.error('Latest membership read failed', latestError)
-    return apiError(500, 'SERVER_ERROR', 'Could not load the member.')
-  }
-  const previousEndDate = latest?.end_date ?? null
-
-  const startDate = parsed.data.start_date ?? renewalStartDate(previousEndDate, todayIST())
-  const endDate = renewalEndDate(startDate, request.months as number)
-
+  // Without an owner override the dates are computed inside the function, under the same member-row
+  // lock apply_razorpay_payment takes; reading the latest end date here (unlocked) let an online payment
+  // landing at the same moment chain off the same date and overlap.
+  const override = parsed.data.start_date ?? null
   const { data: membershipId, error } = await supabase.rpc('approve_member_renewal_request', {
     p_request_id: id,
-    p_start_date: startDate,
-    p_end_date: endDate,
+    p_start_date: override,
+    p_end_date: override ? renewalEndDate(override, request.months as number) : null,
   })
   if (error || !membershipId) {
     if (error?.message === 'NOT_PENDING') return apiError(409, 'NOT_PENDING', 'This request was already reviewed.')
@@ -99,47 +76,37 @@ export const POST = withAuth('RENEWAL_REQUEST_APPROVE', async (req: NextRequest,
   }
 
   // Best effort from here: the membership is saved, so nothing below may fail the response.
-  try {
-    await Promise.all([
-      deleteCache(cacheKeys.paymentsAll(gym.id)),
-      deleteCache(cacheKeys.dashboard(gym.id, todayIST())),
-    ])
-  } catch (err) {
-    log.error('Renewal cache bust failed', err)
+  const { data: created, error: createdError } = await supabase
+    .from('memberships')
+    .select('start_date, end_date')
+    .eq('id', membershipId)
+    .eq('gym_id', gym.id)
+    .maybeSingle()
+  if (createdError || !created) {
+    log.error('Approved membership read failed', createdError)
+    return apiSuccess({ membershipId, startDate: null, endDate: null })
   }
-  try {
-    const { data: member } = await supabase
-      .from('members')
-      .select('id, name, phone')
-      .eq('id', request.member_id)
-      .eq('gym_id', gym.id)
-      .maybeSingle()
-    if (member?.phone) {
-      await sendRenewalMessage({
-        gymId: gym.id,
-        gymName: gym.name ?? '',
-        memberId: member.id,
-        memberName: member.name,
-        phone: member.phone,
-        plan: request.duration as string,
-        validUntil: endDate,
-      })
-      if (previousEndDate) {
-        await cancelReminderCycles({
-          gymId: gym.id,
-          memberId: member.id,
-          phone: member.phone,
-          templates: ['membership_expiry_reminder', 'membership_expired'],
-          triggerDate: previousEndDate,
-        })
-      }
-    }
-  } catch (err) {
-    log.error('Renewal WhatsApp step failed', err)
-  }
+  const { start_date: startDate, end_date: endDate } = created as { start_date: string; end_date: string }
 
-  void publishPushJob({ gymId: gym.id, kind: 'payment_decision', ref: `${id}-approved`, memberIds: [request.member_id], body: PUSH_COPY.renewalApproved, url: '/m/notifications' })
-    .catch(err => log.error('Renewal approval push publish failed', err))
+  // The plan this renewal follows: the latest other membership ending on or before the new one. The
+  // end_date bound skips a plan an online payment chained after this one a moment later.
+  const { data: previous, error: previousError } = await supabase
+    .from('memberships')
+    .select('end_date')
+    .eq('member_id', request.member_id)
+    .eq('gym_id', gym.id)
+    .neq('id', membershipId)
+    .lte('end_date', endDate)
+    .order('end_date', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (previousError) log.error('Previous membership read failed', previousError)
+  const previousEndDate = (previous?.end_date as string | undefined) ?? null
+
+  await runAfterApproval({
+    kind: 'renewal', db: supabase, gymId: gym.id, gymName: gym.name ?? '', memberId: request.member_id,
+    pushRef: `${id}-approved`, log, plan: request.duration as string, endDate, previousEndDate,
+  })
 
   return apiSuccess({ membershipId, startDate, endDate })
 }, { rateLimit: 30 })

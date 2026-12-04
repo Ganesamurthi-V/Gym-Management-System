@@ -46,8 +46,9 @@ export default $config({
 
     new sst.aws.Nextjs('Admin', {
       path: '../gymflow-admin',
-      // Pinned release that accepts Next 16.4.x (the default OpenNext rejects it).
-      openNextVersion: '4.1.13',
+      // Pinned release. 4.1.13 fails on Next 16.5 (esbuild cannot resolve the optional
+      // @next/safe-image-optimization-*-wasm packages); 4.2.2 builds it.
+      openNextVersion: '4.2.2',
       // DNS stays outside AWS: CNAME admin -> the CloudFront domain after the first deploy.
       domain: { name: 'admin.thegymflow.in', cert, dns: false },
       environment,

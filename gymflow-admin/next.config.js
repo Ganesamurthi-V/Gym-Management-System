@@ -35,6 +35,7 @@ const nextConfig = {
   // installs, so the deploy failed. The admin app imports nothing outside this folder.
   turbopack: { root: __dirname },
   outputFileTracingRoot: __dirname,
+  experimental: { agentUpgrade: 'security' },
   async headers() {
     return [{ source: '/(.*)', headers: adminSecurityHeaders }]
   },

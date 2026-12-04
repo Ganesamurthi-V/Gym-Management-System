@@ -70,3 +70,76 @@ export async function countPendingRenewals(gymId: string): Promise<number> {
   }
   return count ?? 0
 }
+
+/** One Razorpay payment as the owner's "Online payments" list shows it. */
+export interface OwnerOnlinePayment {
+  id: string
+  memberName: string
+  kind: 'renewal' | 'due'
+  planName: string | null
+  /** Whole rupees. */
+  amount: number
+  method: string | null
+  status: 'applied' | 'needs_review'
+  reviewReason: 'excess' | 'second_payment' | 'mismatch' | 'refunded_before_apply' | 'repeat_payment' | null
+  excessAmount: number
+  refundedPaise: number
+  disputed: boolean
+  createdAt: string
+  appliedAt: string | null
+}
+
+type OnlinePaymentRow = {
+  id: string
+  kind: 'renewal' | 'due'
+  plan_name: string | null
+  amount: number
+  method: string | null
+  status: 'applied' | 'needs_review'
+  review_reason: OwnerOnlinePayment['reviewReason']
+  excess_amount: number | null
+  refunded_paise: number | null
+  disputed: boolean | null
+  created_at: string
+  applied_at: string | null
+  member: { name: string } | null
+}
+
+/**
+ * Razorpay payments of the last 30 days that reached the gym (applied, or waiting for the owner's review).
+ * Runs as the owner (RLS applies); `gymId` must be the server-resolved gym. A failed query returns [] after
+ * logging, so a database without the Razorpay migration yet still renders the rest of the Renewals page.
+ */
+export async function getOwnerOnlinePayments(gymId: string): Promise<OwnerOnlinePayment[]> {
+  const supabase = await createClient()
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const { data, error } = await supabase
+    .from('razorpay_payment_attempts')
+    .select(
+      'id, kind, plan_name, amount, method, status, review_reason, excess_amount, refunded_paise, disputed, created_at, applied_at, member:members!fk_razorpay_payment_attempts_member_same_gym(name)',
+    )
+    .eq('gym_id', gymId)
+    .in('status', ['applied', 'needs_review'])
+    .gte('created_at', since)
+    .order('created_at', { ascending: false })
+    .limit(100)
+  if (error) {
+    logger.error('owner_online_payments_failed', { error: error.message })
+    return []
+  }
+  return ((data ?? []) as unknown as OnlinePaymentRow[]).map((r) => ({
+    id: r.id,
+    memberName: r.member?.name ?? '',
+    kind: r.kind,
+    planName: r.plan_name,
+    amount: r.amount,
+    method: r.method,
+    status: r.status,
+    reviewReason: r.review_reason,
+    excessAmount: r.excess_amount ?? 0,
+    refundedPaise: r.refunded_paise ?? 0,
+    disputed: !!r.disputed,
+    createdAt: r.created_at,
+    appliedAt: r.applied_at,
+  }))
+}

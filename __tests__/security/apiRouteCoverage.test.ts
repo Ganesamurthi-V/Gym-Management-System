@@ -28,6 +28,7 @@ const EXCEPTIONS: Record<string, string> = {
   'devices/commands/ack/route.ts': 'ADMS_INGEST_SECRET bearer (authenticateDeviceRequest), no user session',
   'cron/push/[slot]/route.ts': 'CRON_SECRET (isAuthorized)',
   'webhook/route.ts': 'provider signature (x-hub-signature-256)',
+  'webhooks/razorpay/route.ts': 'provider signature (X-Razorpay-Signature HMAC, timing-safe)',
   'health/route.ts': 'health',
   'health/watchdog/route.ts': 'health',
   // Member PWA routes: member session plus RLS; the member layout is the boundary.
@@ -36,6 +37,8 @@ const EXCEPTIONS: Record<string, string> = {
   'member/body-profile/route.ts': 'member session, RLS',
   'member/push/subscribe/route.ts': 'member session, RLS',
   'member/renewal/route.ts': 'member session, getMemberAccessState',
+  'member/payments/razorpay/order/route.ts': 'member session, getMemberAccessState; gym from the database',
+  'member/payments/razorpay/verify/route.ts': 'member session, getMemberAccessState; attempt read through RLS',
   'member/workout-sessions/route.ts': 'member session, RLS',
   // Owner routes that must stay reachable for a lapsed or new gym.
   'onboarding/complete/route.ts': 'owner onboarding; gyms writes scoped by owner_id = auth.uid()',

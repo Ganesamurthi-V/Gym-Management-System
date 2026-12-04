@@ -8,6 +8,7 @@ import { roleFromClaims } from '@/lib/auth/roles'
 import { OWNER_HOME } from '@/lib/protected-routes'
 import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
+import { ClarityScript } from '@/components/analytics/ClarityScript'
 
 /**
  * Member experience layout — also the authorization boundary for every
@@ -112,6 +113,7 @@ export default async function MemberLayout({
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
       <MemberShell>{children}</MemberShell>
+      <ClarityScript app="member" />
     </>
   )
 }

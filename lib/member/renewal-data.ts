@@ -3,6 +3,7 @@ import { cache } from 'react'
 import { getServerClient } from '@/lib/supabase/server'
 import { getMemberWithGym } from '@/lib/member/member-data'
 import { logger } from '@/lib/logger'
+import { isRazorpayEnabledForGym } from '@/lib/razorpay/config'
 import type { RenewalOptions, RenewalPageData, RenewalRequest } from '@/types/renewal'
 
 /** Columns read from member_renewal_requests (never proof_path). */
@@ -85,8 +86,11 @@ export const getRenewalPageData = cache(async (): Promise<RenewalPageData | null
     logger.error('renewal_pending_due_failed', { error: memberRes.error.message })
     return null
   }
-  const options = optionsRes.data as RenewalOptions | null
-  if (!options) return null
+  const raw = optionsRes.data as RenewalOptions | null
+  if (!raw) return null
+  // The database knows whether the gym is connected; only the app knows whether the feature is
+  // switched on (secrets set, pilot list), so both must agree before the button shows.
+  const options: RenewalOptions = { ...raw, online: raw.online === true && isRazorpayEnabledForGym(access.member.gym_id) }
 
   return {
     options,

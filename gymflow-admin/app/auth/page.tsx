@@ -8,6 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+// Imported (not /public) so they are served from /_next/static: proxy.ts sends every other
+// path to /auth for a signed-out visitor, which broke a /public logo on this very page.
+import logoLight from './logo-light.png'
+import logoDark from './logo-dark.png'
 
 export default function AuthPage() {
   const [password, setPassword] = useState('')
@@ -50,8 +54,9 @@ export default function AuthPage() {
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/favicon-192.png" alt="GymFlow" width={48} height={48} className="mb-2 size-12 rounded-full" />
-          <CardTitle className="text-xl">GymFlow Super Admin</CardTitle>
+          <img src={logoLight.src} alt="GymFlow" width={750} height={333} className="mx-auto -my-4 h-auto w-56 dark:hidden" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={logoDark.src} alt="GymFlow" width={750} height={333} className="mx-auto -my-4 hidden h-auto w-56 dark:block" />
           <CardDescription>Restricted access. Enter the admin password to continue.</CardDescription>
         </CardHeader>
         <CardContent>

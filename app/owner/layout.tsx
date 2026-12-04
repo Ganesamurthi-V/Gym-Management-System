@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider'
 import AppShell from '@/components/layout/AppShell'
+import { ClarityScript } from '@/components/analytics/ClarityScript'
 
 /**
  * Owner console layout.
@@ -39,6 +40,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
   return (
     <SmoothScrollProvider>
       <AppShell>{children}</AppShell>
+      <ClarityScript app="owner" />
     </SmoothScrollProvider>
   )
 }

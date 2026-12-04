@@ -1,9 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   CreditCard, Clock, CheckCircle2, XCircle, AlertTriangle, Loader2,
-  CalendarDays, Zap, FileText, ExternalLink, Trash2, Ban, Unlock,
+  CalendarDays, Zap, FileText, ExternalLink, Trash2, Ban, Unlock, Phone, MessageCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { isPaidPlan } from '@/lib/plan'
@@ -28,6 +29,10 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ConfirmDialog } from './_components/ConfirmDialog'
+import { telHref, waHref } from './subscription/format'
+import { PaymentInfoCard, RenewalHistoryCard, UsageStatsCard } from './subscription/InfoCards'
+import { DatesCard, NotesFlagsCard } from './subscription/SettingsCards'
+import { ActivityLogCard } from './subscription/ActivityLogCard'
 
 interface Props {
   gymId: string
@@ -79,7 +84,16 @@ function PlanSelect({ value, onChange }: { value: PlanType; onChange: (v: PlanTy
   )
 }
 
+// Whole days left on the running paid plan or trial; null when there is no end date.
+function daysRemaining(gym: any): number | null {
+  const end = gym.subscription_status === 'active' ? gym.subscription_ends_at
+    : gym.subscription_status === 'trial' ? gym.trial_ends_at : null
+  if (!end) return null
+  return Math.max(0, Math.ceil((new Date(end).getTime() - Date.now()) / 86_400_000))
+}
+
 export default function SubscriptionPanel({ gymId, gymName }: Props) {
+  const router = useRouter()
   const [data, setData] = useState<SubDetail | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
@@ -121,6 +135,8 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
       if (!res.ok) throw new Error(json.error || 'Failed')
       toast.success(successMsg)
       fetchDetail()
+      // The page header (Active/Banned badge) is server-rendered from the same gym row.
+      router.refresh()
     } catch (err: any) {
       toast.error(err.message || 'Action failed')
     } finally {
@@ -139,7 +155,10 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
 
   if (!data) return <div className="text-muted-foreground py-8 text-center text-sm">Unable to load subscription data.</div>
 
-  const { gym, pendingRequest, timeline } = data
+  const { gym, owner, pendingRequest, timeline, usageStats } = data
+  const phone: string | null = gym.phone || owner?.phone || null
+  const daysLeft = daysRemaining(gym)
+  const refreshAll = () => { fetchDetail(); router.refresh() }
   const badge = STATUS_BADGE[gym.subscription_status] ?? STATUS_BADGE.expired
   // The server decides add-on vs plan from the stored request; this only mirrors it in the UI.
   const isAddonRequest = pendingRequest?.plan_requested === 'whatsapp_addon'
@@ -177,7 +196,26 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
               {gym.subscription_ends_at ? new Date(gym.subscription_ends_at).toLocaleDateString('en-IN') : gym.trial_ends_at ? new Date(gym.trial_ends_at).toLocaleDateString('en-IN') : 'Never (Lifetime)'}
             </Field>
             <Field label="VIP">{gym.is_vip ? 'Yes' : 'No'}</Field>
+            {daysLeft !== null && gym.plan_type !== 'lifetime' && (
+              <Field label="Days Remaining">
+                <span className={daysLeft <= 7 ? 'text-warning' : 'text-success'}>{daysLeft}</span>
+              </Field>
+            )}
           </dl>
+          <div className="mt-4 flex flex-wrap gap-2 border-t pt-4">
+            {phone ? (
+              <>
+                <Button size="sm" variant="outline" asChild>
+                  <a href={telHref(phone)}><Phone /> Call Owner</a>
+                </Button>
+                <Button size="sm" variant="outline" asChild>
+                  <a href={waHref(phone)} target="_blank" rel="noopener noreferrer"><MessageCircle /> WhatsApp</a>
+                </Button>
+              </>
+            ) : (
+              <p className="text-muted-foreground text-xs">No phone number available for this gym.</p>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -239,18 +277,18 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
                 aria-label="Rejection reason"
                 className="h-7 min-w-40 flex-1"
               />
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => {
-                  if (!rejectReason.trim()) { toast.error('Reason required'); return }
-                  callAction('payment/reject', { request_id: pendingRequest.id, rejection_reason: rejectReason }, 'Payment rejected')
-                }}
-                disabled={!!actionLoading}
-              >
-                {actionLoading === 'payment/reject' ? <Loader2 className="animate-spin" /> : <XCircle />}
-                Reject
-              </Button>
+              <ConfirmDialog
+                trigger={
+                  <Button size="sm" variant="destructive" disabled={!!actionLoading || !rejectReason.trim()}>
+                    {actionLoading === 'payment/reject' ? <Loader2 className="animate-spin" /> : <XCircle />}
+                    Reject
+                  </Button>
+                }
+                title="Reject payment"
+                description={`Reject this payment for "${gymName}"? The reason is shown to the gym owner.`}
+                confirmLabel="Reject"
+                onConfirm={() => callAction('payment/reject', { request_id: pendingRequest.id, rejection_reason: rejectReason.trim() }, 'Payment rejected')}
+              />
             </div>
           </CardContent>
         </Card>
@@ -270,13 +308,20 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
             <Label className="text-muted-foreground text-xs uppercase">Activate Plan</Label>
             <div className="flex items-center gap-2">
               <PlanSelect value={activatePlan} onChange={setActivatePlan} />
-              <Button
-                size="sm"
-                onClick={() => callAction('activate', { plan: activatePlan }, `${activatePlan} plan activated!`)}
-                disabled={!!actionLoading}
-              >
-                {actionLoading === 'activate' ? <Loader2 className="animate-spin" /> : 'Activate'}
-              </Button>
+              <ConfirmDialog
+                trigger={
+                  <Button size="sm" disabled={!!actionLoading}>
+                    {actionLoading === 'activate' ? <Loader2 className="animate-spin" /> : 'Activate'}
+                  </Button>
+                }
+                title={`Activate ${activatePlan} plan`}
+                description={activatePlan === 'lifetime'
+                  ? `Grant permanent lifetime access to "${gymName}"? This cannot be automatically reversed.`
+                  : `Activate the ${activatePlan} plan for "${gymName}" (${activatePlan === 'yearly' ? 365 : 30} days, added to any time remaining on a running paid plan)?`}
+                confirmLabel="Activate"
+                destructive={false}
+                onConfirm={() => callAction('activate', { plan: activatePlan }, `${activatePlan} plan activated!`)}
+              />
             </div>
           </div>
 
@@ -394,6 +439,18 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
         </CardContent>
       </Card>
 
+      <div className="grid gap-4 lg:grid-cols-2">
+        <PaymentInfoCard gym={gym} />
+        <DatesCard gymId={gymId} gym={gym} onSaved={refreshAll} />
+      </div>
+
+      <UsageStatsCard usage={usageStats} />
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <NotesFlagsCard gymId={gymId} gym={gym} onSaved={refreshAll} />
+        <RenewalHistoryCard timeline={timeline} />
+      </div>
+
       {/* Audit Timeline */}
       {timeline.length > 0 && (
         <Card>
@@ -422,6 +479,8 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
           </CardContent>
         </Card>
       )}
+
+      <ActivityLogCard gymId={gymId} />
     </div>
   )
 }

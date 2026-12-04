@@ -14,6 +14,12 @@ const SECRET_NAMES = [
   'ADMS_INGEST_SECRET', 'ADMS_INGEST_SECRET_PREVIOUS', 'ADMS_PUBLIC_HOST', 'ADMS_PUBLIC_PORT',
 ] as const
 
+// Optional secrets: created with an empty placeholder, so a deploy works before they are set. The app
+// treats an empty value as unset (Connect with Razorpay stays off until all four have real values).
+const OPTIONAL_SECRET_NAMES = [
+  'RAZORPAY_CLIENT_ID', 'RAZORPAY_CLIENT_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_TOKEN_ENC_KEY',
+] as const
+
 // Non-secret config and NEXT_PUBLIC_* values (inlined into the browser bundle at build time,
 // so they are read from the deploy shell, never from SST secrets).
 const PLAIN_ENV_NAMES = [
@@ -21,6 +27,7 @@ const PLAIN_ENV_NAMES = [
   'NEXT_PUBLIC_GOOGLE_MAPS_API_KEY', 'NEXT_PUBLIC_SENTRY_DSN',
   'TRIAL_DURATION_DAYS', 'RESEND_FROM', 'WHATSAPP_API_VERSION', 'WHATSAPP_BASE_URL',
   'GRAPH_API_BASE_URL', 'QSTASH_URL', 'VAPID_SUBJECT', 'PUSH_EVENING_ENABLED', 'ALERT_MAX_PER_HOUR',
+  'RAZORPAY_MODE', 'RAZORPAY_PILOT_GYM_IDS',
 ] as const
 
 // The daily crons are QStash schedules, not AWS ones: see infra/set-qstash-schedules.sh.
@@ -38,6 +45,7 @@ export default $config({
     const secrets = Object.fromEntries(SECRET_NAMES.map((n) => [n, new sst.Secret(n)]))
     const environment: Record<string, $util.Input<string>> = {}
     for (const n of SECRET_NAMES) environment[n] = secrets[n].value
+    for (const n of OPTIONAL_SECRET_NAMES) environment[n] = new sst.Secret(n, '').value
     for (const n of PLAIN_ENV_NAMES) if (process.env[n] !== undefined) environment[n] = process.env[n]!
 
     const web = new sst.aws.Nextjs('Web', {

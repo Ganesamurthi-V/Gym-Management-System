@@ -72,6 +72,7 @@ const EXCLUDED: Record<string, string> = {
   'graph/': 'Graph API reverse proxy',
   'sentry/webhook/': 'Sentry webhook',
   'webhook/': 'payment provider webhook',
+  'webhooks/razorpay/': 'Razorpay webhook (HMAC), no owner session',
   'whatsapp/webhook/': 'Meta webhook',
   'whatsapp/queue/drain/': 'QStash worker',
   'push/send/': 'QStash push worker',

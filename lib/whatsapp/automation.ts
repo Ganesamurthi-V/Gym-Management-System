@@ -538,6 +538,20 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
 
   const stats = newStats()
 
+  // ── Razorpay missed-webhook recovery ──
+  // First and outside the gym list on purpose: it applies member payments for every gym, including
+  // gyms with WhatsApp switched off, and the gym fetch below may return early. Time-budgeted and
+  // isolated, so it can never hold back or fail the reminders. No-op while Razorpay is not configured.
+  try {
+    const { reconcileRazorpayAttempts } = await import('@/lib/razorpay/reconcile')
+    const r = await reconcileRazorpayAttempts(supabase, { budgetMs: 15_000 })
+    if (r.checked > 0 || r.expired > 0) {
+      console.log(`[WA Automation] Razorpay reconcile: checked ${r.checked}, applied ${r.applied}, expired ${r.expired}, errors ${r.errors}`)
+    }
+  } catch (err) {
+    console.error('[WA Automation] Razorpay reconcile failed:', err instanceof Error ? err.message : String(err))
+  }
+
   try {
     // ── Fetch all active gyms ──────────────────────────────────────────────
     const { data: gyms, error: gymErr } = await supabase

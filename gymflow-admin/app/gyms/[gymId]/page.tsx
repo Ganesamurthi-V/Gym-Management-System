@@ -2,16 +2,19 @@ import { createAdminClient } from '@/lib/supabase-admin'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Mail, User, ShieldCheck, Database, CalendarClock, BadgeCheck, Phone } from 'lucide-react'
 import Link from 'next/link'
+import { Suspense } from 'react'
 import { BreadcrumbLabel } from '@/components/layout/breadcrumb-context'
 import { MetricCards } from '@/components/dashboard/metric-cards'
 import { PageToolbar } from '@/components/dashboard/page-toolbar'
 import { StatusBadge } from '@/components/dashboard/status-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import PasswordResetForm from './PasswordResetForm'
 import GymStatusToggle from './GymStatusToggle'
 import SubscriptionPanel from './SubscriptionPanel'
 import GymFeedbackPanel from './GymFeedbackPanel'
+import OwnerActivityCard from './OwnerActivityCard'
 
 export const dynamic = 'force-dynamic'
 
@@ -159,6 +162,11 @@ export default async function GymDetailPage({ params }: { params: Promise<{ gymI
           <GymStatusToggle gymId={gym.id} isActive={gym.is_active} gymName={gym.name} />
         </div>
       </div>
+
+      {/* Owner Activity: streamed so a slow activity query never holds up the rest of the page */}
+      <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
+        <OwnerActivityCard gymId={gym.id} />
+      </Suspense>
 
       {/* Subscription Management */}
       <SubscriptionPanel gymId={gym.id} gymName={gym.name} />

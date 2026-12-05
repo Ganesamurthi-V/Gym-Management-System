@@ -37,6 +37,7 @@ code.
 
 - **Owner console**: members, payments and dues, attendance kiosk, reports, bulk Excel/CSV import
 - **Member app (PWA)**: digital gym card with QR, attendance, membership details, workouts, rewards
+- **Online member payments (optional)**: members pay renewals and dues to the gym's own Razorpay account ("Connect with Razorpay")
 - **WhatsApp automation**: welcome messages, renewal reminders and payment-due alerts
 - **Super-admin panel and mobile app**: subscriptions, support inbox, push notifications
 - **Marketing site**
@@ -132,6 +133,7 @@ working without it.
 | **Resend** | Signup, member activation and account-deletion emails | Those emails are not sent; confirm users by hand |
 | **Meta WhatsApp Cloud API** | All WhatsApp messages | No messages are sent; the rest of the app is unaffected |
 | **Upstash QStash** | The throttled WhatsApp send queue | Queued sends are not drained; trigger the drain by hand in dev |
+| **Razorpay** (Technology Partner OAuth app) | Members paying renewals and dues online. See [SELF_HOSTING.md](SELF_HOSTING.md#9-optional-online-payments-with-razorpay) | No online payment; members pay by UPI and upload proof |
 | **Google Maps Platform** | Address autocomplete in onboarding | Type the address by hand |
 | **Sentry** | Error and performance monitoring | No error reports |
 | **Firebase** | Push notifications to the admin mobile app (set in `gymflow-admin`) | No push; the admin app still works |
@@ -155,7 +157,7 @@ and parameters must match the code exactly. See [lib/whatsapp/README.md](lib/wha
 | **Caching** | Upstash Redis (Serverless HTTP/REST caching) |
 | **Queue** | Upstash QStash (throttled WhatsApp send queue) |
 | **WhatsApp** | Meta Cloud API via reverse proxy (`graph.thegymflow.in`) |
-| **Payments** | UPI QR code generation (all apps: GPay, PhonePe, Paytm, etc.) |
+| **Payments** | UPI QR code generation (all apps: GPay, PhonePe, Paytm, etc.); optional Razorpay Checkout on each gym's own connected account |
 | **Animations** | Framer Motion, CSS keyframe animations |
 | **Charts** | Recharts 3, custom Tailwind bar charts |
 | **Import** | ExcelJS (dynamically imported, server-side only) |
@@ -163,7 +165,7 @@ and parameters must match the code exactly. See [lib/whatsapp/README.md](lib/wha
 | **QR Code** | `qrcode` (server-side generation) + `jsqr` (client-side decoding) |
 | **Dates** | date-fns 3 |
 | **Icons** | Lucide React + custom SVG icon components |
-| **Monitoring** | Sentry (error tracking), structured APM-style logging |
+| **Monitoring** | Sentry (error tracking), structured APM-style logging, Microsoft Clarity (session recording, production only, text masked) |
 | **Hosting** | Any host that runs Next.js, plus Supabase Cloud (see below) |
 
 ---

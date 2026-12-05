@@ -536,7 +536,7 @@
 
       <main>
         <h1>Privacy Policy</h1>
-        <p class="updated slip">Last updated: 4 December 2026</p>
+        <p class="updated slip">Last updated: 5 December 2026</p>
 
         <nav class="toc" aria-label="Contents">
           <p>Contents</p>
@@ -584,13 +584,15 @@
           <li><strong>Google sign-in</strong> — if you sign in with Google, the name and email address on your Google account.</li>
           <li><strong>Gym details</strong> — gym name, type, address, city, opening year, and the gym phone number and number of branches if you add them on the Account page. Also the membership plans and prices you set.</li>
           <li><strong>UPI details</strong> — your gym's UPI ID and payee name, so the app can generate a UPI QR code and payment link. We do not store card numbers or bank credentials, and we do not process or hold any money: members pay your UPI account directly, and you record the payment in GymFlow.</li>
+          <li><strong>Razorpay connection (optional)</strong> — if you connect your own Razorpay account so members can pay renewals and dues online, we keep your Razorpay account ID, whether it is in test or live mode, and the access tokens Razorpay issues to GymFlow, which we store encrypted. Payments are made into your Razorpay account and settle to you under your agreement with Razorpay; GymFlow does not hold the money. You can disconnect at any time from the Account page.</li>
           <li><strong>Subscription payments to GymFlow</strong> — the payment proof file, UPI transaction reference and any note you submit, which we check by hand.</li>
           <li><strong>Support messages</strong> — the subject and message you send from the app, and what you email to us.</li>
         </ul>
         <p><strong>About members (entered or uploaded by the gym)</strong></p>
         <ul>
           <li>Name, mobile number, gender, age, date of birth and area, as the gym chooses to record them.</li>
-          <li>Membership plan, category, start and end dates, amounts paid and due, payment mode (cash, UPI or card), and attendance (date, morning or evening session, and check-out time).</li>
+          <li>Membership plan, category, start and end dates, amounts paid and due, payment mode (cash, UPI, card or online), and attendance (date, morning or evening session, and check-out time).</li>
+          <li>For gyms that connect Razorpay, online payments a member makes in the member app: the plan or due paid, the amount, the Razorpay order and payment references, the payment method type Razorpay reports (for example UPI or card), the payment status, and any refund or dispute on it. Card numbers, UPI PINs and bank credentials are entered on Razorpay's checkout and never reach GymFlow.</li>
           <li>Records the gym brings in by uploading an Excel or CSV file. The gym must have the right to upload that data.</li>
           <li>For members who activate the member app: the login created for them, and the activity shown in the app (see <a href="#member-app">Member app &amp; leaderboards</a>).</li>
         </ul>
@@ -666,7 +668,8 @@
         </p>
         <ul>
           <li><strong>Supabase</strong> — database, sign-in and file storage (the payment proofs you upload).</li>
-          <li><strong>Vercel</strong> — hosting of the owner console and member app.</li>
+          <li><strong>Razorpay</strong> — online membership and due payments, for gyms that connect their own Razorpay account. When a member pays, Razorpay receives the gym name, the plan or due being paid, the amount, and the member's name, mobile number and email (if recorded) to fill in the checkout. Razorpay processes the payment under its own privacy policy and the gym's agreement with Razorpay.</li>
+          <li><strong>Amazon Web Services (AWS)</strong> — hosting of the owner console and member app, in AWS's Mumbai (India) region.</li>
           <li><strong>Cloudflare</strong> — hosting of our marketing website.</li>
           <li><strong>Meta (WhatsApp Business Cloud API)</strong> — delivering WhatsApp messages.</li>
           <li><strong>Upstash</strong> — Redis for rate limiting and short-lived caching, and QStash for queuing outgoing WhatsApp messages.</li>

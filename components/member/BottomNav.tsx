@@ -26,8 +26,13 @@ const navItems: ReadonlyArray<{
   { href: '/m/rewards', label: 'Rewards', icon: Trophy, alsoActiveFor: ['/m/leaderboard'] },
 ]
 
+// Checkout pages own the bottom edge with their pay bar, like a store checkout: no tabs to tap away to
+// mid-payment, and nothing floating over the Pay button.
+const CHECKOUT_PATHS = ['/m/membership/renew', '/m/membership/pay-due']
+
 export function BottomNav() {
   const pathname = usePathname()
+  if (CHECKOUT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return null
 
   return (
     <nav

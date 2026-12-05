@@ -138,3 +138,27 @@ describe('renewal date rule the SQL mirrors', () => {
     expect(renewalEndDate('2026-11-30', 3)).toBe('2027-02-28')
   })
 })
+
+// Custom-length plans (20261206100000): the canonical schema and the migration agree.
+const customFiles = {
+  migration: read('supabase/migrations/20261206100000_custom_length_plans.sql'),
+  schema: files.schema,
+}
+for (const [label, sql] of Object.entries(customFiles)) {
+  describe(`custom-length plans SQL (${label})`, () => {
+    it('lets memberships, renewal requests and online payments hold a custom plan of 1 to 24 months', () => {
+      expect(sql).toMatch(/plan IN \('monthly', 'quarterly', 'annual', 'custom'\)/)
+      expect((sql.match(/duration IN \('monthly', 'quarterly', 'annual', 'custom'\)/g) ?? []).length).toBe(2)
+      expect((sql.match(/months BETWEEN 1 AND 24\)/g) ?? []).length).toBe(2)
+      expect(sql).not.toMatch(/months IN \(1, 3, 12\)/)
+    })
+
+    it('offers a custom plan with its own month count, only 1 to 24', () => {
+      const b = body(sql, 'renewal_plan_options')
+      expect(b).toContain("WHEN 'custom' THEN CASE")
+      expect(b).toContain("(e.elem->>'customDurationMonths') ~ '^[0-9]{1,2}$'")
+      expect(b).toContain("(e.elem->>'customDurationMonths')::int BETWEEN 1 AND 24")
+      expect(b).toContain('WHERE t.months IS NOT NULL')
+    })
+  })
+}

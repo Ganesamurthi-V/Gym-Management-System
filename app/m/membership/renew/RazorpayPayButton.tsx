@@ -35,10 +35,22 @@ declare global {
 
 export type RazorpayPayTarget = { kind: 'renewal'; planKey: string } | { kind: 'due'; amount: number }
 
+/** What the success screen shows: the server's verdict plus the Razorpay order, for the member's reference. */
+export type PaymentReceipt = {
+  status: 'applied' | 'needs_review'
+  kind: 'renewal' | 'due'
+  endDate?: string
+  collected?: number
+  /** Razorpay order id, the reference a gym can find in its Razorpay dashboard. Null if the page was reloaded mid-payment by an older version. */
+  orderId: string | null
+  /** When the member saw the payment confirmed (ISO). */
+  confirmedAt: string
+}
+
 type Props = RazorpayPayTarget & {
   label: string
-  /** Called with the message shown to the member once the payment is applied or sent to the gym for review. */
-  onDone?: (message: string) => void
+  /** Called once the payment is applied or sent to the gym for review, with the message and the receipt. */
+  onDone?: (message: string, receipt: PaymentReceipt) => void
 }
 
 const CHECKOUT_SRC = 'https://checkout.razorpay.com/v1/checkout.js'
@@ -48,7 +60,7 @@ const VERIFY_RETRIES = 3
 const VERIFY_GAP_MS = 2000
 
 const ERROR_COPY: Record<string, string> = {
-  NOT_CONNECTED: 'Online payment is not available right now. Please pay by UPI below.',
+  NOT_CONNECTED: 'Online payment is not available right now. Refresh the page to pay by UPI instead.',
   INVALID_PLAN: 'This plan is no longer available. Refresh the page and pick again.',
   NO_PLANS: 'Your gym has no plans to renew right now.',
   NOTHING_DUE: 'You have no pending dues.',
@@ -87,12 +99,14 @@ function loadCheckout(): Promise<void> {
   return checkoutScript
 }
 
-function readAttempt(kind: string): string | null {
+type AttemptRef = { attemptId: string; orderId: string | null }
+
+function readAttempt(kind: string): AttemptRef | null {
   try {
     const raw = sessionStorage.getItem(ATTEMPT_KEY)
     if (!raw) return null
-    const v = JSON.parse(raw) as { attemptId?: string; kind?: string }
-    return v.kind === kind && v.attemptId ? v.attemptId : null
+    const v = JSON.parse(raw) as { attemptId?: string; kind?: string; orderId?: string }
+    return v.kind === kind && v.attemptId ? { attemptId: v.attemptId, orderId: v.orderId ?? null } : null
   } catch {
     return null
   }
@@ -142,7 +156,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
     return idem.current.key
   }
 
-  const verify = useCallback(async (attemptId: string, quietPending: boolean) => {
+  const verify = useCallback(async ({ attemptId, orderId }: AttemptRef, quietPending: boolean) => {
     if (verifying.current) return
     verifying.current = true
     if (!quietPending) setPhase('verifying')
@@ -177,7 +191,14 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
       setPhase(res.status === 'needs_review' ? 'review' : 'applied')
       setMessage(text)
       router.refresh()
-      onDoneRef.current?.(text)
+      onDoneRef.current?.(text, {
+        status: res.status,
+        kind: res.kind,
+        endDate: res.endDate,
+        collected: res.collected,
+        orderId,
+        confirmedAt: new Date().toISOString(),
+      })
     } catch (err) {
       // A network drop keeps the attempt so the next return to the tab checks it again.
       if (!(err instanceof GymFlowAPIError && err.code === 'NETWORK_ERROR')) clearAttempt()
@@ -193,8 +214,8 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
   useEffect(() => {
     const check = () => {
       if (document.visibilityState !== 'visible') return
-      const id = readAttempt(kind)
-      if (id) void verify(id, modalOpen.current)
+      const ref = readAttempt(kind)
+      if (ref) void verify(ref, modalOpen.current)
     }
     check()
     document.addEventListener('visibilitychange', check)
@@ -215,7 +236,8 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         ),
       ])
       const order = out.data
-      try { sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ attemptId: order.attemptId, kind })) } catch { /* private mode */ }
+      const ref: AttemptRef = { attemptId: order.attemptId, orderId: order.orderId }
+      try { sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ ...ref, kind })) } catch { /* private mode */ }
       if (!window.Razorpay) throw new Error('checkout_load_failed')
       const rzp = new window.Razorpay({
         key: order.key,
@@ -225,16 +247,17 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         name: order.name,
         description: order.description,
         prefill: order.prefill,
-        theme: { color: '#2563EB' },
+        // Brand blue (brand-500) for Razorpay's header and buttons; ink-950, the app's modal scrim, behind it.
+        theme: { color: '#2563EB', backdrop_color: '#020617' },
         handler: () => {
           modalOpen.current = false
-          void verify(order.attemptId, false)
+          void verify(ref, false)
         },
         modal: {
           ondismiss: () => {
             modalOpen.current = false
             // Closed without finishing. One quiet check in case the money went through anyway.
-            if (readAttempt(kind)) void verify(order.attemptId, false)
+            if (readAttempt(kind)) void verify(ref, false)
             else setPhase('idle')
           },
         },

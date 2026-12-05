@@ -408,6 +408,27 @@
         }
       }
 
+      /* Example Clarity replay: same card treatment as the contents panel so it reads as part of the page. */
+      .replay {
+        margin: var(--space-lg) 0;
+      }
+      .replay video {
+        display: block;
+        width: 100%;
+        height: auto;
+        aspect-ratio: 932 / 444;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--subtle);
+        box-shadow: var(--shadow-card);
+      }
+      .replay figcaption {
+        margin-top: var(--space-xs);
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--muted-foreground);
+      }
+
       footer.foot {
         margin-top: var(--space-2xl);
         padding-top: var(--space-lg);
@@ -704,6 +725,16 @@
           Microsoft keeps them for a limited period. See
           <a href="https://privacy.microsoft.com/privacystatement" rel="noopener">Microsoft's privacy statement</a>.
         </p>
+        <figure class="replay">
+          <video src="/video/Clarity-Recording.mp4" controls muted playsinline preload="none"
+            aria-describedby="replay-caption"></video>
+          <figcaption id="replay-caption">
+            A real Clarity recording from the owner console, exactly as our staff see it. Every
+            name, number, amount and word on the screen is replaced with dots before it leaves
+            your device, so we see only where you tapped and scrolled, never what the screen said
+            or what you typed.
+          </figcaption>
+        </figure>
         <p>
           <strong>Marketing website.</strong> www.thegymflow.in shows a cookie choice on your first
           visit. Nothing below is switched on unless you accept it, and you can change your choice

@@ -101,7 +101,9 @@ async function runEffects(admin: SupabaseClient, r: Extract<RazorpayApplyResult,
       pushRef: `rzp-${r.attemptId}-approved`, log: effectsLog,
     }
     if (r.kind === 'renewal' && r.endDate && r.duration) {
-      await runAfterApproval({ ...common, kind: 'renewal', plan: r.duration, endDate: r.endDate, previousEndDate: r.previousEndDate })
+      // A custom-length plan is shown by the owner's own name ("Half yearly"), not the word "custom".
+      const plan = r.duration === 'custom' ? r.planName : r.duration
+      await runAfterApproval({ ...common, kind: 'renewal', plan, endDate: r.endDate, previousEndDate: r.previousEndDate })
     } else {
       await runAfterApproval({ ...common, kind: 'due' })
     }

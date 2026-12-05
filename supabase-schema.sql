@@ -185,7 +185,7 @@ CREATE TABLE IF NOT EXISTS memberships (
   id            UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
   member_id     UUID        NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   gym_id        UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
-  plan          TEXT        NOT NULL CHECK (plan IN ('monthly', 'quarterly', 'annual')),
+  plan          TEXT        NOT NULL CHECK (plan IN ('monthly', 'quarterly', 'annual', 'custom')),
   category      TEXT        CHECK (category IN ('strength', 'cardio', 'both')) DEFAULT 'both',
   start_date    DATE        NOT NULL,
   end_date      DATE        NOT NULL,
@@ -637,8 +637,8 @@ CREATE TABLE IF NOT EXISTS member_renewal_requests (
   -- 'renewal' buys a plan; 'due' pays part or all of members.pending_amount (plan_name is then 'Due payment').
   request_type   TEXT        NOT NULL DEFAULT 'renewal' CHECK (request_type IN ('renewal', 'due')),
   plan_name      TEXT        NOT NULL,
-  duration       TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual')),
-  months         INTEGER     CHECK (months IN (1, 3, 12)),
+  duration       TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual', 'custom')),
+  months         INTEGER     CHECK (months BETWEEN 1 AND 24),
   category       TEXT        NOT NULL DEFAULT 'both' CHECK (category IN ('strength', 'cardio', 'both')),
   amount         INTEGER     NOT NULL CHECK (amount >= 0),
   -- Path inside the private member_payment_proofs bucket: <gym_id>/<member_id>/<file>.
@@ -690,8 +690,8 @@ CREATE TABLE IF NOT EXISTS razorpay_payment_attempts (
   kind                TEXT        NOT NULL CHECK (kind IN ('renewal', 'due')),
   -- Plan snapshot at checkout, so an owner editing plans mid-payment cannot change what was bought.
   plan_name           TEXT        NOT NULL,
-  duration            TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual')),
-  months              INTEGER     CHECK (months IN (1, 3, 12)),
+  duration            TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual', 'custom')),
+  months              INTEGER     CHECK (months BETWEEN 1 AND 24),
   category            TEXT        NOT NULL DEFAULT 'both' CHECK (category IN ('strength', 'cardio', 'both')),
   amount              INTEGER     NOT NULL CHECK (amount > 0),
   amount_paise        BIGINT      NOT NULL,
@@ -2032,7 +2032,7 @@ $$;
 -- ────────────────────────────────────────────────────────────
 
 -- Internal helper: the gym's renewable plans from gyms.onboarding_data.plans. key = zero-based index.
--- Skips custom durations, durations that are not 1/3/12 months and prices <= 0. Price is the plan's list
+-- Custom durations use their own month count (1 to 24); skips anything else and prices <= 0. Price is the plan's list
 -- price, exactly what owners/members/new charges (it ignores hasDiscount/discountPercent, so this does too).
 CREATE OR REPLACE FUNCTION public.renewal_plan_options(p_gym_id UUID)
 RETURNS JSONB
@@ -2054,7 +2054,14 @@ AS $$
     SELECT (e.ord - 1)::int AS idx,
            left(trim(COALESCE(NULLIF(e.elem->>'planName', ''), 'Plan')), 100) AS name,
            e.elem->>'duration' AS duration,
-           CASE e.elem->>'duration' WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'annual' THEN 12 END AS months,
+           CASE e.elem->>'duration'
+             WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'annual' THEN 12
+             -- Custom length: the owner's month count, 1 to 24 (the Plans page's own limit).
+             WHEN 'custom' THEN CASE
+               WHEN (e.elem->>'customDurationMonths') ~ '^[0-9]{1,2}$'
+                AND (e.elem->>'customDurationMonths')::int BETWEEN 1 AND 24
+               THEN (e.elem->>'customDurationMonths')::int END
+           END AS months,
            CASE WHEN e.elem->>'category' IN ('strength', 'cardio') THEN e.elem->>'category' ELSE 'both' END AS category,
            CASE WHEN (e.elem->>'price') ~ '^[0-9]{1,9}(\.[0-9]+)?$'
                 THEN round((e.elem->>'price')::numeric)::int END AS price

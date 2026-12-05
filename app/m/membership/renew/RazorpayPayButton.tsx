@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle2, Clock, AlertCircle, Loader2, CreditCard } from 'lucide-react'
+import { CheckCircle2, Clock, AlertCircle, Loader2, CreditCard, XCircle } from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { focusRing as focus } from './UpiPayPanel'
+import { ONLINE_ATTEMPT_KEY, clearOnlineAttempt, loadOnlineAttempt, saveDraft } from './paymentDraft'
 
 type OrderData = {
   attemptId: string
@@ -54,8 +55,6 @@ type Props = RazorpayPayTarget & {
 }
 
 const CHECKOUT_SRC = 'https://checkout.razorpay.com/v1/checkout.js'
-// Survives the tab being discarded while the member is in a UPI app, so the result can still be checked on return.
-const ATTEMPT_KEY = 'gf:razorpay-attempt'
 const VERIFY_RETRIES = 3
 const VERIFY_GAP_MS = 2000
 
@@ -102,17 +101,11 @@ function loadCheckout(): Promise<void> {
 type AttemptRef = { attemptId: string; orderId: string | null }
 
 function readAttempt(kind: string): AttemptRef | null {
-  try {
-    const raw = sessionStorage.getItem(ATTEMPT_KEY)
-    if (!raw) return null
-    const v = JSON.parse(raw) as { attemptId?: string; kind?: string; orderId?: string }
-    return v.kind === kind && v.attemptId ? { attemptId: v.attemptId, orderId: v.orderId ?? null } : null
-  } catch {
-    return null
-  }
+  const v = loadOnlineAttempt()
+  return v && v.kind === kind ? { attemptId: v.attemptId, orderId: v.orderId } : null
 }
 function clearAttempt() {
-  try { sessionStorage.removeItem(ATTEMPT_KEY) } catch { /* private mode */ }
+  clearOnlineAttempt()
 }
 
 /** A UUID v4. crypto.randomUUID is missing on older phone browsers (iOS before 15.4). */
@@ -125,7 +118,16 @@ function newIdempotencyKey(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 }
 
-type Phase = 'idle' | 'starting' | 'checkout' | 'verifying' | 'applied' | 'review' | 'pending' | 'error'
+type Phase = 'idle' | 'starting' | 'checkout' | 'verifying' | 'applied' | 'review' | 'pending' | 'cancelled' | 'error'
+
+/**
+ * How a check behaves:
+ *   - 'loud': Checkout reported success. Spinner, a few retries while UPI settles, then a clear result.
+ *   - 'quiet': back from a UPI app while Checkout is still open. One silent pass; Checkout decides next.
+ *   - 'dismissed': the member closed Checkout. "Payment cancelled" is already shown; one silent call in
+ *     case the money went through anyway, then the attempt is forgotten so nothing checks again by itself.
+ */
+type VerifyMode = 'loud' | 'quiet' | 'dismissed'
 
 /**
  * "Pay online" through Razorpay Checkout in modal mode (never redirect / callback_url: the member stays on our
@@ -156,23 +158,29 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
     return idem.current.key
   }
 
-  const verify = useCallback(async ({ attemptId, orderId }: AttemptRef, quietPending: boolean) => {
+  const verify = useCallback(async ({ attemptId, orderId }: AttemptRef, mode: VerifyMode) => {
     if (verifying.current) return
     verifying.current = true
-    if (!quietPending) setPhase('verifying')
+    if (mode === 'loud') setPhase('verifying')
+    // Only a reported success is worth waiting for: a UPI payment can take a few seconds to be captured.
+    const retries = mode === 'loud' ? VERIFY_RETRIES : 0
     try {
       let res: VerifyData | null = null
-      // A UPI payment can take a few seconds to be captured after the member's app says it is done.
-      for (let i = 0; i <= VERIFY_RETRIES; i++) {
+      for (let i = 0; i <= retries; i++) {
         const out = await api.post<{ success: true; data: VerifyData }>('/api/member/payments/razorpay/verify', { attemptId })
         res = out.data
-        if (res.status !== 'pending' || i === VERIFY_RETRIES) break
+        if (res.status !== 'pending' || i === retries) break
         await new Promise((r) => setTimeout(r, VERIFY_GAP_MS))
       }
       if (!res) return
       if (res.status === 'pending') {
         // Checkout is still open (member came back from a UPI app mid-payment): its handler will verify again.
-        if (quietPending) return
+        if (mode === 'quiet') return
+        // Cancelled and nothing was paid: keep the "Payment cancelled" note, stop checking.
+        if (mode === 'dismissed') {
+          clearAttempt()
+          return
+        }
         clearAttempt()
         setPhase('pending')
         setMessage('We have not received the payment yet. If money left your account, it will be confirmed automatically soon.')
@@ -200,9 +208,10 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         confirmedAt: new Date().toISOString(),
       })
     } catch (err) {
-      // A network drop keeps the attempt so the next return to the tab checks it again.
-      if (!(err instanceof GymFlowAPIError && err.code === 'NETWORK_ERROR')) clearAttempt()
-      if (quietPending) return
+      // After a cancel, never keep checking: a real late payment still lands through the webhook or the
+      // daily reconcile. Otherwise a network drop keeps the attempt so the next return checks it again.
+      if (mode === 'dismissed' || !(err instanceof GymFlowAPIError && err.code === 'NETWORK_ERROR')) clearAttempt()
+      if (mode !== 'loud') return
       setPhase('error')
       setMessage(errorText(err))
     } finally {
@@ -215,7 +224,8 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
     const check = () => {
       if (document.visibilityState !== 'visible') return
       const ref = readAttempt(kind)
-      if (ref) void verify(ref, modalOpen.current)
+      // Checkout still open: a silent pass. Closed (the page was reloaded while away): a full check.
+      if (ref) void verify(ref, modalOpen.current ? 'quiet' : 'loud')
     }
     check()
     document.addEventListener('visibilitychange', check)
@@ -237,7 +247,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
       ])
       const order = out.data
       const ref: AttemptRef = { attemptId: order.attemptId, orderId: order.orderId }
-      try { sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ ...ref, kind })) } catch { /* private mode */ }
+      saveDraft(ONLINE_ATTEMPT_KEY, { ...ref, kind })
       if (!window.Razorpay) throw new Error('checkout_load_failed')
       const rzp = new window.Razorpay({
         key: order.key,
@@ -247,18 +257,24 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         name: order.name,
         description: order.description,
         prefill: order.prefill,
-        // Brand blue (brand-500) for Razorpay's header and buttons; ink-950, the app's modal scrim, behind it.
-        theme: { color: '#2563EB', backdrop_color: '#020617' },
+        // Brand blue (brand-500) for Razorpay's header and buttons. No backdrop_color: Razorpay paints it as a
+        // solid fill that hides the page; its default see-through backdrop keeps the checkout page visible.
+        theme: { color: '#2563EB' },
         handler: () => {
           modalOpen.current = false
-          void verify(ref, false)
+          void verify(ref, 'loud')
         },
         modal: {
           ondismiss: () => {
             modalOpen.current = false
-            // Closed without finishing. One quiet check in case the money went through anyway.
-            if (readAttempt(kind)) void verify(ref, false)
-            else setPhase('idle')
+            // Closed without finishing: say so at once (no spinner), then one silent check in case the
+            // money went through anyway, which would switch this to the success screen.
+            setPhase('cancelled')
+            setMessage('Payment cancelled. Tap Pay to try again.')
+            // Forget it first, so coming back to the app cannot start another check.
+            const stored = readAttempt(kind)
+            clearAttempt()
+            if (stored) void verify(ref, 'dismissed')
           },
         },
       })
@@ -305,9 +321,10 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
           role="status"
           aria-live="polite"
           className={cn(
-            'flex items-start gap-2 rounded-2xl border p-3 text-sm font-medium',
+            'flex items-start gap-2 rounded-2xl border font-medium',
+            phase === 'cancelled' ? 'px-3 py-2 text-xs' : 'p-3 text-sm',
             phase === 'applied' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
-            (phase === 'review' || phase === 'pending') && 'border-amber-200 bg-amber-50 text-amber-700',
+            (phase === 'review' || phase === 'pending' || phase === 'cancelled') && 'border-amber-200 bg-amber-50 text-amber-700',
             phase === 'error' && 'border-red-200 bg-red-50 text-red-700',
           )}
         >
@@ -315,6 +332,8 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
             <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
           ) : phase === 'error' ? (
             <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : phase === 'cancelled' ? (
+            <XCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
           ) : (
             <Clock aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
           )}

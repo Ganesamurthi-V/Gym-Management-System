@@ -1,5 +1,6 @@
 import { BottomNav } from './BottomNav'
 import { MemberDataWarmer } from './MemberDataWarmer'
+import { CheckoutResume } from './CheckoutResume'
 
 export function MemberShell({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
@@ -10,6 +11,8 @@ export function MemberShell({ children }: Readonly<{ children: React.ReactNode }
       <BottomNav />
       {/* Warms the Router Cache after paint. Renders nothing. */}
       <MemberDataWarmer />
+      {/* Back to the checkout if the app was closed mid-payment. Renders nothing. */}
+      <CheckoutResume />
     </div>
   )
 }

@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     }
 
     const { allowed } = await checkRateLimit(user.id, 'GET /api/owner/razorpay/connect', 10)
-    if (!allowed) return toAccount(req, 'razorpay=error&reason=state')
+    if (!allowed) return toAccount(req, 'razorpay=error&reason=rate_limited')
 
     const state = randomState()
     await redis.set(`razorpay-oauth:${state}`, { userId: user.id, gymId: gym.id }, { ex: STATE_TTL_SECONDS })

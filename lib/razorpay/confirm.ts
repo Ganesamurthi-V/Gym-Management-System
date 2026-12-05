@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { after } from 'next/server'
 import { logger } from '@/lib/logger'
 import { runAfterApproval } from '@/lib/renewal/afterApproval'
 import type { RazorpayApplyResult } from '@/types/razorpay'
@@ -26,13 +27,16 @@ const effectsLog = {
  *     once per order however many webhooks, verifies and reconciles race for it.
  *
  * `admin` must be the service-role client. `accountId` is the Razorpay account the payment belongs to
- * (webhook account_id, or the account whose token fetched it).
+ * (webhook account_id, or the account whose token fetched it). `deferEffects` (the webhook) runs the
+ * side effects after the response: Razorpay waits only 5 s for a 2xx, and a WhatsApp send plus a push
+ * publish can take longer, which would turn every applied payment into retries.
  */
 export async function confirmRazorpayPayment(
   admin: SupabaseClient,
   payment: RazorpayPayment,
   accountId: string | null,
   accessToken?: string,
+  { deferEffects = false }: { deferEffects?: boolean } = {},
 ): Promise<ConfirmResult> {
   if (!payment.order_id) return { result: 'unknown_order' }
   let p = payment
@@ -80,7 +84,8 @@ export async function confirmRazorpayPayment(
     log.info('razorpay_payment_applied', {
       attemptId: result.attemptId, gymId: result.gymId, kind: result.kind, reviewReason: result.reviewReason,
     })
-    await runEffects(admin, result)
+    if (deferEffects) after(() => runEffects(admin, result))
+    else await runEffects(admin, result)
   } else if (result.result === 'needs_review' || result.result === 'second_payment') {
     log.warn('razorpay_payment_needs_review', { attemptId: result.attemptId, result: result.result })
   }

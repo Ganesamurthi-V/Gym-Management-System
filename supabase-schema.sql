@@ -714,6 +714,8 @@ CREATE TABLE IF NOT EXISTS razorpay_payment_attempts (
   excess_amount       INTEGER     NOT NULL DEFAULT 0 CHECK (excess_amount >= 0),
   refunded_paise      BIGINT      NOT NULL DEFAULT 0 CHECK (refunded_paise >= 0),
   disputed            BOOLEAN     NOT NULL DEFAULT false,
+  -- The member app's key for one checkout, repeated on every retry of it (see begin_member_online_payment).
+  idempotency_key     UUID,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   applied_at          TIMESTAMPTZ,
@@ -1470,6 +1472,9 @@ CREATE INDEX IF NOT EXISTS idx_razorpay_payment_attempts_open
   ON razorpay_payment_attempts (status, created_at) WHERE status IN ('draft', 'created');
 CREATE INDEX IF NOT EXISTS idx_razorpay_payment_attempts_extra_payment
   ON razorpay_payment_attempts (extra_payment_id) WHERE extra_payment_id IS NOT NULL;
+-- One attempt per member per idempotency key; also serves the key lookup.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_payment_attempts_member_idempotency
+  ON razorpay_payment_attempts (member_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- ────────────────────────────────────────────────────────────
 -- indexes on owner_activity_events
@@ -2432,10 +2437,12 @@ $$;
 -- Member from auth.uid(); price from the gym's plans, due amount checked against the real balance.
 -- Nothing but the plan key or due amount comes from the client. Inserts a 'draft' the server then
 -- turns into a Razorpay order. Returns what the server needs to create that order.
+DROP FUNCTION IF EXISTS public.begin_member_online_payment(TEXT, TEXT, INTEGER);
 CREATE OR REPLACE FUNCTION public.begin_member_online_payment(
-  p_kind     TEXT,
-  p_plan_key TEXT    DEFAULT NULL,
-  p_amount   INTEGER DEFAULT NULL
+  p_kind            TEXT,
+  p_plan_key        TEXT    DEFAULT NULL,
+  p_amount          INTEGER DEFAULT NULL,
+  p_idempotency_key UUID    DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2444,17 +2451,23 @@ SET search_path = ''
 AS $$
 DECLARE
   v_member  public.members%ROWTYPE;
+  v_prior   public.razorpay_payment_attempts%ROWTYPE;
   v_account TEXT;
   v_plans   JSONB;
   v_plan    JSONB;
   v_amount  INTEGER;
   v_id      UUID;
+  v_order   TEXT;
+  v_name    TEXT;
   v_gym     TEXT;
 BEGIN
+  -- Locked: one member's checkouts run one at a time, so the replay and reuse checks below and the
+  -- insert are atomic. Two taps or two tabs can never both create a payable order.
   SELECT m.* INTO v_member
     FROM public.members m
    WHERE m.auth_user_id = auth.uid()
-   LIMIT 1;
+   LIMIT 1
+     FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_MEMBER';
   END IF;
@@ -2501,25 +2514,94 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ALREADY_PENDING';
   END IF;
 
-  INSERT INTO public.razorpay_payment_attempts
-    (gym_id, member_id, kind, plan_name, duration, months, category, amount, amount_paise, razorpay_account_id)
-  VALUES
-    (v_member.gym_id, v_member.id, p_kind,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END,
-     CASE WHEN p_kind = 'renewal' THEN (v_plan->>'months')::int END,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END,
-     v_amount, v_amount::bigint * 100, v_account)
-  RETURNING id INTO v_id;
+  v_name := CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END;
+
+  -- 1. Idempotency key. The member app makes one key per checkout and sends it again on every retry
+  --    (double tap, network resend, Checkout closed and reopened), so a replay gets the first answer:
+  --    the same order, never a second one. Razorpay accepts one successful payment per order.
+  IF p_idempotency_key IS NOT NULL THEN
+    SELECT a.* INTO v_prior
+      FROM public.razorpay_payment_attempts a
+     WHERE a.member_id = v_member.id AND a.idempotency_key = p_idempotency_key;
+    IF FOUND THEN
+      IF v_prior.kind <> p_kind
+         OR v_prior.amount_paise <> v_amount::bigint * 100
+         OR v_prior.plan_name IS DISTINCT FROM v_name THEN
+        -- Same key, different payment (or the plan price changed): never reuse it for another amount.
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'IDEMPOTENCY_MISMATCH';
+      ELSIF v_prior.status IN ('applied', 'needs_review') THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ALREADY_PAID';
+      ELSIF v_prior.status = 'created' AND v_prior.razorpay_account_id = v_account THEN
+        v_id := v_prior.id;
+        v_order := v_prior.razorpay_order_id;
+      ELSIF v_prior.status = 'draft' AND v_prior.created_at > now() - interval '1 minute' THEN
+        -- The first request is still creating the order.
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'PAYMENT_STARTING';
+      ELSE
+        -- Expired, an order on a Razorpay account the gym has since replaced, or a draft whose order
+        -- was never made (that request died): free the key and start afresh. An existing order still
+        -- applies if it is ever paid.
+        UPDATE public.razorpay_payment_attempts
+           SET idempotency_key = NULL,
+               status = CASE WHEN status = 'draft' THEN 'expired' ELSE status END,
+               updated_at = now()
+         WHERE id = v_prior.id;
+      END IF;
+    END IF;
+  END IF;
+
+  -- 2. No key match: the same checkout may still be open under another key (a second tab, a page
+  --    reload, an older app without keys). Hand back its order instead of a new one.
+  IF v_id IS NULL THEN
+    SELECT a.id, a.razorpay_order_id INTO v_id, v_order
+      FROM public.razorpay_payment_attempts a
+     WHERE a.member_id = v_member.id
+       AND a.kind = p_kind
+       AND a.status = 'created'
+       AND a.razorpay_order_id IS NOT NULL
+       AND a.razorpay_account_id = v_account
+       AND a.amount_paise = v_amount::bigint * 100
+       AND a.plan_name IS NOT DISTINCT FROM v_name
+       AND a.duration IS NOT DISTINCT FROM (CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END)
+       AND a.category IS NOT DISTINCT FROM (CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END)
+       AND a.created_at > now() - interval '1 hour'
+     ORDER BY a.created_at DESC
+     LIMIT 1;
+  END IF;
+
+  -- 3. A new attempt.
+  IF v_id IS NULL THEN
+    -- Another request is creating this member's order right now (its draft has no order yet).
+    -- The order route expires a draft whose order creation failed, so this never sticks.
+    IF EXISTS (
+      SELECT 1 FROM public.razorpay_payment_attempts a
+       WHERE a.member_id = v_member.id AND a.kind = p_kind AND a.status = 'draft'
+         AND a.created_at > now() - interval '1 minute'
+    ) THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'PAYMENT_STARTING';
+    END IF;
+
+    INSERT INTO public.razorpay_payment_attempts
+      (gym_id, member_id, kind, plan_name, duration, months, category, amount, amount_paise,
+       razorpay_account_id, idempotency_key)
+    VALUES
+      (v_member.gym_id, v_member.id, p_kind, v_name,
+       CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END,
+       CASE WHEN p_kind = 'renewal' THEN (v_plan->>'months')::int END,
+       CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END,
+       v_amount, v_amount::bigint * 100, v_account, p_idempotency_key)
+    RETURNING id INTO v_id;
+  END IF;
 
   SELECT g.name INTO v_gym FROM public.gyms g WHERE g.id = v_member.gym_id;
 
   RETURN jsonb_build_object(
     'attemptId', v_id,
+    'orderId', v_order,
     'gymId', v_member.gym_id,
     'gymName', COALESCE(v_gym, ''),
     'kind', p_kind,
-    'planName', CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END,
+    'planName', v_name,
     'amount', v_amount,
     'amountPaise', v_amount::bigint * 100,
     'memberName', v_member.name,
@@ -7479,8 +7561,8 @@ GRANT ALL ON public.gym_razorpay_accounts TO service_role;
 REVOKE ALL ON public.razorpay_payment_attempts FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.razorpay_payment_attempts TO authenticated;
 GRANT ALL ON public.razorpay_payment_attempts TO service_role;
-REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER) TO authenticated;
+REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_owner_razorpay_status() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_owner_razorpay_status() TO authenticated;
 REVOKE ALL ON FUNCTION public.attach_razorpay_order(UUID, TEXT) FROM PUBLIC, anon, authenticated;

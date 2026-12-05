@@ -139,6 +139,21 @@ export function supabaseTokenStore(admin: SupabaseClient): TokenStore {
 
 const defaultSleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
+/**
+ * A token that will not decrypt (RAZORPAY_TOKEN_ENC_KEY changed, or a tampered row) can never work
+ * again: treat the gym as not connected (members see no online button, verify answers 'pending')
+ * instead of a gateway error on every call. The row is not marked reauth_required on purpose: one
+ * wrong key in a deploy would otherwise disconnect every gym at once.
+ */
+function decryptOrNotConnected(enc: string, gymId: string, key: Buffer): string {
+  try {
+    return decryptToken(enc, gymId, key)
+  } catch {
+    logger.error('razorpay_token_decrypt_failed', { gymId })
+    throw new RazorpayNotConnectedError('Stored Razorpay token cannot be decrypted')
+  }
+}
+
 /** invalid_grant / 400 / 401 from the token endpoint: the refresh token or the app grant is gone. */
 function isDeadGrant(err: unknown): boolean {
   return err instanceof RazorpayOAuthError
@@ -158,7 +173,7 @@ export async function getGymAccessToken(gymId: string, deps: TokenDeps): Promise
       throw new RazorpayNotConnectedError()
     }
     const current: GymAccessToken = {
-      accessToken: decryptToken(row.accessTokenEnc, gymId, key),
+      accessToken: decryptOrNotConnected(row.accessTokenEnc, gymId, key),
       publicToken: row.publicToken,
       accountId: row.razorpayAccountId,
     }
@@ -176,7 +191,7 @@ export async function getGymAccessToken(gymId: string, deps: TokenDeps): Promise
 
     let fresh: RazorpayTokenSet
     try {
-      fresh = await refresh(decryptToken(row.refreshTokenEnc, gymId, key))
+      fresh = await refresh(decryptOrNotConnected(row.refreshTokenEnc, gymId, key))
     } catch (err) {
       if (isDeadGrant(err)) {
         await deps.store.markReauth(gymId, row.tokenVersion)

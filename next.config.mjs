@@ -30,7 +30,10 @@ const securityHeaders = [
       // Hardening carried over from the member app's stricter policy. None of
       // these are new restrictions on anything the app actually does.
       "base-uri 'self'",
-      "form-action 'self'",
+      // api.razorpay.com: when Checkout cannot open its popup (bank and card 3-D Secure pages on some
+      // phone browsers) it falls back to posting a form from this page to Razorpay; 'self' alone would
+      // block that payment step. Exact host only.
+      "form-action 'self' https://api.razorpay.com",
       "object-src 'none'",
       // 'unsafe-eval' is only needed by React's dev-mode stack reconstruction;
       // production bundles never eval, so it is dev-only. 'unsafe-inline' stays

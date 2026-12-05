@@ -16,11 +16,13 @@ const m = vi.hoisted(() => ({
   createOrder: vi.fn(),
   fetchOrderPayments: vi.fn(),
   confirm: vi.fn(),
+  update: vi.fn(),
 }))
 
 const chain = () => {
   const c: Record<string, unknown> = {}
-  for (const k of ['select', 'eq', 'neq', 'update']) c[k] = () => c
+  for (const k of ['select', 'eq', 'neq']) c[k] = () => c
+  c.update = (...a: unknown[]) => { m.update(...a); return c }
   c.maybeSingle = () => m.attemptRead()
   return c
 }
@@ -65,7 +67,7 @@ const verify = (body: unknown) => post(verifyPOST, '/api/member/payments/razorpa
 
 const ATTEMPT = '33333333-3333-4333-8333-333333333333'
 const begin = {
-  attemptId: ATTEMPT, gymId: 'gym-1', gymName: 'Iron Gym', kind: 'renewal', planName: 'Monthly',
+  attemptId: ATTEMPT, orderId: null, gymId: 'gym-1', gymName: 'Iron Gym', kind: 'renewal', planName: 'Monthly',
   amount: 999, amountPaise: 99900, memberName: 'Akhil', memberPhone: '9876543210', memberEmail: null,
 }
 
@@ -107,7 +109,30 @@ describe('POST /api/member/payments/razorpay/order', () => {
 
   it('never passes a client price for a renewal', async () => {
     await order({ kind: 'renewal', plan_key: '1', amount: 1, price: 1 })
-    expect(m.rpc).toHaveBeenCalledWith('begin_member_online_payment', { p_kind: 'renewal', p_plan_key: '1', p_amount: null })
+    expect(m.rpc).toHaveBeenCalledWith('begin_member_online_payment', {
+      p_kind: 'renewal', p_plan_key: '1', p_amount: null, p_idempotency_key: null,
+    })
+  })
+
+  it('passes the idempotency key to the database, and rejects one that is not a UUID', async () => {
+    const key = '44444444-4444-4444-8444-444444444444'
+    await order({ kind: 'due', amount: 100, idempotency_key: key })
+    expect(m.rpc).toHaveBeenCalledWith('begin_member_online_payment', {
+      p_kind: 'due', p_plan_key: null, p_amount: 100, p_idempotency_key: key,
+    })
+    m.rpc.mockClear()
+    expect((await order({ kind: 'due', amount: 100, idempotency_key: 'abc' })).status).toBe(400)
+    expect(m.rpc).not.toHaveBeenCalled()
+  })
+
+  it('refuses a key that was already paid or reused for another payment', async () => {
+    for (const code of ['ALREADY_PAID', 'IDEMPOTENCY_MISMATCH']) {
+      m.rpc.mockResolvedValue({ data: null, error: { message: code } })
+      const res = await order({ kind: 'due', amount: 100, idempotency_key: '44444444-4444-4444-8444-444444444444' })
+      expect(res.status).toBe(409)
+      expect((await res.json()).error.code).toBe(code)
+    }
+    expect(m.createOrder).not.toHaveBeenCalled()
   })
 
   it('maps database refusals to contract codes', async () => {
@@ -128,11 +153,30 @@ describe('POST /api/member/payments/razorpay/order', () => {
     expect(m.adminRpc).toHaveBeenCalledWith('attach_razorpay_order', { p_attempt_id: ATTEMPT, p_order_id: 'order_1' })
   })
 
-  it('answers GATEWAY_ERROR when Razorpay fails', async () => {
+  it('answers GATEWAY_ERROR when Razorpay fails, and frees the draft for a retry', async () => {
     m.createOrder.mockRejectedValue(new Error('timeout'))
     const res = await order({ kind: 'renewal', plan_key: '0' })
     expect(res.status).toBe(502)
     expect((await res.json()).error.code).toBe('GATEWAY_ERROR')
+    expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'expired' }))
+  })
+
+  it('hands back the open order instead of creating a second payable one', async () => {
+    m.rpc.mockResolvedValue({ data: { ...begin, orderId: 'order_0' }, error: null })
+    const res = await order({ kind: 'renewal', plan_key: '0' })
+    expect(res.status).toBe(201)
+    expect((await res.json()).data.orderId).toBe('order_0')
+    expect(m.createOrder).not.toHaveBeenCalled()
+    expect(m.adminRpc).not.toHaveBeenCalled()
+    expect(m.update).not.toHaveBeenCalled()
+  })
+
+  it('tells a second concurrent tap that the payment is already starting', async () => {
+    m.rpc.mockResolvedValue({ data: null, error: { message: 'PAYMENT_STARTING' } })
+    const res = await order({ kind: 'due', amount: 100 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error.code).toBe('PAYMENT_STARTING')
+    expect(m.createOrder).not.toHaveBeenCalled()
   })
 })
 
@@ -183,7 +227,20 @@ describe('POST /api/webhooks/razorpay', () => {
   it('confirms a captured payment with the webhook account id', async () => {
     m.confirm.mockResolvedValue({ result: 'applied' })
     expect((await hook(body, sign(body))).status).toBe(200)
-    expect(m.confirm).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'pay_1' }), 'acc_1')
+    expect(m.confirm).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ id: 'pay_1' }), 'acc_1', undefined, { deferEffects: true },
+    )
+  })
+
+  it('does not apply a refund-first payment without the account id', async () => {
+    m.adminRpc.mockResolvedValue({ data: false, error: null })
+    const r = JSON.stringify({
+      event: 'refund.processed',
+      payload: { payment: { entity: { id: 'pay_1', order_id: 'order_1', amount: 99900, amount_refunded: 99900, currency: 'INR', status: 'refunded' } } },
+    })
+    expect((await hook(r, sign(r))).status).toBe(200)
+    expect(m.adminRpc).toHaveBeenCalledWith('record_razorpay_adjustment', { p_payment_id: 'pay_1', p_refunded_paise: 99900, p_disputed: false })
+    expect(m.confirm).not.toHaveBeenCalled()
   })
 
   it('answers 500 on a transient failure so Razorpay retries', async () => {

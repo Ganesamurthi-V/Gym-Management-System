@@ -21,15 +21,16 @@ const SERVICE_ONLY = [
   ['apply_razorpay_payment', 'TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, BIGINT'],
   ['record_razorpay_adjustment', 'TEXT, BIGINT, BOOLEAN'],
 ] as const
-const AUTHENTICATED = [
-  ['begin_member_online_payment', 'TEXT, TEXT, INTEGER'],
+// begin_member_online_payment gained the idempotency key in 20261205100000; the canonical file has that end state.
+const authenticated = (label: string) => [
+  ['begin_member_online_payment', label === 'schema' ? 'TEXT, TEXT, INTEGER, UUID' : 'TEXT, TEXT, INTEGER'],
   ['get_owner_razorpay_status', ''],
 ] as const
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 for (const [label, sql] of Object.entries(files)) {
   describe(`razorpay SQL (${label})`, () => {
-    for (const [name] of [...SERVICE_ONLY, ...AUTHENTICATED]) {
+    for (const [name] of [...SERVICE_ONLY, ...authenticated(label)]) {
       it(`${name} is SECURITY DEFINER with an empty search_path and takes no gym or member id`, () => {
         const b = body(sql, name)
         expect(b).toContain('SECURITY DEFINER')
@@ -46,7 +47,7 @@ for (const [label, sql] of Object.entries(files)) {
       })
     }
 
-    for (const [name, args] of AUTHENTICATED) {
+    for (const [name, args] of authenticated(label)) {
       it(`${name} derives the caller from auth.uid() and is granted to authenticated only`, () => {
         expect(body(sql, name)).toContain('auth.uid()')
         expect(sql).toMatch(new RegExp(`REVOKE ALL ON FUNCTION public\\.${name}\\(${esc(args)}\\) FROM PUBLIC, anon;`))
@@ -89,6 +90,36 @@ for (const [label, sql] of Object.entries(files)) {
     it('get_member_renewal_options reports online for an active connection only', () => {
       const b = body(sql, 'get_member_renewal_options')
       expect(b).toMatch(/'online', EXISTS \(\s*SELECT 1 FROM public\.gym_razorpay_accounts a WHERE a\.gym_id = v_gym_id AND a\.status = 'active'/)
+    })
+  })
+}
+
+const idempotencyFiles = {
+  migration: read('supabase/migrations/20261205100000_razorpay_idempotent_checkout.sql'),
+  schema: files.schema,
+}
+for (const [label, sql] of Object.entries(idempotencyFiles)) {
+  describe(`razorpay idempotent checkout SQL (${label})`, () => {
+    it('keeps one attempt per member per key', () => {
+      expect(sql).toMatch(/idempotency_key\s+UUID/)
+      expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_payment_attempts_member_idempotency\s+ON (public\.)?razorpay_payment_attempts \(member_id, idempotency_key\) WHERE idempotency_key IS NOT NULL;/)
+    })
+
+    it('replaces the 3-argument function and grants the new one to authenticated only', () => {
+      expect(sql).toContain('DROP FUNCTION IF EXISTS public.begin_member_online_payment(TEXT, TEXT, INTEGER);')
+      expect(sql).toContain('REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) FROM PUBLIC, anon;')
+      expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) TO authenticated;')
+    })
+
+    it('locks the member, replays a key to the same order, and never reuses a key for another payment', () => {
+      const b = body(sql, 'begin_member_online_payment')
+      expect(b).toMatch(/WHERE m\.auth_user_id = auth\.uid\(\)\s+LIMIT 1\s+FOR UPDATE;/)
+      expect(b).toContain('WHERE a.member_id = v_member.id AND a.idempotency_key = p_idempotency_key;')
+      expect(b).toContain("MESSAGE = 'IDEMPOTENCY_MISMATCH'")
+      expect(b).toContain("MESSAGE = 'ALREADY_PAID'")
+      expect(b).toContain("ELSIF v_prior.status = 'created' AND v_prior.razorpay_account_id = v_account THEN")
+      expect(b).toContain("'orderId', v_order")
+      expect(b).toMatch(/v_amount, v_amount::bigint \* 100, v_account, p_idempotency_key\)/)
     })
   })
 }

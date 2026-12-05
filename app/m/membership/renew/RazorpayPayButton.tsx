@@ -55,6 +55,9 @@ const ERROR_COPY: Record<string, string> = {
   INVALID_AMOUNT: 'Please enter a valid amount.',
   ALREADY_PENDING: 'You already have a payment waiting for your gym to confirm.',
   RATE_LIMITED: 'Too many tries. Please wait a minute and try again.',
+  PAYMENT_STARTING: 'Your payment is already starting. Please wait a moment.',
+  ALREADY_PAID: 'This payment is already done. Refresh the page to see it.',
+  IDEMPOTENCY_MISMATCH: 'The payment details changed. Please tap Pay again.',
   FORBIDDEN: 'You cannot make this payment from this account.',
   GATEWAY_ERROR: 'Razorpay is not responding. Please try again in a minute.',
 }
@@ -98,6 +101,16 @@ function clearAttempt() {
   try { sessionStorage.removeItem(ATTEMPT_KEY) } catch { /* private mode */ }
 }
 
+/** A UUID v4. crypto.randomUUID is missing on older phone browsers (iOS before 15.4). */
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 0x0f) | 0x40
+  b[8] = (b[8] & 0x3f) | 0x80
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
 type Phase = 'idle' | 'starting' | 'checkout' | 'verifying' | 'applied' | 'review' | 'pending' | 'error'
 
 /**
@@ -118,6 +131,16 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
   const kind = target.kind
   const planKey = target.kind === 'renewal' ? target.planKey : null
   const dueAmount = target.kind === 'due' ? target.amount : null
+
+  // One idempotency key per checkout: every retry of the same payment (double tap, network resend,
+  // Checkout closed and reopened) sends it again, so the server returns the same order and the member
+  // can never pay twice for it. A different plan or amount, or a finished payment, gets a new key.
+  const checkout = `${kind}:${planKey ?? dueAmount}`
+  const idem = useRef<{ checkout: string; key: string } | null>(null)
+  const idempotencyKey = () => {
+    if (idem.current?.checkout !== checkout) idem.current = { checkout, key: newIdempotencyKey() }
+    return idem.current.key
+  }
 
   const verify = useCallback(async (attemptId: string, quietPending: boolean) => {
     if (verifying.current) return
@@ -150,6 +173,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
               ? `Payment received. Your membership now runs until ${formatDate(res.endDate)}.`
               : 'Payment received. Your membership is renewed.'
             : `Payment received. ${formatCurrency(res.collected ?? 0)} paid towards your dues.`
+      idem.current = null
       setPhase(res.status === 'needs_review' ? 'review' : 'applied')
       setMessage(text)
       router.refresh()
@@ -185,7 +209,9 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         loadCheckout(),
         api.post<{ success: true; data: OrderData }>(
           '/api/member/payments/razorpay/order',
-          kind === 'renewal' ? { kind, plan_key: planKey } : { kind, amount: dueAmount },
+          kind === 'renewal'
+            ? { kind, plan_key: planKey, idempotency_key: idempotencyKey() }
+            : { kind, amount: dueAmount, idempotency_key: idempotencyKey() },
         ),
       ])
       const order = out.data
@@ -217,6 +243,11 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
       setPhase('checkout')
       rzp.open()
     } catch (err) {
+      // The server refused this key for good (already paid, or the details changed): the next tap starts
+      // a new checkout. Every other failure keeps the key, so a retry cannot create a second order.
+      if (err instanceof GymFlowAPIError && (err.code === 'ALREADY_PAID' || err.code === 'IDEMPOTENCY_MISMATCH')) {
+        idem.current = null
+      }
       setPhase('error')
       setMessage(
         err instanceof Error && err.message === 'checkout_load_failed'

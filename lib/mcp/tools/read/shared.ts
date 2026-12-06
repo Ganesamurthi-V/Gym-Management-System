@@ -2,12 +2,12 @@ import { z } from 'zod'
 import type { McpContext, McpToolResult } from '@/lib/mcp/types'
 import { istToday } from '@/lib/gamification/periods'
 
-export const READ_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false } as const
+export const READ_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const
 
 /** Never surface PostgREST/SQL error text to the model; the detail goes to the server log. */
 export function queryFailed(ctx: McpContext, what: string, error: unknown): McpToolResult {
   ctx.log.error(`mcp ${what} query failed`, error)
-  return { ok: false, code: 'QUERY_FAILED', message: `Could not load ${what}. Please try again.` }
+  return { ok: false, code: 'QUERY_FAILED', message: `Could not load ${what} from GymFlow. Please try again in a minute.` }
 }
 
 export const isoDate = z

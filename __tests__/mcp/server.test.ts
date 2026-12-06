@@ -38,7 +38,13 @@ describe('tool registry', () => {
       expect(t.description.length, t.name).toBeGreaterThan(20)
       expect(typeof t.annotations.readOnlyHint).toBe('boolean')
       expect(typeof t.annotations.destructiveHint).toBe('boolean')
+      expect(typeof t.annotations.openWorldHint).toBe('boolean')
     }
+  })
+
+  it('only confirm_payment_reminder is open-world (it messages someone outside the account)', () => {
+    expect(MCP_TOOLS.length).toBe(14)
+    for (const t of MCP_TOOLS) expect(t.annotations.openWorldHint, t.name).toBe(t.name === 'confirm_payment_reminder')
   })
 })
 
@@ -71,6 +77,8 @@ describe('/api/mcp', () => {
     const names = list.result.tools.map((t: { name: string }) => t.name)
     expect(names).toEqual(expect.arrayContaining(['gym_summary', 'leaderboard', 'get_member']))
     expect(list.result.tools[0].annotations.readOnlyHint).toBe(true)
+    for (const t of list.result.tools) expect(typeof t.annotations.openWorldHint, t.name).toBe('boolean')
+    expect(list.result.tools.find((t: { name: string }) => t.name === 'confirm_payment_reminder').annotations.openWorldHint).toBe(true)
 
     const call = await readRpc(await POST(rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'leaderboard', arguments: { board: 'week', limit: 3 } } })))
     expect(call.result.isError).toBeFalsy()
@@ -93,6 +101,10 @@ describe('/api/mcp', () => {
     const res = await readRpc(await POST(rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'leaderboard', arguments: { board: 'week' } } })))
     expect(res.result.isError).toBe(true)
     expect(res.result.content[0].text).not.toContain('secret')
+    expect(JSON.parse(res.result.content[0].text)).toEqual({
+      code: 'INTERNAL_ERROR',
+      message: 'GymFlow could not complete "Attendance leaderboard" right now. Please try again in a minute.',
+    })
     expect(log.error).toHaveBeenCalled()
   })
 

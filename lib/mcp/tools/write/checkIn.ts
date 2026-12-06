@@ -57,7 +57,7 @@ export const previewCheckIn: McpToolDef<typeof previewShape> = {
     const sess = session ?? defaultSession()
     const date = istToday()
     const outcome = await currentOutcome(ctx, m.id, date, sess)
-    if (!outcome) return { ok: false, code: 'QUERY_FAILED', message: 'Could not load attendance. Please try again.' }
+    if (!outcome) return { ok: false, code: 'QUERY_FAILED', message: 'Could not load attendance from GymFlow. Please try again in a minute.' }
     if (outcome === 'already_out') {
       return { ok: false, code: 'ALREADY_CHECKED_OUT', message: `${m.name} has already checked in and out for the ${sess} session today.` }
     }
@@ -80,7 +80,7 @@ export const confirmCheckIn: McpToolDef<typeof confirmShape> = {
   description:
     'Record the attendance prepared by preview_check_in. Call only after the owner explicitly agreed to the previewed summary.',
   inputSchema: confirmShape,
-  annotations: { readOnlyHint: false, destructiveHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   async handler({ preview_id }, ctx) {
     const consumed = await consumePreview(ctx, preview_id, ACTION)
     if (!consumed.ok) return consumed
@@ -88,7 +88,7 @@ export const confirmCheckIn: McpToolDef<typeof confirmShape> = {
 
     // The toggle flips on whatever state exists now; refuse if it is not the one the owner approved.
     const outcome = await currentOutcome(ctx, member_id, date, session)
-    if (!outcome) return { ok: false, code: 'QUERY_FAILED', message: 'Could not load attendance. Please try again.' }
+    if (!outcome) return { ok: false, code: 'QUERY_FAILED', message: 'Could not load attendance from GymFlow. Please try again in a minute.' }
     if (outcome !== expected) {
       return { ok: false, code: 'STATE_CHANGED', message: 'This member\'s attendance changed since the preview. Nothing was recorded. Create a new preview.' }
     }
@@ -100,7 +100,7 @@ export const confirmCheckIn: McpToolDef<typeof confirmShape> = {
     const result = await toggleAttendance(ctx.supabase, { gymId: ctx.gym.id, memberId: member_id, date, session, at: new Date() })
     if (!result.ok) {
       ctx.log.error('mcp attendance toggle failed', result.error)
-      return { ok: false, code: 'DATABASE_ERROR', message: 'Could not record attendance. Please try again.' }
+      return { ok: false, code: 'DATABASE_ERROR', message: 'Could not record the check-in or check-out. Nothing was saved. Please try again in a minute.' }
     }
 
     if (result.action === 'check_in') {

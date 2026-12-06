@@ -536,7 +536,7 @@
 
       <main>
         <h1>Privacy Policy</h1>
-        <p class="updated slip">Last updated: 5 December 2026</p>
+        <p class="updated slip">Last updated: 6 December 2026</p>
 
         <nav class="toc" aria-label="Contents">
           <p>Contents</p>
@@ -547,6 +547,7 @@
             <li><a href="#whatsapp">WhatsApp messaging</a></li>
             <li><a href="#member-data">Member data &amp; your role</a></li>
             <li><a href="#member-app">Member app &amp; leaderboards</a></li>
+            <li><a href="#ai-connector">AI assistant connector</a></li>
             <li><a href="#sharing">Data sharing</a></li>
             <li><a href="#transfers">Transfers outside India</a></li>
             <li><a href="#analytics">Analytics, cookies &amp; error tracking</a></li>
@@ -661,7 +662,28 @@
           <li>The member app is not available to gyms on the free forever plan.</li>
         </ul>
 
-        <h2 id="sharing">7. Data Sharing</h2>
+        <h2 id="ai-connector">7. AI Assistant Connector</h2>
+        <p>
+          If a gym owner switches on the GymFlow AI connector and connects it to Claude (Anthropic) or
+          ChatGPT (OpenAI), the assistant can read that gym's data on the owner's behalf. The connector
+          is off by default and is only ever switched on by the owner.
+        </p>
+        <ul>
+          <li><strong>What the assistant can see:</strong> member names, GymFlow member IDs (GF numbers), membership plan names, start and end dates, pending dues and amounts paid, attendance dates and sessions, check-in times, revenue totals by source and payment mode, and leaderboard names, streaks and points.</li>
+          <li><strong>What it never receives:</strong> member phone numbers, email addresses, addresses, photos and notes. A member's phone number is read only on our server, to send a WhatsApp payment reminder that the owner has confirmed.</li>
+          <li><strong>Changes need confirmation:</strong> a reminder, a check-in or recording a due payment happens only after the owner confirms in the chat, one member at a time. The connector cannot delete data, give refunds or change settings.</li>
+          <li><strong>What we record:</strong> each tool call (gym, user, connecting app, tool name, success or error code and duration), so the owner can see the activity in Account Settings. We do not store the questions asked or the answers returned.</li>
+          <li><strong>Access:</strong> the assistant uses a sign-in token issued after the owner signs in and approves. It expires in about an hour and works only for that owner's own gym.</li>
+          <li><strong>Control:</strong> the owner can switch the connector off at any time in Account Settings, and it stops working immediately.</li>
+        </ul>
+        <p>
+          What the owner types into Claude or ChatGPT, and the data returned to them, is handled under that
+          provider's own privacy terms. Because the owner decides what to ask, the owner is responsible for
+          using the connector in line with the gym's own obligations to its members (see
+          <a href="#member-data">Member data &amp; your role</a>).
+        </p>
+
+        <h2 id="sharing">8. Data Sharing</h2>
         <p>
           We do not sell personal information. We share it only with the service providers that help
           us run GymFlow, and only as much as each one needs:
@@ -677,6 +699,7 @@
           <li><strong>Sentry</strong> — error tracking, performance data, logs and session replays (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
           <li><strong>Groq</strong> — drafting replies to emails sent to our support inbox. It receives the sender's name, the gym name on their account and the text of their message. Nothing is sent automatically, and member records are not sent.</li>
           <li><strong>Google Maps Platform</strong> — address and city suggestions when you type your gym's address.</li>
+          <li><strong>Anthropic (Claude) and OpenAI (ChatGPT)</strong> — only if a gym owner switches on the AI connector and connects it. They receive the gym data the owner asks for, as described in <a href="#ai-connector">AI assistant connector</a>, and handle it under their own privacy terms.</li>
           <li><strong>Firebase Cloud Messaging (Google)</strong> — push notifications to the GymFlow admin mobile app.</li>
           <li><strong>Telegram and Better Stack</strong> — internal failure alerts and uptime checks for the GymFlow team. Alert text has phone numbers, email addresses and access tokens removed before it is sent, and may mention a gym's internal ID and counts, but never member contact details.</li>
           <li><strong>Microsoft Clarity</strong> — session recordings and heatmaps in the owner console and member app, and on the marketing website if you allow it. <strong>Google Analytics</strong> — on the marketing website only, and only if you allow it (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
@@ -688,7 +711,7 @@
           <li><strong>In a business transfer</strong> — in a merger, acquisition or sale of assets, in which case we will tell you before your information becomes subject to a different privacy policy.</li>
         </ul>
 
-        <h2 id="transfers">8. Transfers Outside India</h2>
+        <h2 id="transfers">9. Transfers Outside India</h2>
         <p>
           Several of the providers above run servers outside India, so your information may be
           processed in other countries. The DPDP Act allows this except to countries the Government
@@ -696,7 +719,7 @@
           and share only what each service needs.
         </p>
 
-        <h2 id="analytics">9. Analytics, Cookies &amp; Error Tracking</h2>
+        <h2 id="analytics">10. Analytics, Cookies &amp; Error Tracking</h2>
         <p>
           <strong>Owner console and member app.</strong> We use Sentry to capture errors,
           performance traces, logs and session replays (a recording of how a page looked and what
@@ -749,7 +772,7 @@
         </ul>
         <p>We do not use advertising cookies or sell your data.</p>
 
-        <h2 id="security">10. Data Security</h2>
+        <h2 id="security">11. Data Security</h2>
         <p>
           We take reasonable technical and organisational steps to protect your data. Data travels
           over encrypted HTTPS connections. Browsers and apps never connect to our database
@@ -763,7 +786,7 @@
           data breach affects you, we will tell you and the authorities as the law requires.
         </p>
 
-        <h2 id="retention">11. Data Retention</h2>
+        <h2 id="retention">12. Data Retention</h2>
         <p>
           We keep your information while your account exists and as needed to run the service. When
           a trial or paid plan ends, we do not delete your gym or member records automatically: your gym and member
@@ -774,7 +797,7 @@
           provider's own schedule.
         </p>
 
-        <h2 id="export-delete">12. Exporting and Deleting Your Data</h2>
+        <h2 id="export-delete">13. Exporting and Deleting Your Data</h2>
         <ul>
           <li><strong>Export</strong> — owners can export members, attendance and payments to Excel, and reports to PDF, from the app. We do not offer a single full-account export; if you need more, write to <a href="mailto:support@thegymflow.in">support@thegymflow.in</a> and we will try to help.</li>
           <li><strong>Delete all members</strong> — owners can delete every member record, with their memberships, attendance, payments and member logins, while keeping the gym account. A one-time code sent to your email confirms the request.</li>
@@ -782,7 +805,7 @@
           <li><strong>Members</strong> — ask your gym first. You can also write to <a href="mailto:support@thegymflow.in">support@thegymflow.in</a>.</li>
         </ul>
 
-        <h2 id="your-rights">13. Your Rights</h2>
+        <h2 id="your-rights">14. Your Rights</h2>
         <p>Under the DPDP Act you have the right to:</p>
         <ul>
           <li>get a summary of the personal data held about you and how it is used;</li>
@@ -800,7 +823,7 @@
           the Data Protection Board of India once it is operating.
         </p>
 
-        <h2 id="children">14. Children's Privacy</h2>
+        <h2 id="children">15. Children's Privacy</h2>
         <p>
           GymFlow is for gym owners and their operations and is not directed at children. We do not
           knowingly collect data from anyone under 18 ourselves. A gym that adds a member under 18
@@ -809,14 +832,14 @@
           consent.
         </p>
 
-        <h2 id="changes">15. Changes to This Policy</h2>
+        <h2 id="changes">16. Changes to This Policy</h2>
         <p>
           We may update this policy from time to time. We will change the "Last updated" date
           above and, for material changes, tell you in the app or by email. Continuing to use
           GymFlow after a change takes effect means you accept the updated policy.
         </p>
 
-        <h2 id="contact">16. Contact Us</h2>
+        <h2 id="contact">17. Contact Us</h2>
         <p>For questions, requests or grievances about this Privacy Policy, contact us at:</p>
         <div class="contact">
           <dl>

@@ -1,7 +1,7 @@
 import type { McpContext, McpToolResult } from '@/lib/mcp/types'
 
 /** Preview tools change nothing; confirm tools do (and reminders / payments cannot be undone). */
-export const PREVIEW_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false } as const
+export const PREVIEW_ANNOTATIONS = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -28,7 +28,7 @@ export async function findMember(
   const { data, error } = await q.maybeSingle()
   if (error) {
     ctx.log.error('mcp member lookup failed', error)
-    return { ok: false, result: { ok: false, code: 'QUERY_FAILED', message: 'Could not load the member. Please try again.' } }
+    return { ok: false, result: { ok: false, code: 'QUERY_FAILED', message: 'Could not load the member from GymFlow. Please try again in a minute.' } }
   }
   if (!data) return { ok: false, result: { ok: false, code: 'NOT_FOUND', message: 'No member with that id in this gym.' } }
   return { ok: true, member: data as WriteMember }

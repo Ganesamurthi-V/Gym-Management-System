@@ -32,7 +32,7 @@ export async function createPreview(
     .single()
   if (error || !data) {
     ctx.log.error('mcp preview insert failed', error)
-    return { ok: false, code: 'PREVIEW_FAILED', message: 'Could not prepare the preview. Please try again.' }
+    return { ok: false, code: 'PREVIEW_FAILED', message: 'Could not prepare the preview of this change. Nothing was changed. Please try again in a minute.' }
   }
   return { ok: true, preview_id: data.id as string, expires_at: expiresAt, summary }
 }
@@ -59,7 +59,7 @@ export async function consumePreview(ctx: McpContext, previewId: string, action:
     .maybeSingle()
   if (error) {
     ctx.log.error('mcp preview consume failed', error)
-    return { ok: false, code: 'PREVIEW_FAILED', message: 'Could not confirm the preview. Please try again.' }
+    return { ok: false, code: 'PREVIEW_FAILED', message: 'Could not confirm the previewed change. Nothing was changed. Please try again in a minute.' }
   }
   if (!data) return { ok: false, code: 'PREVIEW_INVALID', message: PREVIEW_INVALID_MESSAGE }
   return { ok: true, args: (data.args ?? {}) as Record<string, unknown> }

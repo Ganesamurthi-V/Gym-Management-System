@@ -30,7 +30,8 @@ export type McpToolDef<S extends z.ZodRawShape = z.ZodRawShape> = {
   title: string
   description: string
   inputSchema: S
-  annotations: { readOnlyHint: boolean; destructiveHint: boolean }
+  /** All three are required: the ChatGPT directory rejects tools that omit any. */
+  annotations: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean }
   handler: (args: z.infer<z.ZodObject<S>>, ctx: McpContext) => Promise<McpToolResult>
 }
 

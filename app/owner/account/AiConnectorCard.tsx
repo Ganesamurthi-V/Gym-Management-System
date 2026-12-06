@@ -166,6 +166,15 @@ export default function AiConnectorCard({
         </div>
       </div>
 
+      <a
+        href="https://www.thegymflow.in/ai-assistant-guide"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-block text-xs font-semibold text-brand-600 hover:underline"
+      >
+        Read the full guide
+      </a>
+
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
           <p className="text-xs font-bold text-emerald-800">What it can do</p>

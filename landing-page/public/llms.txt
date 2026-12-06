@@ -102,6 +102,7 @@ One page per feature, each explaining what it does and how it works:
 - [WhatsApp automation for gyms](https://www.thegymflow.in/gym-whatsapp-automation-guide): which messages to automate, the reminder schedule, a set-up checklist and what automation cannot do.
 - [Online payments with Razorpay](https://www.thegymflow.in/gym-online-payments-razorpay-guide): connect Razorpay, let members pay renewals and dues in the app, where the money goes and what to check.
 - [Ask Claude or ChatGPT about your gym](https://www.thegymflow.in/ai-assistant): connect GymFlow to Claude or ChatGPT, ask about expiries, dues and check-ins, and confirm any action yourself.
+- [How to use the GymFlow AI assistant](https://www.thegymflow.in/ai-assistant-guide): the step-by-step guide to switching it on, connecting Claude or ChatGPT, what to ask, how the confirm step works and what to do if something goes wrong.
 - [Gym membership renewal reminders](https://www.thegymflow.in/gym-membership-renewal-reminders): who is expiring, when to remind them, what to say and how to make renewing quick.
 - [Fitness studio management software](https://www.thegymflow.in/fitness-studio-management-software): what GymFlow does and does not do for yoga, Zumba, dance and CrossFit-style studios.
 - [Gymnastics academy and kids club software](https://www.thegymflow.in/gymnastics-academy-management-software): how a gymnastics academy, martial arts school or kids sports club can use GymFlow, and where it falls short.

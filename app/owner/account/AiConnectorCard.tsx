@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Bot, Check, Copy, Loader2 } from 'lucide-react'
+import { Bot, Check, ChevronLeft, ChevronRight, Copy, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { setAiConnectorEnabled } from './ai-connector-actions'
 
@@ -25,6 +25,8 @@ function readableTool(tool: string) {
   return tool.replace(/_/g, ' ')
 }
 
+const ACTIVITY_PAGE_SIZE = 5
+
 export default function AiConnectorCard({
   enabled: serverEnabled,
   mcpUrl,
@@ -40,6 +42,13 @@ export default function AiConnectorCard({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [activityPage, setActivityPage] = useState(0)
+
+  // Clamped at render so a refresh that returns fewer rows never leaves the list on a page that no longer exists.
+  const pageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE))
+  const currentPage = Math.min(activityPage, pageCount - 1)
+  const pageStart = currentPage * ACTIVITY_PAGE_SIZE
+  const pageRows = activity.slice(pageStart, pageStart + ACTIVITY_PAGE_SIZE)
 
   // Resync when router.refresh() brings a new server value (a copied prop would otherwise go stale).
   if (serverEnabled !== prevServerEnabled) {
@@ -179,8 +188,9 @@ export default function AiConnectorCard({
         {activity.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">Nothing yet. Activity shows here once an assistant uses your gym data.</p>
         ) : (
+          <>
           <ul className="mt-2 divide-y divide-surface-border rounded-xl border border-surface-border">
-            {activity.map((row) => (
+            {pageRows.map((row) => (
               <li key={row.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                 <div className="min-w-0">
                   <p className="truncate text-xs font-semibold text-slate-800 capitalize">{readableTool(row.tool)}</p>
@@ -197,6 +207,34 @@ export default function AiConnectorCard({
               </li>
             ))}
           </ul>
+          {pageCount > 1 && (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setActivityPage(currentPage - 1)}
+                disabled={currentPage === 0}
+                aria-label="Newer activity"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-surface-border bg-surface-card px-3 text-xs font-semibold text-slate-700 hover:bg-surface-secondary disabled:opacity-40"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                Newer
+              </button>
+              <p className="text-xs text-slate-500" aria-live="polite">
+                {pageStart + 1}-{pageStart + pageRows.length} of {activity.length}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActivityPage(currentPage + 1)}
+                disabled={currentPage >= pageCount - 1}
+                aria-label="Older activity"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-surface-border bg-surface-card px-3 text-xs font-semibold text-slate-700 hover:bg-surface-secondary disabled:opacity-40"
+              >
+                Older
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
     </div>

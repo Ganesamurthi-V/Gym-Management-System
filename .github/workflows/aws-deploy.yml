@@ -120,6 +120,11 @@ jobs:
         working-directory: infra
       - run: npx sst deploy --stage production
         working-directory: infra
+        # `next build` (run by OpenNext inside this step) died with "JavaScript heap out of memory" at Node's
+        # ~2 GB default once the app grew a little; earlier deploys had passed with almost no headroom.
+        # A hosted runner has ~7 GB, so 5 GB leaves room for the OS and SST itself.
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
 
   # Separate SST app (infra/sst.admin.config.ts) for the admin panel. Secrets live in that app's own
   # SST stage; only public values and the ACM certificate ARN come from repository variables.

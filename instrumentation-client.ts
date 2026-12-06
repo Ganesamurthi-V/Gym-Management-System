@@ -14,6 +14,10 @@ if (token && host) {
     api_host: host,
     defaults: '2026-08-30',
     capture_exceptions: true,
+    // Every screen shows member names, phones and payments: collect nothing readable.
+    person_profiles: 'identified_only',
+    mask_all_text: true,
+    session_recording: { maskAllInputs: true, maskTextSelector: '*' },
     // Forward the browser's PostHog distinct and session IDs on same-origin API requests.
     tracing_headers: [window.location.hostname],
     debug: process.env.NODE_ENV === 'development',

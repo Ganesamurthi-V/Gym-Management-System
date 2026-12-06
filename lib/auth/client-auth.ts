@@ -38,26 +38,6 @@ const ANONYMOUS: SessionInfo = {
   name: null,
 }
 
-let identifiedUserId: string | null = null
-const posthogConfigured = Boolean(
-  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim() &&
-  process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim(),
-)
-
-/** Identifies only authenticated sessions using the stable Supabase user UUID. */
-export function identifyPostHogSession(session: SessionInfo) {
-  if (!posthogConfigured || !session.authenticated || !session.userId || identifiedUserId === session.userId) return
-
-  if (identifiedUserId) posthog.reset()
-
-  posthog.identify(session.userId, {
-    email: session.email ?? undefined,
-    name: session.name ?? undefined,
-    role: session.role ?? undefined,
-  })
-  identifiedUserId = session.userId
-}
-
 /** Headers that mark a request as same-origin XHR (see withAuth CSRF check). */
 const XHR_HEADERS = {
   'Content-Type': 'application/json',
@@ -115,10 +95,8 @@ export async function signOutViaApi(
       headers: XHR_HEADERS,
       body: JSON.stringify({ scope }),
     })
-    if (res.ok) {
-      if (posthogConfigured) posthog.reset()
-      identifiedUserId = null
-    }
+    // Detach this browser from the signed-out user so the next login is not merged into them.
+    if (res.ok && posthog.__loaded) posthog.reset()
     return res.ok
   } catch {
     return false

@@ -48,7 +48,8 @@ function getPostHogClient(): PostHog | null {
       requestTimeout: 2_000,
       captureAiRequestTimeoutMs: 2_000,
       fetchRetryCount: 0,
-      privacyMode: false,
+      // Prompts and drafts contain support-email content from gym owners: never store them.
+      privacyMode: true,
     })
   }
 

@@ -55,6 +55,22 @@ export default $config({
       'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN', 'NEXT_PUBLIC_POSTHOG_HOST'])
     for (const n of PLAIN_ENV_NAMES) if (!BUILD_ONLY.has(n) && process.env[n] !== undefined) environment[n] = process.env[n]!
 
+    // Lambda Function URLs rename a 401's WWW-Authenticate to x-amzn-Remapped-www-authenticate, and a CloudFront
+    // viewer-response function never runs for origin status >= 400, so it cannot put the name back. A response
+    // headers policy does apply to every status, and the MCP challenge value is a constant (lib/mcp/resource.ts
+    // mcpChallengeHeaders), so CloudFront sets it on /api/mcp only. Keep the value in step with that function.
+    const mcpAppUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://app.thegymflow.in').replace(/\/+$/, '')
+    const mcpChallengePolicy = new aws.cloudfront.ResponseHeadersPolicy('McpChallengeHeaders', {
+      comment: 'Restores WWW-Authenticate on the MCP 401 (Lambda URL remaps it)',
+      customHeadersConfig: {
+        items: [{
+          header: 'WWW-Authenticate',
+          value: `Bearer resource_metadata="${mcpAppUrl}/.well-known/oauth-protected-resource/api/mcp"`,
+          override: true,
+        }],
+      },
+    })
+
     const web = new sst.aws.Nextjs('Web', {
       path: '..',
       // The default OpenNext release rejects Next 15.5.28. 4.x is the first release that accepts it.
@@ -95,7 +111,20 @@ export default $config({
         ],
       },
       // HTTP/3 connects faster and stalls less on lossy mobile networks; older clients keep using HTTP/2.
-      transform: { cdn: { transform: { distribution: { httpVersion: 'http2and3' } } } },
+      // /api/mcp gets its own behaviour, a copy of the default one (same routing function and cache policy) plus
+      // the response headers policy above.
+      transform: {
+        cdn: {
+          transform: {
+            distribution: (args) => {
+              args.httpVersion = 'http2and3'
+              args.orderedCacheBehaviors = $output(args.defaultCacheBehavior).apply((d) => [
+                { ...d, pathPattern: '/api/mcp', responseHeadersPolicyId: mcpChallengePolicy.id },
+              ])
+            },
+          },
+        },
+      },
     })
   },
 })

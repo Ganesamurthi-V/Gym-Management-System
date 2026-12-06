@@ -45,7 +45,7 @@ Claude / ChatGPT  --Bearer access token-->  POST /api/mcp  (app/api/mcp/route.ts
    `"kty":"EC"` or `"RSA"`. On an HS256-only project every connector token is rejected with 401.
 5. **Env:** the app needs the normal `SUPABASE_URL` and `NEXT_PUBLIC_APP_URL` (hosting is AWS via SST, secrets in
    `infra/sst.config.ts`). No new variable was added for the connector.
-6. **Owner switch:** each owner turns it on in the owner console: account menu (top right), Account Settings (`/owner/account`), card "AI assistant (Claude / ChatGPT)", switch on (writes `gyms.ai_connector_enabled`). Off by default.
+6. **Owner switch:** each owner turns it on in the owner console: account menu (top right), Integrations (`/owner/account/integrations`), card "AI assistant (Claude / ChatGPT)", switch on (writes `gyms.ai_connector_enabled`). Off by default.
 
 ## 3. Security model
 

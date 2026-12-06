@@ -84,7 +84,7 @@ export function createMcpAuthenticator(deps: McpAuthDeps) {
       .single()
     // Fail closed: an unreadable flag is treated as off.
     if (flagError || !flag || flag.ai_connector_enabled !== true) {
-      return fail(403, 'AI_CONNECTOR_DISABLED', 'The AI connector is switched off for this gym. Turn it on in GymFlow Settings.')
+      return fail(403, 'AI_CONNECTOR_DISABLED', 'The AI connector is switched off for this gym. Turn it on in GymFlow under Integrations.')
     }
 
     return {

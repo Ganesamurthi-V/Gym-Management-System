@@ -143,7 +143,7 @@ export default async function ConsentPage({
 
       {!connectorOn && (
         <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          The AI connector is switched off for your gym. You can approve now, then turn it on in GymFlow Settings
+          The AI connector is switched off for your gym. You can approve now, then turn it on in GymFlow under Integrations
           before it will work.
         </p>
       )}

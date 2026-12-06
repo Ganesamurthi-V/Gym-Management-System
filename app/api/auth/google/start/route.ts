@@ -8,6 +8,7 @@ import {
   isGoogleConfigured,
   randomToken,
 } from '@/lib/auth/google'
+import { safeConsentReturn } from '@/lib/mcp/consent'
 import { apiLogger } from '@/lib/logger'
 
 const redis = new Redis({
@@ -55,7 +56,9 @@ export async function GET(req: NextRequest) {
     const nonce = randomToken()
     const codeVerifier = generateCodeVerifier()
 
-    await redis.set(`google-oauth:${state}`, { nonce, codeVerifier }, { ex: STATE_TTL_SECONDS })
+    // Held server-side with the state so the callback trusts only what passed validation here.
+    const next = safeConsentReturn(req.nextUrl.searchParams.get('next'))
+    await redis.set(`google-oauth:${state}`, { nonce, codeVerifier, next }, { ex: STATE_TTL_SECONDS })
 
     // The request's own origin, not NEXT_PUBLIC_APP_URL: the state cookie is bound to the host the
     // flow started on, and a local .env.local pointing at production sent Google back to the live site.

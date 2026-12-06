@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS gyms (
   -- Paid WhatsApp add-on end date. Billing state: owners cannot write it (the
   -- gyms column guard rejects every non-allowlisted column).
   whatsapp_addon_until    TIMESTAMPTZ,
+  -- Owner opt-in for the AI connector (Claude / ChatGPT over MCP). Off by default; the owner
+  -- switches it on in Settings (allowlisted in guard_gyms_privileged_columns).
+  ai_connector_enabled    BOOLEAN     NOT NULL DEFAULT false,
 
   -- Admin fields, written only by the admin app through the service role.
   is_vip                  BOOLEAN     NOT NULL DEFAULT false,
@@ -751,6 +754,37 @@ CREATE TABLE IF NOT EXISTS owner_activity_events (
   label      TEXT        CHECK (char_length(label) <= 80),
   platform   TEXT        CHECK (platform IN ('mobile', 'desktop')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ── ai_connector_audit ───────────────────────────────────────
+-- One row per MCP tool call made through the AI connector. Written with the owner's own token (RLS),
+-- append-only: there is no UPDATE or DELETE policy.
+CREATE TABLE IF NOT EXISTS ai_connector_audit (
+  id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  gym_id      UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  user_id     UUID        NOT NULL,
+  client_id   TEXT,
+  tool        TEXT        NOT NULL,
+  ok          BOOLEAN     NOT NULL,
+  error_code  TEXT,
+  duration_ms INTEGER,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ── ai_action_previews ───────────────────────────────────────
+-- A write the AI prepared and the owner has not confirmed yet. Short-lived (15 minutes at most) and
+-- single-use (used_at), so a confirm cannot be replayed.
+CREATE TABLE IF NOT EXISTS ai_action_previews (
+  id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  gym_id     UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  user_id    UUID        NOT NULL,
+  action     TEXT        NOT NULL,
+  args       JSONB       NOT NULL,
+  summary    JSONB       NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ai_action_previews_expiry_check CHECK (expires_at <= created_at + interval '15 minutes')
 );
 
 -- ── attendance_devices ───────────────────────────────────────
@@ -1482,6 +1516,12 @@ CREATE INDEX IF NOT EXISTS idx_owner_activity_gym_created
   ON owner_activity_events (gym_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_activity_created
   ON owner_activity_events (created_at);
+
+-- indexes on ai_connector_audit / ai_action_previews
+CREATE INDEX IF NOT EXISTS idx_ai_connector_audit_gym_created
+  ON ai_connector_audit (gym_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_action_previews_gym_created
+  ON ai_action_previews (gym_id, created_at DESC);
 
 -- indexes on device_punches
 CREATE INDEX IF NOT EXISTS idx_device_punches_device_pin_state ON device_punches (device_id, pin, state);
@@ -5123,7 +5163,7 @@ SET search_path = ''
 AS $$
 DECLARE
   -- Columns an owner may write. Everything else is admin/billing state.
-  v_allowed TEXT[] := ARRAY['name','city','phone','gst_number','onboarding_completed','onboarding_data'];
+  v_allowed TEXT[] := ARRAY['name','city','phone','gst_number','onboarding_completed','onboarding_data','ai_connector_enabled'];
 BEGIN
   IF public.is_trusted_db_caller() THEN
     RETURN NEW;
@@ -6450,6 +6490,8 @@ ALTER TABLE admin_messages           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE support_tickets          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_plan_prices          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_gamification_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_connector_audit       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_action_previews       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE member_achievements      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gamification_awards      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_events               ENABLE ROW LEVEL SECURITY;
@@ -6641,6 +6683,49 @@ CREATE POLICY "Owner can update own gamification settings"
   ON gym_gamification_settings FOR UPDATE
   USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
   WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+-- ────────────────────────────────────────────────────────────
+-- policies on ai_connector_audit / ai_action_previews
+-- ────────────────────────────────────────────────────────────
+
+-- Audit is append-only for the owner's own token: no UPDATE or DELETE policy.
+DROP POLICY IF EXISTS "Owner can read own ai audit" ON ai_connector_audit;
+CREATE POLICY "Owner can read own ai audit"
+  ON ai_connector_audit FOR SELECT
+  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+DROP POLICY IF EXISTS "Owner can insert own ai audit" ON ai_connector_audit;
+CREATE POLICY "Owner can insert own ai audit"
+  ON ai_connector_audit FOR INSERT
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
+
+DROP POLICY IF EXISTS "Owner can read own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can read own ai previews"
+  ON ai_action_previews FOR SELECT
+  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+DROP POLICY IF EXISTS "Owner can insert own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can insert own ai previews"
+  ON ai_action_previews FOR INSERT
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
+
+DROP POLICY IF EXISTS "Owner can update own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can update own ai previews"
+  ON ai_action_previews FOR UPDATE
+  USING (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  )
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_events
@@ -7416,6 +7501,17 @@ REVOKE ALL ON public.gym_gamification_settings FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.gym_gamification_settings TO authenticated;
 REVOKE ALL ON public.member_achievements FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.member_achievements TO authenticated;
+
+-- ── AI connector tables ──────────────────────────────────────
+-- Audit is append-only (no UPDATE); previews are single-use, so they are updated (used_at) but never deleted.
+REVOKE ALL ON public.ai_connector_audit FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.ai_connector_audit TO authenticated;
+REVOKE ALL ON public.ai_action_previews FROM PUBLIC, anon, authenticated;
+-- Column grants: a client holding the owner's token could otherwise re-arm a used preview, extend
+-- its expiry or backdate created_at through PostgREST. consumePreview only ever sets used_at.
+GRANT SELECT ON public.ai_action_previews TO authenticated;
+GRANT INSERT (gym_id, user_id, action, args, summary, expires_at) ON public.ai_action_previews TO authenticated;
+GRANT UPDATE (used_at) ON public.ai_action_previews TO authenticated;
 REVOKE ALL ON public.gamification_awards FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, DELETE ON public.gamification_awards TO authenticated;
 

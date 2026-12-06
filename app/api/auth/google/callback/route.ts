@@ -16,6 +16,7 @@ import {
   exchangeGoogleCode,
   verifyGoogleIdToken,
 } from '@/lib/auth/google'
+import { ownerPostLoginTarget } from '@/lib/auth/post-login'
 import { apiLogger } from '@/lib/logger'
 
 const redis = new Redis({
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest) {
 
     // Single use: delete before anything else so a replayed callback finds nothing.
     const stateKey = `google-oauth:${state}`
-    const stored = await redis.get<{ nonce?: string; codeVerifier?: string }>(stateKey)
+    const stored = await redis.get<{ nonce?: string; codeVerifier?: string; next?: string | null }>(stateKey)
     await redis.del(stateKey)
     if (!stored?.nonce || !stored?.codeVerifier) {
       log.warn('state not found or expired')
@@ -180,11 +181,10 @@ export async function GET(req: NextRequest) {
     const { error: otpError } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' })
     if (otpError) throw new Error(`verifyOtp failed: ${otpError.message}`)
 
-    const target = !gym
-      ? '/auth/add-phone'
-      : gym.onboarding_completed
-        ? '/owner/dashboard'
-        : '/owner/onboarding'
+    const target = ownerPostLoginTarget(
+      !gym ? '/auth/add-phone' : gym.onboarding_completed ? '/owner/dashboard' : '/owner/onboarding',
+      stored.next,
+    )
 
     log.info('google sign-in ok', { email: maskedEmail, decision })
     const res = redirectTo(req, target)

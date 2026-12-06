@@ -188,6 +188,7 @@ GymFlow runs on any host that can run Next.js 15.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Domains, modules, WhatsApp engine, push, realtime, schema, crons |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow, checks to run, tenant-isolation rules |
 | [SECURITY.md](SECURITY.md) | How to report a security problem |
+| [lib/mcp/README.md](lib/mcp/README.md) | The AI connector (remote MCP server for Claude and ChatGPT): setup, security, troubleshooting |
 | [lib/whatsapp/README.md](lib/whatsapp/README.md) | The WhatsApp automation engine |
 | [lib/push/README.md](lib/push/README.md) | Member Web Push |
 | [infra/README.md](infra/README.md) | AWS hosting with SST |

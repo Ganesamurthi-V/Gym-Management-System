@@ -21,6 +21,7 @@ import type { RazorpayStatus } from '@/types/razorpay'
 import { CodeSlots } from '@/components/ui/CodeSlots'
 import HoldButton from '@/components/ui/HoldButton'
 import type { UPIConfig } from './upi-actions'
+import AiConnectorCard, { type AiActivityRow } from './AiConnectorCard'
 
 // Account-deletion OTP length. Fixed at 6 because the app now MINTS the code
 // itself as exactly 6 digits (see lib/account/delete-otp.ts issueDeleteOtp), so
@@ -54,6 +55,8 @@ interface Props {
   subscriptionEndsAt?: string | null
   upiConfig?: UPIConfig | null
   razorpayStatus: RazorpayStatus
+  /** null when the flag or audit read failed: the card is hidden rather than shown with wrong data. */
+  aiConnector: { enabled: boolean; mcpUrl: string; activity: AiActivityRow[] } | null
 }
 
 type ModalType = 'gym-name' | 'gym-info' | 'password' | 'delete-data' | 'delete-gym' | null
@@ -78,6 +81,7 @@ export function AccountClient({
   subscriptionEndsAt,
   upiConfig: initialUpiConfig = null,
   razorpayStatus,
+  aiConnector,
 }: Props) {
   const router = useRouter()
 
@@ -635,6 +639,8 @@ export function AccountClient({
           <RazorpayConnect status={razorpayStatus} />
         </div>
       )}
+
+      {aiConnector && <AiConnectorCard {...aiConnector} />}
 
       {/* Settings Actions */}
       <div className="card divide-y divide-slate-100 overflow-hidden">

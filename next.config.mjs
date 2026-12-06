@@ -10,6 +10,8 @@ import { withSentryConfig } from '@sentry/nextjs'
  */
 
 const isDev = process.env.NODE_ENV !== 'production'
+const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim()
+const posthogAssetHost = posthogHost?.replace('.i.posthog.com', '-assets.i.posthog.com')
 
 const securityHeaders = [
   // Pages and static assets are same-origin only. Explicit so no proxy default of
@@ -39,13 +41,13 @@ const securityHeaders = [
       // production bundles never eval, so it is dev-only. 'unsafe-inline' stays
       // for Next's inline bootstrap + the theme script (a nonce would force every
       // page dynamic and defeat the static-asset caching this app relies on).
-      `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ''}https://maps.googleapis.com https://fonts.googleapis.com https://static.cloudflareinsights.com https://checkout.razorpay.com https://www.clarity.ms https://*.clarity.ms https://us-assets.i.posthog.com`,
+      `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ''}https://maps.googleapis.com https://fonts.googleapis.com https://static.cloudflareinsights.com https://checkout.razorpay.com https://www.clarity.ms https://*.clarity.ms${posthogAssetHost ? ` ${posthogAssetHost}` : ''}`, 
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       // `blob:` is required by the member membership-card QR renderer. Remote
       // images are limited to the hosts the app actually loads (Supabase storage,
       // Google Maps tiles) instead of any https origin.
       "img-src 'self' blob: data: https://*.supabase.co https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://cdn.razorpay.com https://*.clarity.ms https://c.bing.com",
-      "connect-src 'self' https://api.groq.com https://content-crawdad-120459.upstash.io https://maps.googleapis.com https://maps.gstatic.com https://*.sentry.io https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.clarity.ms https://c.bing.com https://us.i.posthog.com https://us-assets.i.posthog.com",
+      `connect-src 'self' https://api.groq.com https://content-crawdad-120459.upstash.io https://maps.googleapis.com https://maps.gstatic.com https://*.sentry.io https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.clarity.ms https://c.bing.com${posthogHost ? ` ${posthogHost}` : ''}`, 
       "font-src 'self' data: https://fonts.gstatic.com",
       // Razorpay Checkout opens its payment form in an iframe from these hosts
       // (member renew / pay-due pages). Nothing else on the app frames content.

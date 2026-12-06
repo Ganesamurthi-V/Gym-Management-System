@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import posthog from 'posthog-js'
 import { motion } from 'framer-motion'
 import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
 import { spring } from '@/lib/motion'
@@ -141,6 +142,11 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
       })
       const json = await res.json().catch(() => null)
       if (res.ok && json?.success) {
+        posthog.capture('renewal_request_submitted', {
+          payment_method: 'upi_proof',
+          membership_category: plan.category,
+          duration_months: plan.months,
+        })
         router.refresh()
         return null
       }
@@ -169,7 +175,15 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
           plan={plan}
           onCategory={(c) => { setCategoryPick(c); setPlanKey(null) }}
           onPlan={setPlanKey}
-          onPaid={(receipt) => { if (plan) setPaid({ receipt, plan }) }}
+          onPaid={(receipt) => {
+            if (!plan) return
+            posthog.capture('online_renewal_paid', {
+              membership_category: plan.category,
+              duration_months: plan.months,
+              amount: plan.price,
+            })
+            setPaid({ receipt, plan })
+          }}
         />
       </div>
     )

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import posthog from 'posthog-js'
 import { Star, X, Send, Loader2, MessageSquareHeart } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api } from '@/lib/api/client'
@@ -75,6 +76,10 @@ export default function FeedbackPrompt() {
         type: 'feedback',
         rating,
         message: comment.trim(),
+      })
+      posthog.capture('feedback_submitted', {
+        rating,
+        prompt_kind: kind,
       })
       toast.success('Thank you! Your feedback really helps us improve.')
       setOpen(false)

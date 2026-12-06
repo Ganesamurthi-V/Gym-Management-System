@@ -1,9 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { AccountClient } from './AccountClient'
 import { startPageTimer, timed } from '@/lib/perf'
-import { getRazorpayStatus } from './razorpay-actions'
-import { mcpResourceUrl } from '@/lib/mcp/resource'
-import { apiLogger } from '@/lib/logger'
 
 // No `dynamic = 'force-dynamic'`: this page reads the auth cookie, which
 // already makes it dynamic. The export was redundant.
@@ -23,33 +20,14 @@ export default async function AccountPage() {
   // Extract onboarding details stored in JSONB
   const ob = (gym.onboarding_data ?? {}) as Record<string, any>
 
-  // The three counts and the UPI config are all independent. The UPI lookup
-  // used to run as a fifth sequential stage after the counts resolved.
-  const [membersRes, membershipsRes, attendanceRes, upiRes, razorpayStatus, aiFlagRes, aiAuditRes] = await Promise.all([
+  const [membersRes, membershipsRes, attendanceRes] = await Promise.all([
     timed('members count', () =>
       supabase.from('members').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
     timed('memberships count', () =>
       supabase.from('memberships').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
     timed('attendance count', () =>
       supabase.from('attendance').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
-    timed('upi config', () =>
-      supabase.from('gym_upi_config').select('*').eq('gym_id', gym.id).maybeSingle()),
-    timed('razorpay status', () => getRazorpayStatus()),
-    // Read fresh, never cached: the MCP endpoint checks this flag on every request.
-    timed('ai connector flag', () =>
-      supabase.from('gyms').select('ai_connector_enabled').eq('id', gym.id).single()),
-    timed('ai connector audit', () =>
-      supabase
-        .from('ai_connector_audit')
-        .select('id, tool, ok, created_at')
-        .eq('gym_id', gym.id)
-        .order('created_at', { ascending: false })
-        .limit(20)),
   ])
-
-  // Not fatal for the rest of the page, but never render a failed read as "off / no activity".
-  if (aiFlagRes.error) apiLogger('account/ai-connector').error('flag read failed', aiFlagRes.error)
-  if (aiAuditRes.error) apiLogger('account/ai-connector').error('audit read failed', aiAuditRes.error)
 
   done()
 
@@ -72,17 +50,6 @@ export default async function AccountPage() {
       planType={gym.plan_type ?? null}
       trialEndsAt={gym.trial_ends_at ?? null}
       subscriptionEndsAt={gym.subscription_ends_at ?? null}
-      upiConfig={upiRes.data ?? null}
-      razorpayStatus={razorpayStatus}
-      aiConnector={
-        aiFlagRes.error || aiAuditRes.error
-          ? null
-          : {
-              enabled: aiFlagRes.data?.ai_connector_enabled === true,
-              mcpUrl: mcpResourceUrl(),
-              activity: aiAuditRes.data ?? [],
-            }
-      }
     />
   )
 }

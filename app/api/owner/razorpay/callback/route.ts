@@ -20,7 +20,7 @@ const NO_STORE = { 'Cache-Control': 'private, no-store' } as const
 const RAZORPAY_STATE_COOKIE = 'gf_razorpay_state'
 
 function finish(req: NextRequest, query: string) {
-  const res = NextResponse.redirect(new URL(`/owner/account?${query}`, req.nextUrl.origin), { headers: NO_STORE })
+  const res = NextResponse.redirect(new URL(`/owner/account/integrations?${query}`, req.nextUrl.origin), { headers: NO_STORE })
   res.cookies.delete({ name: RAZORPAY_STATE_COOKIE, path: '/api/owner/razorpay' })
   return res
 }
@@ -29,7 +29,7 @@ const fail = (req: NextRequest, reason: RazorpayConnectErrorReason) => finish(re
 /**
  * GET /api/owner/razorpay/callback — Razorpay sends the owner back here after consent.
  *
- * Every failure redirects to /owner/account?razorpay=error&reason=<code>; the real reason is logged
+ * Every failure redirects to /owner/account/integrations?razorpay=error&reason=<code>; the real reason is logged
  * server-side only. Tokens are encrypted (gym id as AAD) before they touch the database, and are never
  * logged. A Razorpay account already linked to another gym is refused.
  */

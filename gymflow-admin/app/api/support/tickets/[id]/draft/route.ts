@@ -65,6 +65,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       rating: (ticket.rating as number | null) ?? null,
       ownerName: null, // gyms store no owner name; the prompt greets "Hi there"
       gymName,
+      conversationId: ticketId,
     })
     log.end('DRAFT')
 

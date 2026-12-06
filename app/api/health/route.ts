@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { emitPostHogHealthLog, flushPostHogLogs } from '@/lib/posthog-logs'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,15 +11,24 @@ export const dynamic = 'force-dynamic'
  * Verifies that the Next.js edge/server is running and Supabase responds.
  */
 export async function GET() {
+  const startTime = performance.now()
+
+  const emitAndFlushPostHogLog = (
+    status: 'healthy' | 'unhealthy',
+    database: 'connected' | 'error' | 'unconfigured'
+  ) => {
+    emitPostHogHealthLog(status, Math.round(performance.now() - startTime), database)
+    after(flushPostHogLogs)
+  }
+
   try {
-    const startTime = performance.now()
-    
     // We use the supabase-js client directly with the anon key just to check connectivity.
     // No RLS bypass required for a ping.
     const supabaseUrl = process.env.SUPABASE_URL
     const supabaseKey = process.env.SUPABASE_ANON_KEY
     
     if (!supabaseUrl || !supabaseKey) {
+      emitAndFlushPostHogLog('unhealthy', 'unconfigured')
       return NextResponse.json({ status: 'unhealthy', error: 'Missing environment variables' }, { status: 500 })
     }
 
@@ -38,6 +48,7 @@ export async function GET() {
     const durationMs = Math.round(performance.now() - startTime)
 
     if (isHealthy) {
+      emitAndFlushPostHogLog('healthy', 'connected')
       return NextResponse.json({ 
         status: 'healthy',
         database: 'connected',
@@ -46,6 +57,7 @@ export async function GET() {
       }, { status: 200 })
     } else {
       console.error('Health check failed:', error)
+      emitAndFlushPostHogLog('unhealthy', 'error')
       return NextResponse.json({ 
         status: 'unhealthy',
         database: 'error',
@@ -55,6 +67,7 @@ export async function GET() {
     }
   } catch (err: unknown) {
     console.error('Fatal health check error:', err)
+    emitAndFlushPostHogLog('unhealthy', 'error')
     return NextResponse.json({ 
       status: 'unhealthy',
       error: (err instanceof Error ? err.message : String(err)),

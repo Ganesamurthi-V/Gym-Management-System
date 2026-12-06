@@ -18,7 +18,7 @@ import {
   authPrimaryButton,
   authSub,
 } from '@/components/auth/authStyles'
-import { signOutViaApi } from '@/lib/auth/client-auth'
+import { fetchSession, identifyPostHogSession, signOutViaApi } from '@/lib/auth/client-auth'
 import { clearLoginFailures, getLoginThrottle, recordLoginFailure } from '@/lib/member/lockout'
 import { safeMemberRedirect } from '@/lib/member/redirect'
 import type { AppRole } from '@/lib/auth/roles'
@@ -311,6 +311,10 @@ export default function LoginPage() {
       }
 
       await clearLoginFailures(email)
+
+      // The session cookie is now live, so establish the stable identity before
+      // the welcome transition and any subsequent browser telemetry.
+      identifyPostHogSession(await fetchSession())
 
       const resolvedRole = json.role ?? 'owner'
 

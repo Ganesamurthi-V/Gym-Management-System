@@ -1,4 +1,8 @@
+'use client'
+
+import { useEffect } from 'react'
 import Script from 'next/script'
+import { fetchSession, identifyPostHogSession } from '@/lib/auth/client-auth'
 
 /**
  * Microsoft Clarity session recording + heatmaps for the owner console and member app.
@@ -15,6 +19,12 @@ import Script from 'next/script'
 const CLARITY_PROJECT_ID = 'znv9zaay6w'
 
 export function ClarityScript({ app }: { app: 'owner' | 'member' }) {
+  // The authenticated layouts mount this once per document load, restoring the
+  // stable user identity before interaction events or exceptions are reported.
+  useEffect(() => {
+    void fetchSession().then(identifyPostHogSession)
+  }, [])
+
   if (process.env.NODE_ENV !== 'production') return null
 
   return (

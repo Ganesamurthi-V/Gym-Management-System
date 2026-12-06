@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import posthog from 'posthog-js'
 import {
   Building2, CreditCard, Sparkles,
   ChevronRight, ChevronLeft, Check, Plus, Trash2, X, Zap
@@ -353,6 +354,10 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
       } catch {
         // Server persistence succeeded. A blocked storage API must not turn success into error.
       }
+      posthog.capture('onboarding_completed', {
+        gym_type: data.gymDetails.gymType,
+        plan_count: data.plans.length,
+      })
       setSuccess(true)
 
       // `?tour=welcome` starts the guided tour on arrival. Passing it explicitly makes the

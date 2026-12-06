@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import posthog from 'posthog-js'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, Check, ChevronRight, Timer } from 'lucide-react'
 import { ProgressRing, Sheet } from '@/components/ui/motion'
@@ -262,6 +263,11 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
             }
           }),
         })),
+      })
+      posthog.capture('workout_session_saved', {
+        duration_seconds: Math.round(elapsed / 1000),
+        exercise_count: log.length,
+        completed_set_count: log.reduce((total, exercise) => total + exercise.sets.filter(set => set.completed).length, 0),
       })
       setSaveState('saved')
     } catch {

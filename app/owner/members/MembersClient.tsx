@@ -2,6 +2,7 @@
 
 import { useState, Suspense, useEffect, useDeferredValue, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import posthog from 'posthog-js'
 import { toast } from 'react-hot-toast'
 import Link from 'next/link'
 import { Search, Plus, MessageCircle, Upload, ChevronRight, Edit2, Hash, Users, Check, X, AlertCircle, Filter, Zap, CreditCard, Target, Calendar, Download, Lock, Tag } from 'lucide-react'
@@ -310,7 +311,11 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       a.download = `gymflow-members-${formatDate(new Date().toISOString())}.xlsx`
       a.click()
       URL.revokeObjectURL(url)
-      
+
+      posthog.capture('member_export_downloaded', {
+        member_count: res.count,
+        status_filter: exportStatus,
+      })
       toast.success(`Exported ${res.count} members successfully!`, { id: tid })
       setShowExportModal(false)
     } catch (err: any) {

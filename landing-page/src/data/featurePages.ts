@@ -1513,6 +1513,132 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
     ],
   },
   {
+    slug: 'gym-online-payments-razorpay-guide',
+    title: 'Accept Gym Fees Online with Razorpay: Set-up Guide',
+    description: 'How a gym can collect membership renewals and pending dues online with Razorpay in GymFlow: connect your account, what members see, where the money goes and what to check.',
+    h1: 'Collect gym fees online with Razorpay: how it works in GymFlow',
+    eyebrow: 'Guide',
+    intro: 'Chasing members for a UPI screenshot is slow for them and for you. With Razorpay connected, a member renews a plan or clears a pending due from the member app, pays on Razorpay\'s own checkout, and the membership updates by itself. This guide covers how to connect, what happens on each payment and what to check before you switch it on.',
+    breadcrumb: 'Online payments guide',
+    cardTitle: 'Online payments with Razorpay',
+    cardText: 'Connect Razorpay, let members pay renewals and dues in the app, and see where the money goes.',
+    icon: 'rupee',
+    group: 'Guides',
+    topLevel: true,
+    related: ['fees-and-dues', 'member-app', 'gym-membership-renewal-reminders'],
+    sections: [
+      {
+        heading: 'What changes for you and your members',
+        blocks: [
+          { type: 'p', text: 'Until now a member renewing from the [member app](/member-app) paid you by UPI and sent proof, and you approved the request. With Razorpay connected, there is a second way: **pay online**. The member picks a plan or a pending due, pays on Razorpay\'s checkout, and GymFlow records the payment and updates the membership. The manual UPI route stays, so members who prefer it can still use it.' },
+        ],
+      },
+      {
+        heading: 'How to connect your Razorpay account',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Open Account** in the owner console and find the **Online payments** section.',
+              '**Tap Connect with Razorpay.** You are taken to Razorpay to sign in and allow GymFlow to take payments for your account. GymFlow never asks for your Razorpay password or API keys.',
+              '**Return to GymFlow.** The section shows your account as connected, and online payment starts showing for your members.',
+              '**To stop,** tap disconnect in the same section. GymFlow revokes its access at Razorpay and removes the link.',
+            ],
+          },
+          { type: 'note', text: 'You need a Razorpay account of your own. Razorpay decides what it needs from you to activate payments, so finish its set-up first.' },
+        ],
+      },
+      {
+        heading: 'What members can pay for',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Plan renewals:** the member picks a plan in the app and pays. The new membership is created when the payment is confirmed.',
+              '**Pending dues:** the member pays the amount they owe, and the due is reduced.',
+            ],
+          },
+          { type: 'p', text: 'The amount always comes from your plan price or the due on record, never from the member\'s phone, so it cannot be changed at checkout. The payment options shown are the ones Razorpay Checkout offers for your account.' },
+        ],
+      },
+      {
+        heading: 'Where the money goes',
+        blocks: [
+          { type: 'p', text: 'Payments go to **your own Razorpay account** and are settled to you by Razorpay on its schedule. Razorpay charges its fee to your gym. Check the current rate in your Razorpay dashboard, because GymFlow does not set it.' },
+        ],
+      },
+      {
+        heading: 'What happens after a member pays',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Razorpay confirms the payment** to GymFlow. The confirmation is checked for authenticity before anything is changed.',
+              '**The membership or due is updated** straight away, once per payment. A repeated confirmation does not renew twice.',
+              '**The member gets the usual renewal message** on WhatsApp, and the pending expiry reminders for that plan stop. See [WhatsApp automation](/gym-whatsapp-automation-guide).',
+              '**You see it** under **Online payments** on the Renewals page. There is nothing to approve.',
+            ],
+          },
+          { type: 'p', text: 'If a confirmation is delayed, GymFlow checks open payments with Razorpay once a day. A payment that cannot be matched cleanly, such as a second payment for the same renewal, is held for you to review instead of being applied twice.' },
+        ],
+      },
+      {
+        heading: 'Refunds and disputes',
+        blocks: [
+          { type: 'p', text: 'GymFlow records refunds and disputes but does **not** reverse the membership for you. Refund the member from your Razorpay dashboard, then change the membership in GymFlow if you need to.' },
+        ],
+      },
+      {
+        heading: 'How it is kept safe',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'Card and UPI details are entered on Razorpay\'s checkout. GymFlow does not see or store them.',
+              'Payment confirmations are signature-checked before they are trusted.',
+              'The access GymFlow holds for your account is stored encrypted.',
+              'The server confirms every payment with Razorpay itself, so a member cannot mark a payment as paid from their phone.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'A checklist before you switch it on',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Activate your Razorpay account** and confirm you can receive settlements.',
+              '**Check your plan prices** in GymFlow, since members pay exactly those.',
+              '**Connect from Account** and look for the connected status.',
+              '**Try one small renewal yourself** from a test member before you tell everyone.',
+              '**Tell members** that they can now pay in the app, and that the UPI route still works.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Does GymFlow take a cut of each payment?' },
+          { type: 'p', text: 'GymFlow does not add a charge in the payment flow. Razorpay charges its own fee to your gym. See [pricing](/pricing) for GymFlow\'s plans.' },
+          { type: 'h3', text: 'Do I have to approve each online payment?' },
+          { type: 'p', text: 'No. Online payments are applied automatically once Razorpay confirms them. Only the manual UPI requests wait for your approval.' },
+          { type: 'h3', text: 'Can members still pay by UPI and send proof?' },
+          { type: 'p', text: 'Yes. Online payment is an addition, not a replacement.' },
+          { type: 'h3', text: 'What if I disconnect Razorpay?' },
+          { type: 'p', text: 'Online payment stops showing for your members and the manual UPI route remains. Your past payments stay on record.' },
+        ],
+      },
+      {
+        heading: 'Who it is for',
+        blocks: [
+          { type: 'p', text: 'Gyms that already have a Razorpay account, or are happy to open one, and want renewals and dues to arrive without screenshots and follow-up calls. See [fees and dues](/fees-and-dues) for how pending amounts are tracked.' },
+        ],
+      },
+    ],
+  },
+  {
     slug: 'gym-membership-renewal-reminders',
     title: 'Automated WhatsApp Gym Renewal Reminders: When to Send',
     description: 'How to get gym members to renew on time: track expiry dates, a reminder timeline, what to say, handling dues, and how GymFlow automates the repeating part.',

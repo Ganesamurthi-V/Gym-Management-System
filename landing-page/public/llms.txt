@@ -100,6 +100,7 @@ One page per feature, each explaining what it does and how it works:
 - [Gym software vs Excel](https://www.thegymflow.in/gym-software-vs-excel): an honest guide to when a register or spreadsheet is enough and when it is not.
 - [How to track gym attendance](https://www.thegymflow.in/gym-attendance-tracking-guide): register, Excel or check-in kiosk, what to record and how to spot members who have stopped coming.
 - [WhatsApp automation for gyms](https://www.thegymflow.in/gym-whatsapp-automation-guide): which messages to automate, the reminder schedule, a set-up checklist and what automation cannot do.
+- [Online payments with Razorpay](https://www.thegymflow.in/gym-online-payments-razorpay-guide): connect Razorpay, let members pay renewals and dues in the app, where the money goes and what to check.
 - [Gym membership renewal reminders](https://www.thegymflow.in/gym-membership-renewal-reminders): who is expiring, when to remind them, what to say and how to make renewing quick.
 - [Fitness studio management software](https://www.thegymflow.in/fitness-studio-management-software): what GymFlow does and does not do for yoga, Zumba, dance and CrossFit-style studios.
 - [Gymnastics academy and kids club software](https://www.thegymflow.in/gymnastics-academy-management-software): how a gymnastics academy, martial arts school or kids sports club can use GymFlow, and where it falls short.

@@ -21,6 +21,8 @@ import {
 import { signOutViaApi } from '@/lib/auth/client-auth'
 import { clearLoginFailures, getLoginThrottle, recordLoginFailure } from '@/lib/member/lockout'
 import { safeMemberRedirect } from '@/lib/member/redirect'
+import { safeConsentReturn } from '@/lib/mcp/consent'
+import { ownerPostLoginTarget } from '@/lib/auth/post-login'
 import type { AppRole } from '@/lib/auth/roles'
 
 // ─── Registration Success Banner ────────────────────────────────────────────────
@@ -158,6 +160,7 @@ export default function LoginPage() {
   const [userName, setUserName] = useState('')
   const [memberLoginSuccess, setMemberLoginSuccess] = useState(false)
   const [memberName, setMemberName] = useState('')
+  const [consentNext, setConsentNext] = useState<string | null>(null)
 
   // Member-only client-side lockout (carried over from the standalone PWA).
   // The server enforces the real IP + email rate limits; this is extra friction.
@@ -178,6 +181,9 @@ export default function LoginPage() {
       const qs = clean.toString()
       window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
     }
+
+    // Only a validated AI-connector consent URL is kept; anything else in `next` is ignored for owners.
+    setConsentNext(safeConsentReturn(params.get('next')))
 
     const roleParam = params.get('role')
     if (roleParam === 'member' || roleParam === 'owner') setRole(roleParam)
@@ -325,7 +331,8 @@ export default function LoginPage() {
             : 'That is a gym owner account. Taking you to your dashboard…',
         )
         setTimeout(() => {
-          router.replace(json.redirectTo ?? (resolvedRole === 'member' ? '/m/home' : '/owner/dashboard'))
+          const fallback = json.redirectTo ?? (resolvedRole === 'member' ? '/m/home' : '/owner/dashboard')
+          router.replace(resolvedRole === 'member' ? fallback : ownerPostLoginTarget(fallback, consentNext))
           router.refresh()
         }, 1400)
         return
@@ -372,7 +379,7 @@ export default function LoginPage() {
         // welcome animation plays (~2.8s). By the time the animation finishes,
         // the RSC payload (including all DB data) is already in the router
         // cache, so navigation renders instantly with zero network wait.
-        const target = json.redirectTo ?? '/owner/dashboard'
+        const target = ownerPostLoginTarget(json.redirectTo ?? '/owner/dashboard', consentNext)
         router.prefetch(target)
         router.prefetch('/owner/members')
         router.prefetch('/owner/payments')
@@ -477,7 +484,7 @@ export default function LoginPage() {
           </p>
         )}
 
-        {role === 'owner' && <GoogleButton />}
+        {role === 'owner' && <GoogleButton next={consentNext} />}
 
         <form
           id="login-form"

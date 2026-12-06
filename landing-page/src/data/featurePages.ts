@@ -1639,6 +1639,109 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
     ],
   },
   {
+    slug: 'ai-assistant',
+    title: 'Ask Claude or ChatGPT About Your Gym: GymFlow AI Connector',
+    description: 'Connect your GymFlow account to Claude or ChatGPT and ask who is expiring, what is owed and who checked in today. Changes happen only after you confirm. Free during launch.',
+    h1: 'Ask Claude or ChatGPT about your gym',
+    eyebrow: 'AI connector',
+    intro: 'Connect GymFlow to Claude or ChatGPT and ask in plain words: who is expiring this week, how much is owed, who came today. The assistant reads your own gym\'s data and answers. If you ask it to act, it prepares the action and waits for you to say yes.',
+    breadcrumb: 'AI connector',
+    cardTitle: 'Ask Claude or ChatGPT about your gym',
+    cardText: 'Connect GymFlow to Claude or ChatGPT, ask about expiries, dues and check-ins, and confirm any action yourself.',
+    icon: 'message',
+    group: 'Guides',
+    topLevel: true,
+    related: ['members', 'fees-and-dues', 'attendance'],
+    sections: [
+      {
+        heading: 'What you can ask',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Who is expiring this week?** The members whose plan ends soon, soonest first, with their pending dues.',
+              '**How much is owed in total?** The total pending dues, and who owes the most.',
+              '**Who checked in today?** Today\'s check-ins, or one member\'s recent visits.',
+              '**How much did we collect this month?** Money collected, split by memberships, dues and inventory, and by cash, UPI and card.',
+              '**Who has the best streak?** The most consistent members on your leaderboard.',
+              '**Tell me about one member.** Their plan, dates, dues and recent visits.',
+            ],
+          },
+          { type: 'p', text: 'Amounts are in rupees and dates follow Indian time, the same as in GymFlow.' },
+        ],
+      },
+      {
+        heading: 'What it can do for you, after you confirm',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Send a WhatsApp payment reminder** to one member who has a pending amount.',
+              '**Record a check-in or check-out** for one member, like the front-desk screen.',
+              '**Mark a due as paid**, in full or in part, for one member.',
+            ],
+          },
+          { type: 'p', text: 'Nothing happens on the first request. The assistant shows you what it is about to do, for example "send a reminder for the pending amount to this member". It goes ahead only after you clearly say yes, and a preview works once and expires after 10 minutes.' },
+        ],
+      },
+      {
+        heading: 'Your data and your control',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'You sign in with your own GymFlow login and approve the connection yourself. You can disconnect at any time.',
+              'It sees only your gym. Member accounts cannot use it.',
+              'Phone numbers and email addresses are not shared with the assistant.',
+              'It cannot delete anything, issue refunds or change your settings.',
+              'It is off until you switch it on for your gym, and you can switch it off again.',
+              'Every request is logged against your gym.',
+            ],
+          },
+          { type: 'note', text: 'Anything you type into Claude or ChatGPT, and the answers GymFlow returns to it, is handled under that app\'s own privacy terms. Ask about what you are comfortable sharing there.' },
+        ],
+      },
+      {
+        heading: 'How to connect',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Switch it on in GymFlow.** Open the account menu at the top right, tap **Account Settings**, find the card **AI assistant (Claude / ChatGPT)** and switch it on.',
+              '**Add a custom connector.** In Claude, open the connectors settings and add a custom connector. In ChatGPT, add a custom connector in its settings. Use this address: **https://app.thegymflow.in/api/mcp**',
+              '**Sign in to GymFlow** when the page opens, using the same login you use for your gym.',
+              '**Approve.** Check the app name, tap approve, and you are back in the chat. Try "who is expiring this week?"',
+            ],
+          },
+          { type: 'note', text: 'Works with Claude, including the free plan. ChatGPT needs a Business or Enterprise plan.' },
+        ],
+      },
+      {
+        heading: 'Cost',
+        blocks: [
+          { type: 'p', text: 'The AI connector is free during launch. Your Claude or ChatGPT plan is separate and is billed by them.' },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Can it message my members on its own?' },
+          { type: 'p', text: 'No. It can only prepare a reminder. The message is sent after you confirm it in the chat, and only to the one member shown.' },
+          { type: 'h3', text: 'What if my subscription ends?' },
+          { type: 'p', text: 'The connector stops working until you renew, the same as the rest of GymFlow.' },
+          { type: 'h3', text: 'Can I stop it?' },
+          { type: 'p', text: 'Yes. Switch it off in the same card in Account Settings and every request is refused straight away. You can also remove the connector in Claude or ChatGPT.' },
+        ],
+      },
+      {
+        heading: 'Who it is for',
+        blocks: [
+          { type: 'p', text: 'Owners who already use Claude or ChatGPT and would rather ask a question than open several screens. For the same numbers inside GymFlow, see [fees and dues](/fees-and-dues) and [attendance](/attendance).' },
+        ],
+      },
+    ],
+  },
+  {
     slug: 'gym-membership-renewal-reminders',
     title: 'Automated WhatsApp Gym Renewal Reminders: When to Send',
     description: 'How to get gym members to renew on time: track expiry dates, a reminder timeline, what to say, handling dues, and how GymFlow automates the repeating part.',

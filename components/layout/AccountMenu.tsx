@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { fetchSession, signOutViaApi } from '@/lib/auth/client-auth'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { LogOut, User, Settings, Lock, Bell, ChevronRight, Compass } from 'lucide-react'
+import { LogOut, User, Bell, ChevronRight, Compass } from 'lucide-react'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
 import { tourAttr } from '@/lib/tours/anchors'
@@ -247,30 +247,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
                     <User className="w-4 h-4" />
                   </div>
                   <span className="text-sm font-semibold text-slate-700">Account Settings</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-400" />
-              </Link>
-
-              <Link href="/owner/account" onClick={() => setIsOpen(false)}
-                className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-slate-50 transition-colors group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-cyan-50 rounded-lg flex items-center justify-center text-cyan-600">
-                    <Settings className="w-4 h-4" />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-700">Edit Gym Name</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-400" />
-              </Link>
-
-              <Link href="/owner/account" onClick={() => setIsOpen(false)}
-                className="w-full flex items-center justify-between p-3 rounded-xl hover:bg-slate-50 transition-colors group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 bg-purple-50 rounded-lg flex items-center justify-center text-purple-600">
-                    <Lock className="w-4 h-4" />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-700">Change Password</span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-400" />
               </Link>

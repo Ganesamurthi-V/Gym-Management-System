@@ -47,7 +47,13 @@ export default $config({
     const environment: Record<string, $util.Input<string>> = {}
     for (const n of SECRET_NAMES) environment[n] = secrets[n].value
     for (const n of OPTIONAL_SECRET_NAMES) environment[n] = new sst.Secret(n, '').value
-    for (const n of PLAIN_ENV_NAMES) if (process.env[n] !== undefined) environment[n] = process.env[n]!
+    // Lambda caps all environment variables at 4 KB and the app was within ~100 bytes of it. These
+    // NEXT_PUBLIC_* values are only ever read as literal `process.env.NEXT_PUBLIC_X`, which `next build`
+    // inlines, so the deploy shell supplies them at build time and they need not also ship in the runtime
+    // environment. (NEXT_PUBLIC_APP_URL / _API_URL stay: lib/razorpay/config.ts reads one by dynamic name.)
+    const BUILD_ONLY = new Set(['NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'NEXT_PUBLIC_GOOGLE_MAPS_API_KEY', 'NEXT_PUBLIC_SENTRY_DSN',
+      'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN', 'NEXT_PUBLIC_POSTHOG_HOST'])
+    for (const n of PLAIN_ENV_NAMES) if (!BUILD_ONLY.has(n) && process.env[n] !== undefined) environment[n] = process.env[n]!
 
     const web = new sst.aws.Nextjs('Web', {
       path: '..',

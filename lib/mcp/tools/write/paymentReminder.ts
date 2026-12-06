@@ -38,7 +38,7 @@ async function countUsed(ctx: McpContext, sinceMs: number, opts: { memberId?: st
 }
 
 const RECENT_MESSAGE = 'This member was already sent a payment reminder from the AI assistant in the last 24 hours.'
-const CHECK_FAILED: McpToolResult = { ok: false, code: 'PREVIEW_FAILED', message: 'Could not check recent reminders. Nothing was sent. Please try again.' }
+const CHECK_FAILED: McpToolResult = { ok: false, code: 'PREVIEW_FAILED', message: 'Could not check recent reminders for this member. Nothing was sent. Please try again in a minute.' }
 
 const previewShape = { member: z.string().min(1).max(64).describe('Member id like GF0012, or the member uuid') }
 const confirmShape = { preview_id: z.string().uuid() }
@@ -86,7 +86,8 @@ export const confirmPaymentReminder: McpToolDef<typeof confirmShape> = {
     'Send the WhatsApp payment reminder prepared by preview_payment_reminder. Sends a real message to a member and cannot be undone. ' +
     'Call only after the owner explicitly agreed to the previewed summary.',
   inputSchema: confirmShape,
-  annotations: { readOnlyHint: false, destructiveHint: true },
+  // openWorldHint: this sends a WhatsApp message to a person outside the owner's account; every other tool only reads/writes the owner's own GymFlow data.
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   async handler({ preview_id }, ctx) {
     const consumed = await consumePreview(ctx, preview_id, ACTION)
     if (!consumed.ok) return consumed
@@ -132,7 +133,7 @@ export const confirmPaymentReminder: McpToolDef<typeof confirmShape> = {
       ctx.log.warn('mcp payment reminder not sent', { skipped: result.skipped })
       return result.skipped
         ? { ok: false, code: 'WHATSAPP_DISABLED', message: 'WhatsApp messaging is not available for this gym right now.' }
-        : { ok: false, code: 'SEND_FAILED', message: 'The reminder could not be sent. Please try again later.' }
+        : { ok: false, code: 'SEND_FAILED', message: 'The WhatsApp payment reminder could not be sent. Please try again in a minute.' }
     }
     return { ok: true, data: { status: 'sent', ...who, message: 'Payment reminder sent.' } }
   },

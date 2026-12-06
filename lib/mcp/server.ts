@@ -61,9 +61,9 @@ async function runTool(tool: McpToolDef, args: unknown, ctx: McpContext): Promis
   try {
     result = await tool.handler(args as never, ctx)
   } catch (e) {
-    // Log the real error server-side; the model only ever sees a generic one.
+    // Log the real error server-side; the model only sees which tool failed, never stack or SQL.
     ctx.log.error(`mcp tool ${tool.name} threw`, e)
-    result = { ok: false, code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' }
+    result = { ok: false, code: 'INTERNAL_ERROR', message: `GymFlow could not complete "${tool.title}" right now. Please try again in a minute.` }
   }
   recordAudit(ctx, tool.name, result, Date.now() - started)
   return toMcpResponse(result)

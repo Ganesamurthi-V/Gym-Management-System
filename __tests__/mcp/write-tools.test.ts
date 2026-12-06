@@ -67,7 +67,7 @@ describe('tool registry', () => {
       'preview_payment_reminder', 'confirm_payment_reminder', 'preview_check_in', 'confirm_check_in', 'preview_mark_due_paid', 'confirm_mark_due_paid',
     ])
     for (const t of WRITE_TOOLS) {
-      if (t.name.startsWith('preview_')) expect(t.annotations).toEqual({ readOnlyHint: true, destructiveHint: false })
+      if (t.name.startsWith('preview_')) expect(t.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, openWorldHint: false })
       else {
         expect(t.annotations.readOnlyHint).toBe(false)
         expect(Object.keys(t.inputSchema)).toEqual(['preview_id'])

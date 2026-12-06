@@ -59,7 +59,7 @@ export const confirmMarkDuePaid: McpToolDef<typeof confirmShape> = {
     'Record the payment prepared by preview_mark_due_paid: reduces the member\'s pending dues and adds a payment entry. ' +
     'Call only after the owner explicitly agreed to the previewed summary.',
   inputSchema: confirmShape,
-  annotations: { readOnlyHint: false, destructiveHint: true },
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   async handler({ preview_id }, ctx) {
     const consumed = await consumePreview(ctx, preview_id, ACTION)
     if (!consumed.ok) return consumed
@@ -73,7 +73,7 @@ export const confirmMarkDuePaid: McpToolDef<typeof confirmShape> = {
         case 'NOTHING_DUE': return { ok: false, code: 'NOTHING_DUE', message: 'This member no longer has a pending amount. Nothing was recorded.' }
         case 'AMOUNT_EXCEEDS_DUE': return { ok: false, code: 'AMOUNT_EXCEEDS_DUE', message: `The pending amount is now only ${formatCurrency(result.pending ?? 0)}. Nothing was recorded. Create a new preview.` }
         case 'CONFLICT': return { ok: false, code: 'CONFLICT', message: 'The balance changed while recording. Nothing was recorded. Create a new preview.' }
-        default: return { ok: false, code: 'DATABASE_ERROR', message: 'Could not record the payment. Please try again.' }
+        default: return { ok: false, code: 'DATABASE_ERROR', message: 'Could not record the due payment. Nothing was saved. Please try again in a minute.' }
       }
     }
     return {

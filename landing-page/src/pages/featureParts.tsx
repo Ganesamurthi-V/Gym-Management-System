@@ -159,7 +159,21 @@ export function ArticleHeader({ page }: { page: FeaturePage }) {
         <div className="mt-6 md:mt-8">
           <Meta page={page} />
           <h1 id="feature-title" className="article-h1 mt-4 max-w-[22em] text-balance">
-            {page.h1}
+            {/* The capture group keeps the product names in the split, so each can carry its logo. */}
+            {page.h1.split(/(Claude|ChatGPT)/).map((part, i) =>
+              part === 'Claude' || part === 'ChatGPT' ? (
+                <span key={i} className="whitespace-nowrap">
+                  <img
+                    src={part === 'Claude' ? '/logos/claude.svg' : '/logos/openai.svg'}
+                    alt=""
+                    className={`mr-[0.2em] inline-block size-[0.8em] align-[-0.06em]${part === 'ChatGPT' ? ' dark:invert' : ''}`}
+                  />
+                  {part}
+                </span>
+              ) : (
+                part
+              ),
+            )}
           </h1>
           <p className="mt-4 max-w-[64ch] text-[18px] leading-[1.6] text-muted-foreground md:text-[19px]">
             <Inline text={page.intro} />

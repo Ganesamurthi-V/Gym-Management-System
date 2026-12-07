@@ -9,8 +9,11 @@ const PARTNERS = [
 /** A short strip of partner badges between the hero and the film; its own section, not part of the hero. */
 export function Facts() {
   return (
-    <section aria-label="GymFlow partners and integrations" className="facts">
+    <section aria-labelledby="partners-title" className="facts">
       <div className="wrap">
+        <h2 id="partners-title" className="facts__title">
+          Built on platforms you already trust
+        </h2>
         <ul className="facts__badges">
           {PARTNERS.map((p) => (
             <li key={p.name}>

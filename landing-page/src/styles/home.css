@@ -589,7 +589,7 @@
 }
 
 /* ── Hero ─────────────────────────────────────────────────────────────────────────────────────────────────
-   The first screen holds the hero alone: the claim, one action pair, one hard fact, and the product as live
+   The first screen holds the hero alone: the claim, the AI links, the trial terms, and the product as live
    HTML cut by the fold under a fade. The fade is a mask on the product, not a layer over it. */
 .hero {
   position: relative;
@@ -616,7 +616,7 @@
   flex-direction: column;
   min-height: 0;
 }
-/* Centred: the claim, then the line under it, the action pair and the hard fact, then the product. */
+/* Centred: the claim, then the line under it, then the product. */
 .hero__head {
   display: grid;
   gap: 20px;
@@ -651,7 +651,7 @@
 }
 .hero__h1 {
   /* Two fixed lines at every width: the size scales with the viewport so the longer line (~25 chars) always fits. */
-  font-size: clamp(1.4rem, 6.1vw, 4.25rem);
+  font-size: clamp(1.4rem, 6.1vw, 5rem);
   line-height: 1.08;
   letter-spacing: -0.032em;
 }
@@ -665,37 +665,13 @@
   line-height: 1.5;
   color: var(--muted-foreground);
 }
-.hero__actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 20px;
-  width: 100%;
-}
-/* On a phone the two buttons are compact and sit side by side instead of two full-width bars. */
-@media (max-width: 639px) {
-  .hero__actions .btn {
-    min-height: 44px;
-    padding-inline: 20px;
-    font-size: 15px;
-  }
-}
-@media (min-width: 640px) {
-  .hero__actions {
-    flex-direction: row;
-    justify-content: center;
-    width: auto;
-  }
-}
-/* The one hard fact sits on its own quiet line under the buttons. */
+/* The trial terms sit on their own quiet line under the AI links. */
 .hero__terms {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 20px;
-  margin-top: 16px;
+  margin-top: 20px;
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 500;
@@ -706,6 +682,12 @@
   /* --muted is white in light and a step lighter in dark, so it reads apart from the grey film section below. */
   background: var(--muted);
   border-top: 1px solid var(--border);
+}
+.facts__title {
+  margin: 0 0 24px;
+  text-align: center;
+  font-size: clamp(1.375rem, 2.6vw, 2rem);
+  line-height: 1.2;
 }
 .facts__badges {
   display: flex;

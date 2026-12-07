@@ -75,20 +75,13 @@ export function Permissions() {
   )
 }
 
-/** Shown on every consent screen: the signed-in account, and the warning against links someone else sent. */
+/** Shown on every consent screen, so the owner can see which account they are about to connect. */
 export function Account({ who }: { who: string | null }) {
+  if (!who) return null
   return (
-    <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
-      {who && (
-        <p className="mb-1">
-          Signed in as <span className="break-all font-semibold">{who}</span>
-        </p>
-      )}
-      <p>
-        Only continue if you started this yourself, just now, from your own Claude or ChatGPT app. If someone sent
-        you this link, close this page.
-      </p>
-    </div>
+    <p className="mt-5 text-center text-xs text-slate-600">
+      Signed in as <span className="break-all font-semibold">{who}</span>
+    </p>
   )
 }
 

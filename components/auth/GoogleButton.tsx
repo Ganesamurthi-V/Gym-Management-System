@@ -5,10 +5,12 @@ import { authDividerLabel, authSecondaryButton } from '@/components/auth/authSty
  * navigation to our own route, which sets the state cookie and redirects to Google. The "G"
  * is inline SVG so the CSP needs no extra image host.
  */
-export function GoogleButton() {
+export function GoogleButton({ next }: { next?: string | null }) {
+  // `next` is re-validated server-side in /start; encoding here just keeps the query intact.
+  const href = next ? `/api/auth/google/start?next=${encodeURIComponent(next)}` : '/api/auth/google/start'
   return (
     <>
-      <a href="/api/auth/google/start" className={authSecondaryButton}>
+      <a href={href} className={authSecondaryButton}>
         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
           <path
             fill="#4285F4"

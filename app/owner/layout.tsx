@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider'
 import AppShell from '@/components/layout/AppShell'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
+import { PostHogProvider } from '@/components/analytics/PostHogProvider'
+import { getAuthUser } from '@/lib/dal'
 
 /**
  * Owner console layout.
@@ -36,11 +38,14 @@ export const metadata: Metadata = {
   },
 }
 
-export default function OwnerLayout({ children }: { children: React.ReactNode }) {
+export default async function OwnerLayout({ children }: { children: React.ReactNode }) {
+  // getAuthUser is React-cache()d, so this shares the JWT check with the pages beneath.
+  const { user } = await getAuthUser()
   return (
     <SmoothScrollProvider>
       <AppShell>{children}</AppShell>
       <ClarityScript app="owner" />
+      <PostHogProvider app="owner" userId={user?.id} />
     </SmoothScrollProvider>
   )
 }

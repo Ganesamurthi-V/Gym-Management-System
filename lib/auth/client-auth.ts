@@ -17,6 +17,7 @@
  * user mid-navigation. Every helper here resolves instead of throwing.
  */
 
+import posthog from 'posthog-js'
 import type { AppRole } from '@/lib/auth/roles'
 
 export type SessionInfo = {
@@ -94,6 +95,8 @@ export async function signOutViaApi(
       headers: XHR_HEADERS,
       body: JSON.stringify({ scope }),
     })
+    // Detach this browser from the signed-out user so the next login is not merged into them.
+    if (res.ok && posthog.__loaded) posthog.reset()
     return res.ok
   } catch {
     return false

@@ -25,6 +25,7 @@ const OPTIONAL_SECRET_NAMES = [
 const PLAIN_ENV_NAMES = [
   'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_API_URL', 'NEXT_PUBLIC_VAPID_PUBLIC_KEY',
   'NEXT_PUBLIC_GOOGLE_MAPS_API_KEY', 'NEXT_PUBLIC_SENTRY_DSN',
+  'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN', 'NEXT_PUBLIC_POSTHOG_HOST',
   'TRIAL_DURATION_DAYS', 'RESEND_FROM', 'WHATSAPP_API_VERSION', 'WHATSAPP_BASE_URL',
   'GRAPH_API_BASE_URL', 'QSTASH_URL', 'VAPID_SUBJECT', 'PUSH_EVENING_ENABLED', 'ALERT_MAX_PER_HOUR',
   'RAZORPAY_MODE', 'RAZORPAY_PILOT_GYM_IDS',
@@ -46,7 +47,29 @@ export default $config({
     const environment: Record<string, $util.Input<string>> = {}
     for (const n of SECRET_NAMES) environment[n] = secrets[n].value
     for (const n of OPTIONAL_SECRET_NAMES) environment[n] = new sst.Secret(n, '').value
-    for (const n of PLAIN_ENV_NAMES) if (process.env[n] !== undefined) environment[n] = process.env[n]!
+    // Lambda caps all environment variables at 4 KB and the app was within ~100 bytes of it. These
+    // NEXT_PUBLIC_* values are only ever read as literal `process.env.NEXT_PUBLIC_X`, which `next build`
+    // inlines, so the deploy shell supplies them at build time and they need not also ship in the runtime
+    // environment. (NEXT_PUBLIC_APP_URL / _API_URL stay: lib/razorpay/config.ts reads one by dynamic name.)
+    const BUILD_ONLY = new Set(['NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'NEXT_PUBLIC_GOOGLE_MAPS_API_KEY', 'NEXT_PUBLIC_SENTRY_DSN',
+      'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN', 'NEXT_PUBLIC_POSTHOG_HOST'])
+    for (const n of PLAIN_ENV_NAMES) if (!BUILD_ONLY.has(n) && process.env[n] !== undefined) environment[n] = process.env[n]!
+
+    // Lambda Function URLs rename a 401's WWW-Authenticate to x-amzn-Remapped-www-authenticate, and a CloudFront
+    // viewer-response function never runs for origin status >= 400, so it cannot put the name back. A response
+    // headers policy does apply to every status, and the MCP challenge value is a constant (lib/mcp/resource.ts
+    // mcpChallengeHeaders), so CloudFront sets it on /api/mcp only. Keep the value in step with that function.
+    const mcpAppUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://app.thegymflow.in').replace(/\/+$/, '')
+    const mcpChallengePolicy = new aws.cloudfront.ResponseHeadersPolicy('McpChallengeHeaders', {
+      comment: 'Restores WWW-Authenticate on the MCP 401 (Lambda URL remaps it)',
+      customHeadersConfig: {
+        items: [{
+          header: 'WWW-Authenticate',
+          value: `Bearer resource_metadata="${mcpAppUrl}/.well-known/oauth-protected-resource/api/mcp"`,
+          override: true,
+        }],
+      },
+    })
 
     const web = new sst.aws.Nextjs('Web', {
       path: '..',
@@ -88,7 +111,20 @@ export default $config({
         ],
       },
       // HTTP/3 connects faster and stalls less on lossy mobile networks; older clients keep using HTTP/2.
-      transform: { cdn: { transform: { distribution: { httpVersion: 'http2and3' } } } },
+      // /api/mcp gets its own behaviour, a copy of the default one (same routing function and cache policy) plus
+      // the response headers policy above.
+      transform: {
+        cdn: {
+          transform: {
+            distribution: (args) => {
+              args.httpVersion = 'http2and3'
+              args.orderedCacheBehaviors = $output(args.defaultCacheBehavior).apply((d) => [
+                { ...d, pathPattern: '/api/mcp', responseHeadersPolicyId: mcpChallengePolicy.id },
+              ])
+            },
+          },
+        },
+      },
     })
   },
 })

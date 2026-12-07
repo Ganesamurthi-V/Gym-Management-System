@@ -30,6 +30,7 @@ The repo holds four separate projects. Run commands from the folder of the proje
 Reviewers check these first.
 
 - **Never trust a `gym_id` from the request.** Owner API routes use `withAuth(routeName, handler)` from `lib/api/withAuth.ts`. It finds the gym from the session on the server.
+- **Never trust a price or a payment result from the client.** Razorpay routes take only a plan key or a due amount; the database sets the price, and a payment counts only after the server has checked it with Razorpay or through a signed webhook. Run `__tests__/razorpay/` after changes there.
 - **The browser never talks to Supabase.** There is no browser Supabase client. Do not add `NEXT_PUBLIC_SUPABASE_*` variables or `createBrowserClient`. Client components call our API through `lib/api/client.ts`, or use Server Actions.
 - **`createAdminClient()` skips Row Level Security.** Use it only when the caller is already verified and RLS cannot serve the query. Always scope by a gym id resolved on the server.
 - **New tables need RLS policies** in the same migration.

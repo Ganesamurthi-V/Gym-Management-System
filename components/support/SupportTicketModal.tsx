@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import posthog from 'posthog-js'
 import { Send, Loader2, X, AlertCircle, LifeBuoy, MessageSquareHeart, Star } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
@@ -98,6 +99,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
       const data = await res.json().catch(() => null)
       if (!res.ok) throw new Error(data?.error || 'Failed to submit ticket')
 
+      posthog.capture('support_ticket_submitted', { ticket_type: type })
       toast.success('Support ticket submitted. We will get back to you soon!')
       resetAndClose()
       router.refresh()

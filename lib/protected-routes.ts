@@ -40,6 +40,16 @@ export function isOwnerPath(pathname: string) {
   return pathname === '/owner' || pathname.startsWith('/owner/')
 }
 
+/**
+ * Pages that need the session cookie refreshed by middleware but must never be redirected by it
+ * (the page decides what a signed-out or member visitor sees). Without this an owner whose access
+ * token expired, but whose refresh token is valid, would look signed out to a Server Component,
+ * because only middleware can write the refreshed cookies.
+ */
+export function isSessionRefreshOnlyPath(pathname: string) {
+  return pathname === '/oauth/consent' || pathname === '/oauth/consent/'
+}
+
 export function isProtectedPath(pathname: string) {
   return isOwnerPath(pathname)
 }

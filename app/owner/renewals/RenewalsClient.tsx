@@ -214,7 +214,9 @@ function PlanLine({ req, className }: { req: OwnerRenewalRequest; className: str
       </p>
     )
   }
-  return <p className={className}>{req.planName} {req.duration && <span className="text-slate-400">({req.duration})</span>}</p>
+  // A custom plan shows its length ("6 months"); the word "custom" tells the owner nothing.
+  const length = req.duration === 'custom' && req.months ? `${req.months} months` : req.duration
+  return <p className={className}>{req.planName} {length && <span className="text-slate-400">({length})</span>}</p>
 }
 
 const METHOD_LABEL: Record<string, string> = {

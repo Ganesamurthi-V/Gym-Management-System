@@ -95,6 +95,12 @@ describe('getGymAccessToken', () => {
     expect(row.lease).toBeNull()
   })
 
+  it('treats a token that no longer decrypts (key changed) as not connected', async () => {
+    const { store } = memoryStore(30 * DAY)
+    await expect(getGymAccessToken(GYM, { store, key: randomBytes(32), now: () => NOW }))
+      .rejects.toBeInstanceOf(RazorpayNotConnectedError)
+  })
+
   it('refuses a gym that is not connected', async () => {
     const { row, store } = memoryStore(30 * DAY)
     row.status = 'revoked'

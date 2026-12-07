@@ -4,7 +4,7 @@ This guide takes you from a fresh clone to a deployment of your own. Local devel
 needs steps 1 to 4.
 
 GymFlow was written for one deployment (`thegymflow.in`). It is not a configurable product. So some
-values live in the code instead of in environment variables. [Step 10](#10-things-that-are-specific-to-thegymflowin)
+values live in the code instead of in environment variables. [Step 11](#11-things-that-are-specific-to-thegymflowin)
 lists them. Read it before you go live.
 
 > This guide was written from the code. A full install on an empty Supabase project has not been
@@ -21,9 +21,10 @@ lists them. Read it before you go live.
 6. [Optional: email with Resend](#6-optional-email-with-resend)
 7. [Optional: WhatsApp](#7-optional-whatsapp)
 8. [Schedule the daily jobs](#8-schedule-the-daily-jobs)
-9. [Optional: admin panel, mobile app and marketing site](#9-optional-admin-panel-mobile-app-and-marketing-site)
-10. [Things that are specific to thegymflow.in](#10-things-that-are-specific-to-thegymflowin)
-11. [Troubleshooting](#11-troubleshooting)
+9. [Optional: online payments with Razorpay](#9-optional-online-payments-with-razorpay)
+10. [Optional: admin panel, mobile app and marketing site](#10-optional-admin-panel-mobile-app-and-marketing-site)
+11. [Things that are specific to thegymflow.in](#11-things-that-are-specific-to-thegymflowin)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -35,7 +36,7 @@ lists them. Read it before you go live.
 | A Supabase project | Yes | The free tier works. Pick a region near your users |
 | A host for Next.js 15 | For production only | Vercel works out of the box. The hosted version uses AWS (see [step 5](#5-deploy-to-production)) |
 | Upstash Redis | Recommended | Cache and rate limiting. The app runs without it |
-| Resend, Meta WhatsApp, QStash, Google Maps, Sentry, Firebase, Groq | Optional | Each one switches on one feature. See the table in the [README](README.md#which-services-do-i-need) |
+| Resend, Meta WhatsApp, QStash, Razorpay, Google Maps, Sentry, Firebase, Groq | Optional | Each one switches on one feature. See the table in the [README](README.md#which-services-do-i-need) |
 
 ---
 
@@ -288,7 +289,54 @@ Pick one way to run them:
 
 ---
 
-## 9. Optional: admin panel, mobile app and marketing site
+## 9. Optional: online payments with Razorpay
+
+"Connect with Razorpay" lets members pay a renewal or a pending due from the member app. The money
+goes to the gym's own Razorpay account: each gym owner connects their account through Razorpay OAuth,
+and orders are created on that account. The feature is off (its routes return 404 and no UI shows)
+until all four secrets below are set.
+
+1. Create a Razorpay Technology Partner OAuth app. Register the redirect URIs
+   `https://<your-app>/api/owner/razorpay/callback` and, for local work,
+   `http://localhost:3004/api/owner/razorpay/callback`.
+2. Set the app's webhook URL to `https://<your-app>/api/webhooks/razorpay`. Its secret goes in
+   `RAZORPAY_WEBHOOK_SECRET`.
+3. Set the variables (`.env.example` explains each one):
+
+   | Variable | Value |
+   |----------|-------|
+   | `RAZORPAY_CLIENT_ID`, `RAZORPAY_CLIENT_SECRET` | From the OAuth app |
+   | `RAZORPAY_WEBHOOK_SECRET` | The webhook secret from step 2 |
+   | `RAZORPAY_TOKEN_ENC_KEY` | 32 random bytes, base64. Encrypts the stored OAuth tokens. Changing it disconnects every gym |
+   | `RAZORPAY_MODE` | `test` or `live`. Anything other than `test` means live |
+   | `RAZORPAY_PILOT_GYM_IDS` | Optional comma-separated gym ids. Empty means every gym |
+
+   Upstash Redis is also needed: the connect step keeps its OAuth `state` there.
+4. On a database created before this feature, run these migrations in the Supabase SQL Editor, in
+   this order. A fresh install already has them in `supabase-schema.sql`.
+
+   | Migration | When |
+   |-----------|------|
+   | `20261203100000_razorpay_member_payments.sql` | Before the deploy |
+   | `20261203120000_lock_manual_renewal_dates.sql` | Before or together with the deploy |
+   | `20261205100000_razorpay_idempotent_checkout.sql` | Before the deploy |
+   | `20261206100000_custom_length_plans.sql` | Any time (custom plan lengths of 1 to 24 months) |
+
+5. The owner connects on **Account → Connect with Razorpay**, and can disconnect there. Online
+   payments are recorded without an approval step and are listed on the owner's Renewals page under
+   "Online payments".
+
+A payment is normally applied within seconds, by the webhook or by the member app's verify call. The
+daily `/api/cron/whatsapp` job ([step 8](#8-schedule-the-daily-jobs)) also asks Razorpay about open
+orders, so a missed webhook delays a payment by a day at most.
+
+The hosted version sets the four secrets as SST secrets (`infra/set-secrets.sh`) and passes
+`RAZORPAY_MODE` and `RAZORPAY_PILOT_GYM_IDS` as plain environment values at deploy time
+(`infra/sst.config.ts`).
+
+---
+
+## 10. Optional: admin panel, mobile app and marketing site
 
 **Admin panel.** `gymflow-admin/` is a separate Next.js app for the platform operator: approving
 subscription payments, the support inbox and logs. See [gymflow-admin/README.md](gymflow-admin/README.md).
@@ -308,7 +356,7 @@ after the schema has run. The full push setup is in
 
 ---
 
-## 10. Things that are specific to thegymflow.in
+## 11. Things that are specific to thegymflow.in
 
 These values are in the code, not in environment variables. Search for `thegymflow.in` to find them
 all (`git grep -n "thegymflow\.in"`).
@@ -339,6 +387,14 @@ thegymflow.in. It only runs when the page is served from `thegymflow.in`, so a f
 it. Still, replace the ID (and the hostname check) with your own. Microsoft Clarity is set by
 `VITE_CLARITY_PROJECT_ID`.
 
+**Analytics in the app**
+
+The owner console and the member app load Microsoft Clarity session recording in production builds.
+Its project ID is hard-coded in `components/analytics/ClarityScript.tsx` and belongs to thegymflow.in.
+Replace it with your own, or remove `<ClarityScript>` from `app/owner/layout.tsx` and
+`app/m/layout.tsx`. The script masks all page text before Clarity loads, and its hosts are allowed in
+the CSP in `next.config.mjs`.
+
 **Branding**
 
 The name "GymFlow", the logo and the files in `public/` and `landing-page/public/` identify the
@@ -346,7 +402,7 @@ original project. The license covers the code. Please use your own name and logo
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Likely cause and fix |
 |---|---|

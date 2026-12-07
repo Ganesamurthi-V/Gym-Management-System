@@ -1513,6 +1513,478 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
     ],
   },
   {
+    slug: 'gym-online-payments-razorpay-guide',
+    title: 'Accept Gym Fees Online with Razorpay: Set-up Guide',
+    description: 'How a gym can collect membership renewals and pending dues online with Razorpay in GymFlow: connect your account, what members see, where the money goes and what to check.',
+    h1: 'Collect gym fees online with Razorpay: how it works in GymFlow',
+    eyebrow: 'Guide',
+    intro: 'Chasing members for a UPI screenshot is slow for them and for you. With Razorpay connected, a member renews a plan or clears a pending due from the member app, pays on Razorpay\'s own checkout, and the membership updates by itself. This guide covers how to connect, what happens on each payment and what to check before you switch it on.',
+    breadcrumb: 'Online payments guide',
+    cardTitle: 'Online payments with Razorpay',
+    cardText: 'Connect Razorpay, let members pay renewals and dues in the app, and see where the money goes.',
+    icon: 'rupee',
+    group: 'Guides',
+    topLevel: true,
+    related: ['fees-and-dues', 'member-app', 'gym-membership-renewal-reminders'],
+    sections: [
+      {
+        heading: 'What changes for you and your members',
+        blocks: [
+          { type: 'p', text: 'Until now a member renewing from the [member app](/member-app) paid you by UPI and sent proof, and you approved the request. With Razorpay connected, there is a second way: **pay online**. The member picks a plan or a pending due, pays on Razorpay\'s checkout, and GymFlow records the payment and updates the membership. The manual UPI route stays, so members who prefer it can still use it.' },
+        ],
+      },
+      {
+        heading: 'How to connect your Razorpay account',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Open Account** in the owner console and find the **Online payments** section.',
+              '**Tap Connect with Razorpay.** You are taken to Razorpay to sign in and allow GymFlow to take payments for your account. GymFlow never asks for your Razorpay password or API keys.',
+              '**Return to GymFlow.** The section shows your account as connected, and online payment starts showing for your members.',
+              '**To stop,** tap disconnect in the same section. GymFlow revokes its access at Razorpay and removes the link.',
+            ],
+          },
+          { type: 'note', text: 'You need a Razorpay account of your own. Razorpay decides what it needs from you to activate payments, so finish its set-up first.' },
+        ],
+      },
+      {
+        heading: 'What members can pay for',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Plan renewals:** the member picks a plan in the app and pays. The new membership is created when the payment is confirmed.',
+              '**Pending dues:** the member pays the amount they owe, and the due is reduced.',
+            ],
+          },
+          { type: 'p', text: 'The amount always comes from your plan price or the due on record, never from the member\'s phone, so it cannot be changed at checkout. The payment options shown are the ones Razorpay Checkout offers for your account.' },
+        ],
+      },
+      {
+        heading: 'Where the money goes',
+        blocks: [
+          { type: 'p', text: 'Payments go to **your own Razorpay account** and are settled to you by Razorpay on its schedule. Razorpay charges its fee to your gym. Check the current rate in your Razorpay dashboard, because GymFlow does not set it.' },
+        ],
+      },
+      {
+        heading: 'What happens after a member pays',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Razorpay confirms the payment** to GymFlow. The confirmation is checked for authenticity before anything is changed.',
+              '**The membership or due is updated** straight away, once per payment. A repeated confirmation does not renew twice.',
+              '**The member gets the usual renewal message** on WhatsApp, and the pending expiry reminders for that plan stop. See [WhatsApp automation](/gym-whatsapp-automation-guide).',
+              '**You see it** under **Online payments** on the Renewals page. There is nothing to approve.',
+            ],
+          },
+          { type: 'p', text: 'If a confirmation is delayed, GymFlow checks open payments with Razorpay once a day. A payment that cannot be matched cleanly, such as a second payment for the same renewal, is held for you to review instead of being applied twice.' },
+        ],
+      },
+      {
+        heading: 'Refunds and disputes',
+        blocks: [
+          { type: 'p', text: 'GymFlow records refunds and disputes but does **not** reverse the membership for you. Refund the member from your Razorpay dashboard, then change the membership in GymFlow if you need to.' },
+        ],
+      },
+      {
+        heading: 'How it is kept safe',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'Card and UPI details are entered on Razorpay\'s checkout. GymFlow does not see or store them.',
+              'Payment confirmations are signature-checked before they are trusted.',
+              'The access GymFlow holds for your account is stored encrypted.',
+              'The server confirms every payment with Razorpay itself, so a member cannot mark a payment as paid from their phone.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'A checklist before you switch it on',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Activate your Razorpay account** and confirm you can receive settlements.',
+              '**Check your plan prices** in GymFlow, since members pay exactly those.',
+              '**Connect from Account** and look for the connected status.',
+              '**Try one small renewal yourself** from a test member before you tell everyone.',
+              '**Tell members** that they can now pay in the app, and that the UPI route still works.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Does GymFlow take a cut of each payment?' },
+          { type: 'p', text: 'GymFlow does not add a charge in the payment flow. Razorpay charges its own fee to your gym. See [pricing](/pricing) for GymFlow\'s plans.' },
+          { type: 'h3', text: 'Do I have to approve each online payment?' },
+          { type: 'p', text: 'No. Online payments are applied automatically once Razorpay confirms them. Only the manual UPI requests wait for your approval.' },
+          { type: 'h3', text: 'Can members still pay by UPI and send proof?' },
+          { type: 'p', text: 'Yes. Online payment is an addition, not a replacement.' },
+          { type: 'h3', text: 'What if I disconnect Razorpay?' },
+          { type: 'p', text: 'Online payment stops showing for your members and the manual UPI route remains. Your past payments stay on record.' },
+        ],
+      },
+      {
+        heading: 'Who it is for',
+        blocks: [
+          { type: 'p', text: 'Gyms that already have a Razorpay account, or are happy to open one, and want renewals and dues to arrive without screenshots and follow-up calls. See [fees and dues](/fees-and-dues) for how pending amounts are tracked.' },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'ai-assistant',
+    title: 'Ask Claude or ChatGPT About Your Gym: GymFlow AI Connector',
+    description: 'Connect your GymFlow account to Claude or ChatGPT and ask who is expiring, what is owed and who checked in today. Changes happen only after you confirm. Free during launch.',
+    h1: 'Ask Claude or ChatGPT about your gym',
+    eyebrow: 'AI connector',
+    intro: 'Connect GymFlow to Claude or ChatGPT and ask in plain words: who is expiring this week, how much is owed, who came today. The assistant reads your own gym\'s data and answers. If you ask it to act, it prepares the action and waits for you to say yes.',
+    breadcrumb: 'AI connector',
+    cardTitle: 'Ask Claude or ChatGPT about your gym',
+    cardText: 'Connect GymFlow to Claude or ChatGPT, ask about expiries, dues and check-ins, and confirm any action yourself.',
+    icon: 'message',
+    group: 'Guides',
+    topLevel: true,
+    related: ['members', 'fees-and-dues', 'attendance'],
+    sections: [
+      {
+        heading: 'What you can ask',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Who is expiring this week?** The members whose plan ends soon, soonest first, with their pending dues.',
+              '**How much is owed in total?** The total pending dues, and who owes the most.',
+              '**Who checked in today?** Today\'s check-ins, or one member\'s recent visits.',
+              '**How much did we collect this month?** Money collected, split by memberships, dues and inventory, and by cash, UPI and card.',
+              '**Who has the best streak?** The most consistent members on your leaderboard.',
+              '**Tell me about one member.** Their plan, dates, dues and recent visits.',
+            ],
+          },
+          { type: 'p', text: 'Amounts are in rupees and dates follow Indian time, the same as in GymFlow.' },
+        ],
+      },
+      {
+        heading: 'What it can do for you, after you confirm',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              '**Send a WhatsApp payment reminder** to one member who has a pending amount.',
+              '**Record a check-in or check-out** for one member, like the front-desk screen.',
+              '**Mark a due as paid**, in full or in part, for one member.',
+            ],
+          },
+          { type: 'p', text: 'Nothing happens on the first request. The assistant shows you what it is about to do, for example "send a reminder for the pending amount to this member". It goes ahead only after you clearly say yes, and a preview works once and expires after 10 minutes.' },
+        ],
+      },
+      {
+        heading: 'Your data and your control',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'You sign in with your own GymFlow login and approve the connection yourself. You can disconnect at any time.',
+              'It sees only your gym. Member accounts cannot use it.',
+              'Phone numbers and email addresses are not shared with the assistant.',
+              'It cannot delete anything, issue refunds or change your settings.',
+              'It is off until you switch it on for your gym, and you can switch it off again.',
+              'Every request is logged against your gym.',
+            ],
+          },
+          { type: 'note', text: 'Anything you type into Claude or ChatGPT, and the answers GymFlow returns to it, is handled under that app\'s own privacy terms. Ask about what you are comfortable sharing there.' },
+        ],
+      },
+      {
+        heading: 'How to connect',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              '**Switch it on in GymFlow.** Open the account menu at the top right, tap **Integrations**, find the card **AI assistant (Claude / ChatGPT)** and switch it on.',
+              '**Add a custom connector.** In Claude, open the connectors settings and add a custom connector. In ChatGPT, add a custom connector in its settings. Use this address: **https://app.thegymflow.in/api/mcp**',
+              '**Sign in to GymFlow** when the page opens, using the same login you use for your gym.',
+              '**Approve.** Check the app name, tap approve, and you are back in the chat. Try "who is expiring this week?"',
+            ],
+          },
+          { type: 'note', text: 'Works with Claude, including the free plan. ChatGPT needs a Business or Enterprise plan.' },
+        ],
+      },
+      {
+        heading: 'Cost',
+        blocks: [
+          { type: 'p', text: 'The AI connector is free during launch. Your Claude or ChatGPT plan is separate and is billed by them.' },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Can it message my members on its own?' },
+          { type: 'p', text: 'No. It can only prepare a reminder. The message is sent after you confirm it in the chat, and only to the one member shown.' },
+          { type: 'h3', text: 'What if my subscription ends?' },
+          { type: 'p', text: 'The connector stops working until you renew, the same as the rest of GymFlow.' },
+          { type: 'h3', text: 'Can I stop it?' },
+          { type: 'p', text: 'Yes. Switch it off in the same card under Integrations and every request is refused straight away. You can also remove the connector in Claude or ChatGPT.' },
+        ],
+      },
+      {
+        heading: 'Who it is for',
+        blocks: [
+          { type: 'p', text: 'Owners who already use Claude or ChatGPT and would rather ask a question than open several screens. For the same numbers inside GymFlow, see [fees and dues](/fees-and-dues) and [attendance](/attendance).' },
+          { type: 'p', text: 'Want every step, example questions and what to do if something goes wrong? Read the [full step-by-step guide](/ai-assistant-guide).' },
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'ai-assistant-guide',
+    title: 'How to Use the GymFlow AI Assistant: Step-by-Step Guide for Gym Owners',
+    description: 'Connect GymFlow to Claude or ChatGPT step by step, see what to ask, how the confirm step works, what it never does, and what to do if something goes wrong.',
+    h1: 'How to use the GymFlow AI assistant: a step-by-step guide',
+    eyebrow: 'Guide',
+    intro: 'This is the full manual for connecting GymFlow to Claude or ChatGPT. It covers switching it on, connecting, the questions that work well, how reminders and other actions are confirmed, and what to do if something does not work. For a short summary, see the [AI assistant overview](/ai-assistant).',
+    breadcrumb: 'AI assistant guide',
+    cardTitle: 'How to use the GymFlow AI assistant',
+    cardText: 'Switch it on, connect Claude or ChatGPT, ask your first question and confirm actions yourself.',
+    icon: 'message',
+    group: 'Guides',
+    topLevel: true,
+    related: ['members', 'fees-and-dues', 'attendance'],
+    sections: [
+      {
+        heading: 'Before you start',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'A GymFlow account with an active plan.',
+              'A Claude account. Any Claude plan works, including the free one, which allows one custom connector.',
+              'Or a ChatGPT plan that supports custom connectors. That means Business or Enterprise.',
+            ],
+          },
+          { type: 'p', text: 'The AI assistant is free during launch. Your Claude or ChatGPT plan is separate and is billed by them. It is off until you switch it on in GymFlow.' },
+        ],
+      },
+      {
+        heading: 'Step 1: switch it on in GymFlow',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              'Open GymFlow and tap your picture at the top right to open the account menu.',
+              'Tap **Integrations**.',
+              'Find the card **AI assistant (Claude / ChatGPT)** and turn the switch on. The card then says it is on.',
+              'Under **How to connect**, tap **Copy** next to the connector address. The address is **https://app.thegymflow.in/api/mcp**.',
+            ],
+          },
+          { type: 'p', text: 'The UPI QR and online payments cards are on the same Integrations page.' },
+        ],
+      },
+      {
+        heading: 'Step 2: connect Claude',
+        blocks: [
+          {
+            type: 'ol',
+            items: [
+              'Open Claude and go to **Settings**, then **Connectors**.',
+              'Choose **Add custom connector**.',
+              'Type the name **GymFlow** and paste the address you copied.',
+              'Tap **Connect**. A GymFlow sign-in page opens.',
+              'Sign in with the same login you use for your gym.',
+              'Check the app name on the approval page, then tap **Approve**. You are taken back to Claude.',
+              'Start a new chat and turn the GymFlow connector on for that chat.',
+            ],
+          },
+          { type: 'h3', text: 'Step 2 for ChatGPT' },
+          { type: 'p', text: 'ChatGPT needs a plan that allows custom connectors: Business or Enterprise. Add a new connector in its settings with the same address, sign in to GymFlow, check the app name and approve.' },
+          { type: 'note', text: 'Screen names in Claude and ChatGPT can change. If a button has moved, look for "connectors" or "apps" in the settings.' },
+        ],
+      },
+      {
+        heading: 'Step 3: ask your first question',
+        blocks: [
+          { type: 'p', text: 'Type it the way you would say it to a person. Some to start with:' },
+          {
+            type: 'ul',
+            items: [
+              'Who is expiring this week?',
+              'How much money is pending in total?',
+              'Who checked in today?',
+              'How much did we collect this month?',
+              'Show me the details of GF0012.',
+              'Who has the best streak?',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'What to ask',
+        blocks: [
+          { type: 'p', text: 'These are examples. You do not need exact words. Amounts are in rupees and dates follow Indian time.' },
+          { type: 'h3', text: 'Morning check' },
+          {
+            type: 'ul',
+            items: [
+              'Give me a summary of my gym. You get active, expiring and expired members, total pending dues, today\'s check-ins and what was collected today and this month.',
+              'Who is expiring in the next 7 days? You can ask for up to 60 days ahead.',
+              'Who checked in today? You can also give a date, for example 12 December.',
+            ],
+          },
+          { type: 'h3', text: 'Following up on money' },
+          {
+            type: 'ul',
+            items: [
+              'Who owes me money? The biggest amounts come first, with the total. It shows up to 50 members at a time.',
+              'Who owes more than 1000 rupees?',
+              'Send a payment reminder to GF0012. The assistant shows you what it will send and waits for your yes. See the next section.',
+            ],
+          },
+          { type: 'h3', text: 'Renewals' },
+          {
+            type: 'ul',
+            items: [
+              'Who is expiring this week, and what do they owe?',
+              'Whose plan ended in the last 2 weeks and has not renewed? You can look back up to 30 days.',
+              'Find a member called Ravi. It searches by part of a name or by member ID, and can filter by active, expiring or expired.',
+            ],
+          },
+          { type: 'h3', text: 'Attendance and streaks' },
+          {
+            type: 'ul',
+            items: [
+              'Show GF0012\'s visits over the last month. You get that member\'s recent days.',
+              'Who came most this week? The boards are the last 7 days, the last 30 days, current streak and all-time points. It shows up to 20 names.',
+            ],
+          },
+          { type: 'h3', text: 'Revenue' },
+          {
+            type: 'ul',
+            items: [
+              'How much did we collect today, this month, last month, in the last 30 days or this year? These are the periods it understands.',
+              'How much of it was cash, UPI and card? The answer is split by memberships, dues and inventory, and by payment mode.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'Doing things: the confirm step',
+        blocks: [
+          { type: 'p', text: 'The assistant never acts on your first request. It prepares the action as a preview and shows it to you. Only after you say yes does it go ahead.' },
+          {
+            type: 'ul',
+            items: [
+              'Each preview works once and expires after 10 minutes. After that, ask again to get a new one.',
+              'It works on one member at a time.',
+              '**Send a WhatsApp payment reminder** to a member who has a pending amount.',
+              '**Record a check-in or check-out** for a member, like the front-desk screen.',
+              '**Record a due payment received.** Use whole rupees only, no paise. If you do not give an amount, it uses the full pending amount.',
+            ],
+          },
+          { type: 'h3', text: 'Example' },
+          {
+            type: 'ul',
+            items: [
+              '**You:** Send a payment reminder to GF0012.',
+              '**Assistant:** Here is the preview. Member: the name of GF0012. Pending amount: the amount in rupees. Message: the payment due reminder on WhatsApp. Nothing has been sent yet. Shall I send it?',
+              '**You:** Yes, send it.',
+              '**Assistant:** Payment reminder sent.',
+            ],
+          },
+          { type: 'h3', text: 'Reminder limits' },
+          {
+            type: 'ul',
+            items: [
+              'No more than 20 reminders in one hour from the assistant.',
+              'The same member cannot be reminded twice within 24 hours.',
+              'Reminders also follow your gym\'s WhatsApp settings and WhatsApp\'s daily limit on new recipients. If the assistant says WhatsApp has reached its daily limit, the reminder was not sent. Try again tomorrow.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'What it never does',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'It never deletes anything, gives refunds or changes your settings.',
+              'It is never sent member phone numbers, email addresses, addresses, photos or notes.',
+              'It cannot see any other gym. Only your own gym\'s data is available.',
+              'Your members cannot use it. Member accounts are refused.',
+            ],
+          },
+        ],
+      },
+      {
+        heading: 'Your privacy and control',
+        blocks: [
+          {
+            type: 'ul',
+            items: [
+              'You sign in and approve the connection yourself.',
+              '**Recent activity** on the Integrations page shows the last 20 requests, five at a time. Each shows what was asked for, OK or Failed, and the time in Indian time. The questions you typed and the answers are not stored by GymFlow.',
+              'Switch the card off at any time. Every request is then refused straight away.',
+              'You can also remove the connector in Claude or ChatGPT.',
+              'The sign-in the assistant holds expires after about an hour, so it may ask you to sign in again.',
+              'What you type into Claude or ChatGPT, and the answers GymFlow sends back to it, falls under that app\'s own privacy terms.',
+            ],
+          },
+          { type: 'p', text: 'GymFlow\'s side is described in the [privacy policy](/privacy#ai-connector).' },
+        ],
+      },
+      {
+        heading: 'If something goes wrong',
+        blocks: [
+          { type: 'h3', text: 'It says the AI connector is switched off' },
+          { type: 'p', text: 'Turn the switch on under Integrations, in the AI assistant card.' },
+          { type: 'h3', text: 'It says your subscription has ended' },
+          { type: 'p', text: 'Renew your plan. The assistant works again once your plan is active.' },
+          { type: 'h3', text: 'It says the gym account has been disabled' },
+          { type: 'p', text: 'Contact GymFlow support.' },
+          { type: 'h3', text: 'The sign-in page says the app is not on the list of apps GymFlow can connect to' },
+          { type: 'p', text: 'GymFlow accepts only Claude and ChatGPT. Make sure you started the connection from one of those two apps.' },
+          { type: 'h3', text: 'The connector keeps asking you to sign in' },
+          { type: 'p', text: 'Remove the GymFlow connector in Claude or ChatGPT and add it again with the same address.' },
+          { type: 'h3', text: 'The page says the request may have expired' },
+          { type: 'p', text: 'Start the connection again from Claude or ChatGPT.' },
+          { type: 'h3', text: 'It says this member has no pending amount' },
+          { type: 'p', text: 'There is nothing to remind them about. If you expected a balance, check the member in GymFlow.' },
+          { type: 'h3', text: 'It says this member was already sent a reminder in the last 24 hours' },
+          { type: 'p', text: 'Wait until the next day, or contact the member yourself.' },
+          { type: 'h3', text: 'It says you have sent many reminders in the last hour' },
+          { type: 'p', text: 'Wait a while and ask again.' },
+          { type: 'h3', text: 'It says WhatsApp messaging is not available for this gym' },
+          { type: 'p', text: 'WhatsApp is switched off for your gym, so no reminder can be sent.' },
+          { type: 'h3', text: 'It says the preview expired or was already used' },
+          { type: 'p', text: 'Ask for the action again to get a new preview, then confirm it.' },
+          { type: 'h3', text: 'It says the pending amount changed, or the member\'s attendance changed' },
+          { type: 'p', text: 'Nothing was done. Ask again to get a new preview that matches the latest numbers.' },
+        ],
+      },
+      {
+        heading: 'Common questions',
+        blocks: [
+          { type: 'h3', text: 'Can it message members on its own?' },
+          { type: 'p', text: 'No. It can only prepare a reminder. The message is sent after you confirm, and only to the one member shown.' },
+          { type: 'h3', text: 'Does it cost extra?' },
+          { type: 'p', text: 'The AI assistant is free during launch. Your Claude or ChatGPT plan is billed by them.' },
+          { type: 'h3', text: 'Can my staff use it?' },
+          { type: 'p', text: 'It works with the gym owner\'s GymFlow login. GymFlow has no separate staff accounts.' },
+          { type: 'h3', text: 'Does Claude or ChatGPT learn from my members\' data?' },
+          { type: 'p', text: 'We cannot speak for them. What you share in a chat is handled under their own terms, so read those, and ask only about what you are comfortable sharing. See [what GymFlow shares](/privacy#ai-connector).' },
+          { type: 'h3', text: 'Can I use both Claude and ChatGPT?' },
+          { type: 'p', text: 'Yes, if your plans allow it. Each one is connected separately, with the same address.' },
+        ],
+      },
+    ],
+  },
+  {
     slug: 'gym-membership-renewal-reminders',
     title: 'Automated WhatsApp Gym Renewal Reminders: When to Send',
     description: 'How to get gym members to renew on time: track expiry dates, a reminder timeline, what to say, handling dues, and how GymFlow automates the repeating part.',

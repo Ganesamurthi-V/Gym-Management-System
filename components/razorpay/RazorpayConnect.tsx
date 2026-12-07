@@ -14,6 +14,7 @@ const REASON_COPY: Record<string, string> = {
   in_use: 'This Razorpay account is already connected to another gym on GymFlow.',
   exchange: 'Razorpay did not finish the connection. Please try again in a minute.',
   not_available: 'Online payments are not available for your gym yet.',
+  rate_limited: 'Too many tries. Please wait a few minutes and try again.',
 }
 
 type Banner = { ok: boolean; text: string } | null

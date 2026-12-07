@@ -105,7 +105,9 @@ export const POST = withAuth('RENEWAL_REQUEST_APPROVE', async (req: NextRequest,
 
   await runAfterApproval({
     kind: 'renewal', db: supabase, gymId: gym.id, gymName: gym.name ?? '', memberId: request.member_id,
-    pushRef: `${id}-approved`, log, plan: request.duration as string, endDate, previousEndDate,
+    pushRef: `${id}-approved`, log, endDate, previousEndDate,
+    // A custom-length plan is shown by the owner's own name, not the word "custom".
+    plan: (request.duration === 'custom' ? request.plan_name : request.duration) as string,
   })
 
   return apiSuccess({ membershipId, startDate, endDate })

@@ -76,6 +76,7 @@ describe('withAuth locks out expired and deactivated gyms for every method', () 
 const API_DIR = join(process.cwd(), 'app', 'api')
 const EXEMPT_PREFIXES = [
   'activate/', 'auth/', 'cron/', 'health/', 'member/', 'graph/', 'sentry/', 'webhook/', 'whatsapp/webhook/',
+  'mcp/', // bearer-token AI connector; authenticateMcpRequest rejects disabled and lapsed gyms (lib/mcp/auth.ts)
   'devices/punches/', // ADMS receiver authenticates by bearer secret, no user
   'devices/commands/', // same receiver, same bearer secret
   'whatsapp/queue/', // QStash / Meta / Vercel cron callers authenticate by secret or signature

@@ -55,6 +55,8 @@ export interface TicketDraftInput {
   rating: number | null
   ownerName: string | null
   gymName: string | null
+  /** Ticket id groups draft and regenerate turns in one AI session. */
+  conversationId: string
 }
 
 export type TicketDraftResult =
@@ -133,6 +135,7 @@ export async function draftTicketReply(input: TicketDraftInput): Promise<TicketD
   const models = (process.env.AI_MODELS ?? DEFAULT_MODELS).split(',').map(s => s.trim()).filter(Boolean)
   const deadline = Date.now() + DEADLINE_MS
   let sawBudgetOnly = true
+  const traceId = crypto.randomUUID()
 
   for (const model of models) {
     if (Date.now() > deadline - 2_000) break
@@ -141,7 +144,13 @@ export async function draftTicketReply(input: TicketDraftInput): Promise<TicketD
 
     let withReasoning = true
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await callModel(model, prompt.messages, withReasoning, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()))
+      const res = await callModel(
+        model,
+        prompt.messages,
+        withReasoning,
+        Math.min(CALL_TIMEOUT_MS, deadline - Date.now()),
+        { sessionId: input.conversationId, traceId, spanName: 'support_ticket_reply_draft' },
+      )
       if (res.kind === 'ok') {
         await settleTokens(model, reserved, res.usedTokens)
         const parsed = parseTicketDraft(res.text)

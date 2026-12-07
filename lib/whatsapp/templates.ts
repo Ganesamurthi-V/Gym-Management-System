@@ -62,6 +62,7 @@ function planLabel(plan?: string): string {
     monthly: 'Monthly',
     quarterly: 'Quarterly (3 months)',
     annual: 'Annual (12 months)',
+    custom: 'Custom plan',
   }
   return map[plan.toLowerCase()] ?? plan
 }

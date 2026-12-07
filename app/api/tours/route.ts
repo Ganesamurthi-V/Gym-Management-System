@@ -6,6 +6,7 @@ import {
   isTourStatus,
   readTourProgress,
   sanitizeTourProgress,
+  sanitizeChapterList,
   MAX_TOUR_STEP_INDEX,
   type TourProgress,
 } from '@/lib/tours/progress'
@@ -54,7 +55,7 @@ export const GET = withAuth('TOURS_GET', async (_req: NextRequest, { supabase, g
 /**
  * POST → save progress.
  *
- * Body: `{ status, chapterId?, stepIndex? }`
+ * Body: `{ status, chapterId?, stepIndex?, seen?, perPage? }`
  *   status    'in_progress' while walking through, 'completed' on finish,
  *             'dismissed' when the owner closes it, 'not_started' to reset for a
  *             replay.
@@ -146,6 +147,9 @@ export const POST = withAuth(
           ? null
           : (previous.startedAt ?? now),
       updatedAt: now,
+      // Only ever added to: a later write must not make a page explain itself again.
+      perPage: previous.perPage || payload.perPage === true,
+      seen: sanitizeChapterList([...previous.seen, ...sanitizeChapterList(payload.seen)]),
     }
 
     const { error: writeError } = await supabase

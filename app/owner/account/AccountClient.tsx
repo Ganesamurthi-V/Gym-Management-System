@@ -1,5 +1,6 @@
 'use client'
 
+import { tourAttr } from '@/lib/tours/anchors'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -402,7 +403,7 @@ export function AccountClient({
           <ChevronLeft className="w-5 h-5" />
         </button>
         <div>
-          <h1 className="text-xl md:text-2xl font-bold text-slate-900">Account Settings</h1>
+          <h1 className="text-xl md:text-2xl font-bold text-slate-900" {...tourAttr('accountHeader')}>Account Settings</h1>
           <p className="text-sm text-slate-400 mt-0.5">Manage your gym profile and account</p>
         </div>
       </div>

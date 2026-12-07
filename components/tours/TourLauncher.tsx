@@ -1,14 +1,15 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 
 import 'driver.js/dist/driver.css'
 import './driver-theme.css'
 
 import { api } from '@/lib/api/client'
-import { sanitizeTourProgress, shouldAutoStartTour } from '@/lib/tours/progress'
-import { subscribeTourRestart } from '@/lib/tours/tour-state'
+import { pageChapterToShow } from '@/lib/tours/definitions'
+import { sanitizeTourProgress, shouldAutoStartTour, type TourProgress } from '@/lib/tours/progress'
+import { isTourActive, subscribeTourRestart } from '@/lib/tours/tour-state'
 import { useOwnerTour } from '@/lib/tours/useOwnerTour'
 
 /**
@@ -18,17 +19,17 @@ import { useOwnerTour } from '@/lib/tours/useOwnerTour'
  *
  * WHEN IT STARTS BY ITSELF
  * ------------------------
- * Once, when the owner first opens the app after onboarding: onboarding sends them to
+ * A new owner gets a short tour (dashboard, account, integrations). After that, each other page
+ * shows its own guide the first time the owner opens it. The short tour starts once, when the owner first opens the app after onboarding: onboarding sends them to
  * `/owner/dashboard?tour=welcome`, which starts it. As a fallback, a brand-new gym (created in
- * the last day) that never started the tour starts it on the first dashboard visit. After that
- * it never appears unasked: not after it was finished, closed or left halfway, and not for an
- * owner who has been using the app for a while. The account menu's "Take the tour again" is
- * how anyone gets it back.
+ * the last day) that never started the tour starts it on the first dashboard visit. Owners who
+ * never got the short tour (everyone from before it) are never prompted unasked. The account
+ * menu's "Take the tour again" shows every page.
  *
  * Mounted once inside `ShellGuard`, so it survives every `/owner/*` navigation
  * and the tour it owns can span pages without restarting.
  *
- * WHY IT ONLY EVER TRIGGERS ON THE DASHBOARD
+ * WHY THE FIRST-LOGIN TOUR ONLY TRIGGERS ON THE DASHBOARD
  * ------------------------------------------
  * The dashboard is where an owner lands after setup and where they start their
  * day. Auto-starting anywhere else would mean an owner who abandoned the tour on
@@ -64,13 +65,20 @@ const RESUME_DELAY_MS = 400
  */
 let decidedThisPageLoad = false
 
+/** Saved progress, read once per page load and updated locally as page guides are shown. */
+let progressRead: Promise<TourProgress> | null = null
+function readProgress(): Promise<TourProgress> {
+  progressRead ??= api.get<{ data: unknown }>('/api/tours').then(r => sanitizeTourProgress(r?.data))
+  return progressRead
+}
+
 export default function TourLauncher({ gymCreatedAt }: { gymCreatedAt?: string | null }) {
   const pathname = usePathname()
   const router = useRouter()
 
   // Background polling stands down during a tour (see lib/tours/tour-state.ts),
   // so refresh once it ends to pick up anything missed.
-  const { startTour } = useOwnerTour({ onEnd: () => router.refresh() })
+  const { startTour, closePageGuideIfLeft } = useOwnerTour({ onEnd: () => router.refresh() })
 
   // "Take the tour again" from the account menu. Clickable on any owner page,
   // including the dashboard itself — where a router push would not change the
@@ -83,6 +91,30 @@ export default function TourLauncher({ gymCreatedAt }: { gymCreatedAt?: string |
       }),
     [startTour],
   )
+
+  // A page explains itself the first time a new owner opens it.
+  useEffect(() => {
+    closePageGuideIfLeft(pathname)
+    if (pathname === TOUR_HOME || isTourActive()) return
+    void (async () => {
+      try {
+        const progress = await readProgress()
+        const pageId = pageChapterToShow(progress, pathname)
+        // Re-checked after the await: the owner may have moved on, or a tour may have started.
+        if (!pageId || isTourActive() || window.location.pathname !== pathname) return
+        progress.seen.push(pageId)
+        void startTour({ mode: 'page', pageId, delayMs: RESUME_DELAY_MS })
+      } catch {
+        progressRead = null
+      }
+    })()
+  }, [pathname, startTour, closePageGuideIfLeft])
+
+  const startIntro = useCallback(() => {
+    // Remember locally too, so pages opened right after this explain themselves.
+    void readProgress().then(p => { p.perPage = true }).catch(() => { progressRead = null })
+    void startTour({ mode: 'intro', delayMs: WELCOME_DELAY_MS })
+  }, [startTour])
 
   useEffect(() => {
     if (pathname !== TOUR_HOME || decidedThisPageLoad) return
@@ -103,13 +135,14 @@ export default function TourLauncher({ gymCreatedAt }: { gymCreatedAt?: string |
         '',
         `${window.location.pathname}${query ? `?${query}` : ''}`,
       )
-      void startTour({ delayMs: WELCOME_DELAY_MS })
+      if (trigger === 'welcome') startIntro()
+      else void startTour({ delayMs: WELCOME_DELAY_MS })
       return
     }
 
     void (async () => {
       try {
-        const response = await api.get<{ data: unknown }>('/api/tours')
+        const progress = await readProgress()
 
         // Deliberately not tied to this effect's cleanup — see the note on
         // `decidedThisPageLoad`. Checking that we are still inside the owner
@@ -117,17 +150,13 @@ export default function TourLauncher({ gymCreatedAt }: { gymCreatedAt?: string |
         // remount came from Strict Mode or the owner navigating away.
         if (!window.location.pathname.startsWith(OWNER_PREFIX)) return
 
-        const progress = sanitizeTourProgress(response?.data)
-
-        if (shouldAutoStartTour(progress, gymCreatedAt)) {
-          void startTour({ delayMs: WELCOME_DELAY_MS })
-        }
+        if (shouldAutoStartTour(progress, gymCreatedAt)) startIntro()
       } catch {
         // The tour is a nice-to-have. If progress cannot be read — offline, rate
         // limited, whatever — the dashboard must still work untouched.
       }
     })()
-  }, [pathname, startTour, gymCreatedAt])
+  }, [pathname, startTour, startIntro, gymCreatedAt])
 
   return null
 }

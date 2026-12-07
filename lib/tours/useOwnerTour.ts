@@ -6,8 +6,9 @@ import type { Config, DriveStep, Driver, PopoverDOM } from 'driver.js'
 import { api } from '@/lib/api/client'
 import { at, atWithin, type TourAnchorKey } from './anchors'
 import {
-  TOUR_CHAPTERS,
+  chaptersFor,
   isStepInViewport,
+  type TourMode,
   type TourStep,
   type TourStepSide,
 } from './definitions'
@@ -81,6 +82,10 @@ export type TourResumePoint = {
 }
 
 export type StartTourOptions = {
+  /** Which run: the first-login tour, one page's guide, or everything (default). */
+  mode?: TourMode
+  /** The chapter to show when `mode` is 'page'. */
+  pageId?: TourChapterId
   /** Resume here instead of starting from the beginning. */
   from?: TourResumePoint
   /** Delay before the first popover, so page transitions can settle. */
@@ -95,11 +100,11 @@ export type StartTourOptions = {
  * drawer with the same `data-tour` value, so it has to be scoped to whichever
  * container that width actually shows.
  */
-function buildFlatSteps(isDesktop: boolean): FlatStep[] {
+function buildFlatSteps(isDesktop: boolean, mode: TourMode, pageId?: TourChapterId): FlatStep[] {
   const flat: FlatStep[] = []
   const navContainer: TourAnchorKey = isDesktop ? 'sidebar' : 'mobileNavPanel'
 
-  for (const chapter of TOUR_CHAPTERS) {
+  for (const chapter of chaptersFor(mode, pageId)) {
     const visible = chapter.steps.filter(step => isStepInViewport(step, isDesktop))
     visible.forEach((step, indexInChapter) => {
       const isNav = Boolean(step.navTarget)
@@ -159,6 +164,10 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
   const driverRef = useRef<Driver | null>(null)
   const flatRef = useRef<FlatStep[]>([])
   const lastIndexRef = useRef(0)
+  /** Sent with every progress write of this run, so no separate request can race it. */
+  const seenRef = useRef<{ seen: TourChapterId[]; perPage: boolean }>({ seen: [], perPage: false })
+  /** Route of a running single-page guide, so leaving that page can close it. */
+  const pageRouteRef = useRef<string | null>(null)
 
   /** A terminal status has already been written; do not write another. */
   const finishedRef = useRef(false)
@@ -182,7 +191,7 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
   // than an error toast on top of a tour, and the tour still works without it.
   const postProgress = useCallback(
     (status: TourStatus, chapterId: TourChapterId | null, stepIndex: number) => {
-      void api.post('/api/tours', { status, chapterId, stepIndex }).catch(() => {})
+      void api.post('/api/tours', { status, chapterId, stepIndex, ...seenRef.current }).catch(() => {})
     },
     [],
   )
@@ -246,6 +255,7 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
       driverRef.current.destroy()
       driverRef.current = null
     }
+    pageRouteRef.current = null
     setTourActive(false)
   }, [clearSaveTimer])
 
@@ -447,6 +457,10 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
         const index = opts.index ?? 0
         lastIndexRef.current = index
         const entry = flatRef.current[index]
+        // A menu step only points at a page; the page counts as seen once one of its own steps shows.
+        if (entry && !entry.isNav && !seenRef.current.seen.includes(entry.chapterId)) {
+          seenRef.current.seen.push(entry.chapterId)
+        }
         if (entry) queueProgress(entry.chapterId, entry.stepIndexInChapter)
       },
 
@@ -454,6 +468,7 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
 
       onDestroyed: () => {
         setTourActive(false)
+        pageRouteRef.current = null
 
         // Hand the navigation menu back to the owner's own preference — a drawer
         // left open, or a sidebar we expanded, must not outlive the tour.
@@ -492,9 +507,12 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
         teardownSilently()
 
         const isDesktop = window.matchMedia(DESKTOP_MEDIA_QUERY).matches
-        const flat = buildFlatSteps(isDesktop)
+        const mode = opts?.mode ?? 'full'
+        const flat = buildFlatSteps(isDesktop, mode, opts?.pageId)
         if (flat.length === 0) return
         flatRef.current = flat
+        seenRef.current = { seen: [], perPage: mode === 'intro' }
+        pageRouteRef.current = mode === 'page' ? flat[0].route : null
 
         const startIndex = opts?.from ? resolveResumeIndex(flat, opts.from) : 0
         const entry = flat[startIndex]
@@ -542,9 +560,17 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
 
   const isTourRunning = useCallback(() => driverRef.current?.isActive() ?? false, [])
 
+  /** Close a single-page guide when the owner has moved elsewhere (browser back, say). */
+  const closePageGuideIfLeft = useCallback((pathname: string) => {
+    if (pageRouteRef.current && pageRouteRef.current !== pathname) {
+      flushProgress('dismissed')
+      teardownSilently()
+    }
+  }, [flushProgress, teardownSilently])
+
   // Leaving the owner section unmounts the shell. Tear down quietly so the last
   // debounced 'in_progress' write survives and the tour resumes next time.
   useEffect(() => teardownSilently, [teardownSilently])
 
-  return { startTour, stopTour, isTourRunning }
+  return { startTour, stopTour, isTourRunning, closePageGuideIfLeft }
 }

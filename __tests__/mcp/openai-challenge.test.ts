@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { challengeResponse } from '@/lib/mcp/openaiChallenge'
+import { OPENAI_APPS_CHALLENGE_TOKEN, challengeResponse } from '@/lib/mcp/openaiChallenge'
 import { GET } from '@/app/.well-known/openai-apps-challenge/route'
 
 describe('openai apps domain challenge', () => {
-  it('404s while no token is configured', async () => {
+  it('404s for an empty token, and the route serves the configured one', async () => {
     const res = challengeResponse('')
     expect(res.status).toBe(404)
     expect(await res.text()).toBe('Not configured')
-    expect(GET().status).toBe(404)
+    expect(await GET().text()).toBe(OPENAI_APPS_CHALLENGE_TOKEN)
   })
 
   it('serves the exact token as text/plain, uncached', async () => {

@@ -21,6 +21,7 @@ export type GymDetail = {
     plan_type?: string;
     trial_ends_at?: string;
     subscription_ends_at?: string;
+    onboarding_data?: { heardFrom?: string; mainGoal?: string } | null;
   };
   owner: {
     email?: string;

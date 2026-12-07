@@ -8,6 +8,7 @@ import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritableById } from '@/lib/subscriptionGuard'
 import { getPlanPrices } from '@/lib/plans/prices'
+import { HEARD_FROM_OPTIONS, MAIN_GOAL_OPTIONS } from '@/lib/onboarding/survey'
 
 interface MembershipPlan {
   planName: string
@@ -36,6 +37,8 @@ type OnboardingRequest = {
   openingYear: number
   city: string
   plans: MembershipPlan[]
+  heardFrom: string
+  mainGoal: string
 }
 
 type ValidationResult =
@@ -143,6 +146,10 @@ function validateRequest(raw: unknown): ValidationResult {
     })
   }
 
+  // Optional survey answers: anything outside the offered choices is dropped, never a reason
+  // to block setup.
+  const choice = (v: unknown, options: string[]) => (typeof v === 'string' && options.includes(v) ? v : '')
+
   return {
     ok: true,
     data: {
@@ -153,6 +160,8 @@ function validateRequest(raw: unknown): ValidationResult {
       openingYear,
       city,
       plans,
+      heardFrom: choice(raw.heardFrom, HEARD_FROM_OPTIONS),
+      mainGoal: choice(raw.mainGoal, MAIN_GOAL_OPTIONS),
     },
   }
 }
@@ -234,6 +243,8 @@ export async function POST(req: NextRequest) {
       openingYear,
       city,
       plans,
+      heardFrom,
+      mainGoal,
     } = validation.data
 
     const onboardingData = {
@@ -242,6 +253,8 @@ export async function POST(req: NextRequest) {
       openingYear,
       city,
       plans,
+      heardFrom,
+      mainGoal,
       completedAt: new Date().toISOString(),
     }
 

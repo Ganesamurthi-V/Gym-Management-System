@@ -1,15 +1,16 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import posthog from 'posthog-js'
 import {
-  Building2, CreditCard, Sparkles,
-  ChevronRight, ChevronLeft, Check, Plus, Trash2, X, Zap
+  Sparkles,
+  Plus, Trash2, X
 } from 'lucide-react'
 import usePlacesAutocomplete from 'use-places-autocomplete'
 import { WelcomeTransition } from '@/components/ui/WelcomeTransition'
 import { AsciiBackdrop } from '@/components/ui/AsciiBackdrop'
-import UPIQRSetup from '@/components/upi/UPIQRSetup'
+import { HEARD_FROM_OPTIONS, MAIN_GOAL_OPTIONS } from '@/lib/onboarding/survey'
+import Stepper, { Step } from '@/components/ui/Stepper'
 
 // --- Types --------------------------------------------------------------------
 
@@ -31,6 +32,11 @@ interface GymDetailsData {
   address: string
   openingYear: number
   city: string
+}
+
+interface SurveyData {
+  heardFrom: string
+  mainGoal: string
 }
 
 /**
@@ -55,6 +61,7 @@ interface GymDetailsData {
 interface OnboardingData {
   gymDetails: GymDetailsData
   plans: MembershipPlan[]
+  survey: SurveyData
 }
 
 // --- Constants ----------------------------------------------------------------
@@ -76,12 +83,19 @@ const DEFAULT_DATA: OnboardingData = {
     city: '',
   },
   plans: DEFAULT_PLANS,
+  survey: { heardFrom: '', mainGoal: '' },
 }
 
+const TIPS = [
+  'Fill in your basic gym info. This helps us customize default membership packages and tax records.',
+  'Define plans you sell to members. You can customize discounts, admission/joining charges, and freeze options.',
+  'Both questions are optional. You can set up UPI payments any time from Account, under Integrations.',
+]
+
 const STEPS = [
-  { title: 'Gym Details', subtitle: 'Tell us about your gym', icon: Building2, required: true },
-  { title: 'Membership Plans', subtitle: 'Set up your pricing', icon: CreditCard, required: false },
-  { title: 'Payment Settings', subtitle: 'Set up UPI payments', icon: CreditCard, required: false },
+  { title: 'Gym Details', subtitle: 'Tell us about your gym', required: true },
+  { title: 'Membership Plans', subtitle: 'Set up your pricing', required: false },
+  { title: 'About You', subtitle: 'Help us serve you better', required: false },
 ]
 
 /**
@@ -170,8 +184,6 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     if (gymName) base.gymDetails.gymName = gymName
     return base
   })
-  const [animating, setAnimating] = useState(false)
-  const [direction, setDirection] = useState<'forward' | 'back'>('forward')
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState('')
@@ -180,6 +192,19 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const errorRef = useRef<HTMLDivElement>(null)
   const submittingRef = useRef(false)
+
+  // Onboarding is always light, whatever the stored theme. The class is lifted before paint and
+  // put back on leaving, so the saved preference itself is never touched.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (!root.classList.contains('dark')) return
+    root.classList.remove('dark')
+    root.style.colorScheme = 'light'
+    return () => {
+      root.classList.add('dark')
+      root.style.colorScheme = 'dark'
+    }
+  }, [])
 
   // Restore from localStorage before autosaving. The ready flag prevents the initial
   // default render from overwriting a saved draft before this effect can restore it.
@@ -197,6 +222,7 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
         setData(prev => ({
           gymDetails: { ...prev.gymDetails, ...parsed.gymDetails },
           plans: parsed.plans ?? prev.plans,
+          survey: { ...prev.survey, ...parsed.survey },
         }))
       }
     } catch {
@@ -248,6 +274,11 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     })
   }, [])
 
+  const updateSurvey = useCallback((patch: Partial<SurveyData>) => {
+    setError('')
+    setData(prev => ({ ...prev, survey: { ...prev.survey, ...patch } }))
+  }, [])
+
   const addPlan = useCallback(() => {
     setError('')
     setData(prev => ({
@@ -261,33 +292,18 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     setData(prev => ({ ...prev, plans: prev.plans.filter((_, i) => i !== index) }))
   }, [])
 
-  const navigate = (nextStep: number) => {
-    setError('')
-    setDirection(nextStep > currentStep ? 'forward' : 'back')
-    setAnimating(true)
-    setTimeout(() => {
-      setCurrentStep(nextStep)
-      setAnimating(false)
-    }, 200)
-  }
-
-  const handleNext = () => {
-    if (currentStep === 0) {
+  // Single gate for every way of moving (Continue and the step indicators): leaving Gym Details
+  // forwards requires it to be valid.
+  const goToStep = (nextStep: number) => {
+    if (currentStep === 0 && nextStep > 0) {
       const validationError = validateGymDetails(data.gymDetails)
       if (validationError) {
         setError(validationError)
         return
       }
     }
-    if (currentStep < LAST_STEP) navigate(currentStep + 1)
-  }
-
-  const handleBack = () => {
-    if (currentStep > 0) navigate(currentStep - 1)
-  }
-
-  const handleSkip = () => {
-    if (currentStep < LAST_STEP) navigate(currentStep + 1)
+    setError('')
+    setCurrentStep(nextStep)
   }
 
   const handleComplete = async () => {
@@ -297,8 +313,6 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     // bypass the first-step Next button. Bring the owner back to the field that needs work.
     const validationError = validateGymDetails(data.gymDetails)
     if (validationError) {
-      setDirection('back')
-      setAnimating(false)
       setCurrentStep(0)
       setError(validationError)
       scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
@@ -326,6 +340,7 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
           openingYear: data.gymDetails.openingYear,
           city: data.gymDetails.city,
           plans: data.plans,
+          ...data.survey,
         }),
       })
 
@@ -357,6 +372,8 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
       posthog.capture('onboarding_completed', {
         gym_type: data.gymDetails.gymType,
         plan_count: data.plans.length,
+        heard_from: data.survey.heardFrom,
+        main_goal: data.survey.mainGoal,
       })
       setSuccess(true)
 
@@ -378,10 +395,6 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     }
   }
 
-  const step = STEPS[currentStep]
-  const StepIcon = step.icon
-  const progressPercent = ((currentStep + 1) / STEPS.length) * 100
-
   if (success) {
     return (
       <WelcomeTransition
@@ -400,251 +413,78 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
     )
   }
 
+  const stepContent = [
+    <StepGymDetails key="details" data={data.gymDetails} onChange={updateGymDetails} />,
+    <StepMembershipPlans key="plans" plans={data.plans} onUpdate={updatePlan} onAdd={addPlan} onRemove={removePlan} />,
+    <StepAboutYou key="about" data={data.survey} onChange={updateSurvey} />,
+  ]
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col md:flex-row overflow-hidden">
-      {/* -- Left Sidebar (Desktop Only) -- */}
-      <div className="hidden md:flex md:w-72 lg:w-80 xl:w-96 bg-gradient-to-b from-carbon-900 to-carbon-950 text-white flex-col justify-between p-5 lg:p-6 border-r border-white/10 flex-shrink-0 relative isolate">
-        {/*
-          The character grid from /auth, in reverse polarity: white ink here rather than
-          black, since this panel is dark. absolute rather than the fixed used on /auth
-          because it belongs to this column, not the viewport — CharGrid measures its own
-          container and watches it with a ResizeObserver, so it tracks the md/lg/xl width
-          steps on its own.
+    <div ref={scrollRef} className="fixed inset-0 z-50 overflow-y-auto bg-surface-secondary">
+      {/* Character grid in dark ink on the light page. It does not mount below 768px. */}
+      <AsciiBackdrop
+        className="pointer-events-none fixed inset-0 opacity-[0.12]"
+        color="#000000"
+        colorTint="#a3a3a3"
+        scale={4}
+        intensity={1.099}
+        contrast={2.501}
+      />
 
-          isolate scopes the z-indices to this panel: the gradient paints as the element's
-          own background, the canvas sits above it at z-0, and the two content blocks below
-          are lifted to z-10.
-
-          The default minWidth of 768 lines up exactly with this panel's `hidden md:flex`,
-          so there is no width at which the grid mounts inside a hidden parent and pays for
-          a canvas nobody sees.
-
-          ── Colours on this panel ────────────────────────────────────────────────────
-          The panel is dark in both themes, so every colour on it is a literal (carbon for the
-          fills, white at an opacity for the text). The slate-* text classes it used before are
-          themed: in dark mode slate-300 becomes #404040, so the tip text and the step subtitles
-          nearly vanished against the panel. Mixed with white ink at 0.12, white/55 holds about
-          5.5:1 on carbon-900, above the 4.5 floor; the disabled steps are inactive controls and
-          exempt.
-        */}
-        <AsciiBackdrop
-          className="pointer-events-none absolute inset-0 z-0 opacity-[0.12]"
-          color="#ffffff"
-          colorTint="#a3a3a3"
-          scale={4}
-          intensity={1.099}
-          contrast={2.501}
-        />
-
-        <div className="relative z-10 space-y-8">
-          {/* Logo row */}
-          <div className="flex items-center gap-2.5">
-            <img src="/favicon-192.png" alt="Gymflow Logo" className="w-9 h-9 object-contain rounded-full" />
-            <span className="text-white font-bold text-xl tracking-tight">gymflow</span>
-          </div>
-
-          {/* Stepper container */}
-          <div className="space-y-6">
-            <h3 className="text-xs font-bold text-white/55 uppercase tracking-widest">Onboarding Progress</h3>
-            <div className="space-y-4">
-              {STEPS.map((s, i) => {
-                const Icon = s.icon
-                const done = i < currentStep
-                const active = i === currentStep
-                return (
-                  <button
-                    key={i}
-                    onClick={() => i <= currentStep && navigate(i)}
-                    disabled={i > currentStep}
-                    className={`w-full flex items-center gap-3.5 text-left p-2.5 rounded-xl transition-all ${
-                      active
-                        ? 'bg-white/10 text-white border border-white/10 shadow-xs'
-                        : done
-                        ? 'text-emerald-400 hover:bg-white/5 cursor-pointer'
-                        : 'text-white/40 cursor-not-allowed'
-                    }`}
-                  >
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${
-                        done
-                          ? 'bg-emerald-500/20 border border-emerald-500/30'
-                          : active
-                          ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/30'
-                          : 'bg-white/5 text-white/35'
-                      }`}
-                    >
-                      {done ? (
-                        <Check className="w-4 h-4 text-emerald-400" />
-                      ) : (
-                        <Icon className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className={`text-xs font-bold ${active ? 'text-white' : done ? 'text-white/75' : 'text-white/45'}`}>
-                        {s.title}
-                      </p>
-                      <p className="text-[10px] text-white/55 font-medium truncate mt-0.5">{s.subtitle}</p>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
+      <div className="relative flex min-h-full flex-col items-center justify-center gap-4 px-3 py-6">
+        <div className="flex items-center gap-2.5">
+          <img src="/favicon-192.png" alt="Gymflow Logo" className="w-9 h-9 object-contain rounded-full" />
+          <span className="text-slate-900 font-bold text-xl tracking-tight">gymflow</span>
         </div>
 
-        {/* Tip panel / Footer */}
-        <div className="relative z-10 bg-white/5 border border-white/10 p-4 rounded-2xl">
-          <div className="flex items-center gap-2 mb-2 text-brand-400">
-            <Sparkles className="w-4 h-4 animate-pulse" />
-            <span className="text-[10px] font-black uppercase tracking-wider">Quick Setup Tip</span>
-          </div>
-          <p className="text-[11px] text-white/75 leading-relaxed font-medium">
-            {currentStep === 0 && "Fill in your basic gym info. This helps us customize default membership packages and tax records."}
-            {currentStep === 1 && "Define plans you sell to members. You can customize discounts, admission/joining charges, and freeze options."}
-            {currentStep === 2 && "Upload or scan your UPI QR code so members can pay directly via QR at the counter."}
-          </p>
-        </div>
-      </div>
-
-      {/* -- Right Workspace -- */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* -- Mobile Header (Hidden on Desktop) -- */}
-        <div className="md:hidden bg-gradient-to-r from-brand-500 to-brand-600 px-4 pt-safe-top flex-shrink-0">
-          <div className="max-w-2xl mx-auto">
-            {/* Logo row */}
-            <div className="flex items-center justify-between h-14">
-              <div className="flex items-center gap-2.5">
-                <img src="/favicon-192.png" alt="Gymflow Logo" className="w-8 h-8 object-contain rounded-full" />
-                <span className="text-white font-bold text-lg">gymflow</span>
+        <Stepper
+          theme="light"
+          accentColor="#2563EB"
+          width={672}
+          // White panel, so it stands off the tinted page behind it.
+          style={{ '--stepper-frame': '#ffffff', '--stepper-frame-shadow': '0 24px 60px -12px rgba(0, 0, 0, 0.28), 0 8px 24px -8px rgba(0, 0, 0, 0.18)' } as React.CSSProperties}
+          linear
+          step={currentStep + 1}
+          onStepChange={n => goToStep(n - 1)}
+          nextButtonText="Continue"
+          completeButtonText={submitting ? 'Saving...' : 'Complete Setup'}
+          nextButtonProps={{
+            disabled: submitting,
+            'aria-busy': submitting,
+            // The Stepper would move to its own "completed" pane on the last step; setup is only
+            // complete once the server says so, so that click is handled here instead.
+            onClick: event => {
+              if (currentStep < LAST_STEP) return
+              event.preventDefault()
+              void handleComplete()
+            },
+          }}
+        >
+          {STEPS.map((s, i) => (
+            <Step key={s.title} title={s.title}>
+              <div className="mb-3">
+                <h1 className="text-lg font-bold text-slate-900 leading-tight">{s.title}</h1>
+                <p className="text-sm text-slate-500">{s.required ? s.subtitle : `${s.subtitle} (optional)`}</p>
               </div>
-              <span className="text-brand-100 text-sm font-medium">
-                Step {currentStep + 1} of 7
-              </span>
-            </div>
-
-            {/* Progress bar */}
-            <div className="pb-4">
-              <div className="h-1.5 bg-white/20 rounded-full overflow-hidden">
+              {stepContent[i]}
+              <div className="mt-3 flex items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 p-3">
+                <Sparkles className="mt-0.5 h-4 w-4 flex-shrink-0 text-brand-600" aria-hidden="true" />
+                <p className="text-xs leading-relaxed text-slate-700">{TIPS[i]}</p>
+              </div>
+              {error && i === currentStep && (
                 <div
-                  className="h-full bg-surface rounded-full transition-all duration-500 ease-out"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* -- Content Workspace -- */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto bg-slate-50/50">
-          <div className="max-w-3xl mx-auto px-3 xs:px-4 py-6 xs:py-8 lg:py-12">
-            {/* Step header */}
-            <div
-              className={`mb-6 transition-all duration-200 ${
-                animating
-                  ? direction === 'forward'
-                    ? 'opacity-0 translate-x-4'
-                    : 'opacity-0 -translate-x-4'
-                  : 'opacity-100 translate-x-0'
-              }`}
-            >
-              <div className="flex items-center gap-3 mb-1">
-                <div className="w-10 h-10 bg-brand-50 rounded-xl flex items-center justify-center">
-                  <StepIcon className="w-5 h-5 text-brand-600" />
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold text-slate-900">{step.title}</h1>
-                  <p className="text-sm text-slate-500">{step.subtitle}</p>
-                </div>
-                {!step.required && (
-                  <span className="ml-auto text-xs bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full font-medium">
-                    Optional
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Step form */}
-            <div
-              className={`transition-all duration-200 ${
-                animating
-                  ? direction === 'forward'
-                    ? 'opacity-0 translate-x-4'
-                    : 'opacity-0 -translate-x-4'
-                  : 'opacity-100 translate-x-0'
-              }`}
-            >
-              {currentStep === 0 && (
-                <StepGymDetails data={data.gymDetails} onChange={updateGymDetails} />
-              )}
-              {currentStep === 1 && (
-                <StepMembershipPlans plans={data.plans} onUpdate={updatePlan} onAdd={addPlan} onRemove={removePlan} />
-              )}
-              {currentStep === 2 && (
-                <StepPaymentSettings />
-              )}
-            </div>
-
-            {error && (
-              <div
-                ref={errorRef}
-                role="alert"
-                tabIndex={-1}
-                className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
-              >
-                <X className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* -- Navigation -- */}
-        <div className="flex-shrink-0 bg-surface border-t border-slate-200 px-4 py-4 pb-safe-bottom">
-          <div className="max-w-3xl mx-auto flex items-center gap-3">
-            {currentStep > 0 ? (
-              <button onClick={handleBack} className="btn-secondary w-auto px-5">
-                <ChevronLeft className="w-4 h-4" />
-                Back
-              </button>
-            ) : (
-              <div className="w-auto px-5" />
-            )}
-
-            <div className="flex-1 flex gap-3">
-              {!step.required && currentStep < LAST_STEP && (
-                <button onClick={handleSkip} className="btn-secondary">
-                  Skip
-                </button>
-              )}
-
-              {currentStep < LAST_STEP ? (
-                <button onClick={handleNext} className="btn-primary">
-                  Next
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  onClick={handleComplete}
-                  disabled={submitting}
-                  aria-busy={submitting}
-                  className="btn-primary"
+                  ref={errorRef}
+                  role="alert"
+                  tabIndex={-1}
+                  className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
                 >
-                  {submitting ? (
-                    <>
-                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    <>
-                      <Zap className="w-4 h-4" />
-                      Complete Setup
-                    </>
-                  )}
-                </button>
+                  <X className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
               )}
-            </div>
-          </div>
-        </div>
+            </Step>
+          ))}
+        </Stepper>
       </div>
     </div>
   )
@@ -655,27 +495,27 @@ export function OnboardingWizard({ gymId, gymName }: OnboardingWizardProps) {
 function StepGymDetails({ data, onChange }: { data: GymDetailsData; onChange: (p: Partial<GymDetailsData>) => void }) {
   return (
     <div className="space-y-4">
-      <div className="card p-4 space-y-4">
+      <div className="grid gap-3 md:grid-cols-2">
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1.5">
+          <label className="block text-sm font-semibold text-slate-700 mb-1.5">
             Gym Name <span className="text-red-500">*</span>
           </label>
           <input
             type="text"
             value={data.gymName}
             onChange={e => onChange({ gymName: e.target.value })}
-            className="input-field"
+            className="input-field py-2 focus:ring-brand-500/40 focus:border-brand-500"
             placeholder="e.g. Iron Paradise Gym"
             required
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1.5">Gym Type</label>
+          <label className="block text-sm font-semibold text-slate-700 mb-1.5">Gym Type</label>
           <select
             value={data.gymType}
             onChange={e => onChange({ gymType: e.target.value })}
-            className="input-field"
+            className="input-field py-2 focus:ring-brand-500/40 focus:border-brand-500"
           >
             {['Gym', 'Fitness Center', 'CrossFit', 'Yoga Studio', 'Martial Arts', 'Other'].map(t => (
               <option key={t} value={t}>{t}</option>
@@ -683,34 +523,34 @@ function StepGymDetails({ data, onChange }: { data: GymDetailsData; onChange: (p
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 md:col-span-2">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">City</label>
+            <label className="block text-sm font-semibold text-slate-700 mb-1.5">City</label>
             <CityAutocomplete
               value={data.city}
               onChange={(val) => onChange({ city: val })}
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">Opening Year</label>
+            <label className="block text-sm font-semibold text-slate-700 mb-1.5">Opening Year</label>
             <input
               type="number"
               min={1950}
               max={new Date().getFullYear()}
               value={data.openingYear}
               onChange={e => onChange({ openingYear: parseInt(e.target.value) || new Date().getFullYear() })}
-              className="input-field"
+              className="input-field py-2 focus:ring-brand-500/40 focus:border-brand-500"
             />
           </div>
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1.5">Address</label>
+        <div className="md:col-span-2">
+          <label className="block text-sm font-semibold text-slate-700 mb-1.5">Address</label>
           <textarea
             value={data.address}
             onChange={e => onChange({ address: e.target.value })}
-            className="input-field resize-none"
-            rows={3}
+            className="input-field resize-none focus:ring-brand-500/40 focus:border-brand-500"
+            rows={2}
             placeholder="Full gym address..."
           />
         </div>
@@ -753,7 +593,7 @@ function CityAutocomplete({ value, onChange }: { value: string; onChange: (val: 
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="input-field"
+        className="input-field py-2"
         placeholder="e.g. Chennai"
       />
     )
@@ -795,7 +635,7 @@ function CityAutocompleteInner({ value, onChange }: { value: string; onChange: (
         value={inputValue}
         onChange={handleInput}
         disabled={!ready}
-        className="input-field"
+        className="input-field py-2"
         placeholder="e.g. Chennai"
       />
       {status === 'OK' && (
@@ -971,31 +811,56 @@ function StepMembershipPlans({
   )
 }
 
-// --- Step 3: Payment Settings (UPI QR Upload) ---------------------------------
+// Logos from svgl.app, self-hosted so the CSP needs no extra image host.
+const BRAND_ICONS: Record<string, string> = {
+  Instagram: '/brands/instagram.svg',
+  Facebook: '/brands/facebook.svg',
+  YouTube: '/brands/youtube.svg',
+  WhatsApp: '/brands/whatsapp.svg',
+  'Google search': '/brands/google.svg',
+}
 
-function StepPaymentSettings() {
+// --- Step 3: About You --------------------------------------------------------
+
+function StepAboutYou({ data, onChange }: { data: SurveyData; onChange: (p: Partial<SurveyData>) => void }) {
+  const questions = [
+    { key: 'heardFrom', label: 'Where did you hear about us?', options: HEARD_FROM_OPTIONS },
+    { key: 'mainGoal', label: 'What do you want help with most?', options: MAIN_GOAL_OPTIONS },
+  ] as const
+
   return (
-    <div className="space-y-4">
-      <div className="card p-5 space-y-4">
-        <div className="flex items-start gap-3 p-3.5 bg-blue-50 rounded-xl border border-blue-100">
-          <CreditCard className="w-5 h-5 text-blue-500 flex-shrink-0 mt-0.5" />
-          <div>
-            <p className="text-sm font-bold text-blue-800">Set up UPI Payments</p>
-            <p className="text-xs text-blue-600 mt-0.5 leading-relaxed">
-              Upload or scan your merchant UPI QR code. We'll extract your UPI ID automatically so members can pay via QR at the counter.
-            </p>
+    <div className="space-y-5">
+      {questions.map(q => (
+        <fieldset key={q.key}>
+          <legend className="mb-2 text-sm font-semibold text-slate-700">{q.label}</legend>
+          <div className="flex flex-wrap gap-2">
+            {q.options.map(option => {
+              const selected = data[q.key] === option
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => onChange({ [q.key]: selected ? '' : option })}
+                  className={
+                    'inline-flex items-center gap-2 ' + (selected
+                      ? 'rounded-full border border-brand-500 bg-brand-500 px-3.5 py-2 text-sm font-medium text-white'
+                      : 'rounded-full border border-surface-border bg-surface px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-brand-400')
+                  }
+                >
+                  {BRAND_ICONS[option] && (
+                    // White plate so a blue logo stays visible on the selected (blue) chip.
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white">
+                      <img src={BRAND_ICONS[option]} alt="" className="h-4 w-4 object-contain" />
+                    </span>
+                  )}
+                  {option}
+                </button>
+              )
+            })}
           </div>
-        </div>
-
-        <UPIQRSetup initialConfig={null} />
-
-        <div className="pt-2 border-t border-slate-100">
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Supports all UPI apps: Google Pay, PhonePe, Paytm, BHIM, Amazon Pay, and any bank-generated QR code.
-            You can always update this later from Account Settings.
-          </p>
-        </div>
-      </div>
+        </fieldset>
+      ))}
     </div>
   )
 }

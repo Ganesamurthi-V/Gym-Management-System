@@ -163,6 +163,25 @@ export default async function GymDetailPage({ params }: { params: Promise<{ gymI
         </div>
       </div>
 
+      {/* Answers from the optional last onboarding step; gyms that skipped it, or set up before it existed, have none. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>About the Owner</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid gap-4 text-sm sm:grid-cols-2">
+            <div className="space-y-1">
+              <dt className="text-muted-foreground text-xs">Heard About Us From</dt>
+              <dd>{typeof onboarding.heardFrom === 'string' && onboarding.heardFrom ? onboarding.heardFrom : 'Not answered'}</dd>
+            </div>
+            <div className="space-y-1">
+              <dt className="text-muted-foreground text-xs">Wants Help With</dt>
+              <dd>{typeof onboarding.mainGoal === 'string' && onboarding.mainGoal ? onboarding.mainGoal : 'Not answered'}</dd>
+            </div>
+          </dl>
+        </CardContent>
+      </Card>
+
       {/* Owner Activity: streamed so a slow activity query never holds up the rest of the page */}
       <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
         <OwnerActivityCard gymId={gym.id} />

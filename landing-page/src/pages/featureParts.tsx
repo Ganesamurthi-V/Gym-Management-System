@@ -1,3 +1,4 @@
+import { AskAI } from '../components/AskAI';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronRight, Clock, ImageIcon, Info, Link2, PlayCircle, type LucideIcon } from 'lucide-react';
 import {
@@ -142,6 +143,9 @@ export function Breadcrumb({ page }: { page: FeaturePage }) {
   );
 }
 
+const INTEGRATION_PROMPT =
+  'Explain the GymFlow AI integration with Claude and ChatGPT (https://www.thegymflow.in/ai-assistant). How do I connect it, what can I ask about my gym, which actions can it take and how do I stay in control of my data?';
+
 /**
  * The article head: slim breadcrumb (search beside it from md up), the keyword h1, the one-line summary and the
  * meta row. No hero banner and no backdrop: a reader arrives for the answer, so the page starts with it.
@@ -156,28 +160,35 @@ export function ArticleHeader({ page }: { page: FeaturePage }) {
             <DocsSearch align="right" />
           </div>
         </div>
-        <div className="mt-6 md:mt-8">
-          <Meta page={page} />
-          <h1 id="feature-title" className="article-h1 mt-4 max-w-[22em] text-balance">
-            {/* The capture group keeps the product names in the split, so each can carry its logo. */}
-            {page.h1.split(/(Claude|ChatGPT)/).map((part, i) =>
-              part === 'Claude' || part === 'ChatGPT' ? (
-                <span key={i} className="whitespace-nowrap">
-                  <img
-                    src={part === 'Claude' ? '/logos/claude.svg' : '/logos/openai.svg'}
-                    alt=""
-                    className={`mr-[0.2em] inline-block size-[0.8em] align-[-0.06em]${part === 'ChatGPT' ? ' dark:invert' : ''}`}
-                  />
-                  {part}
-                </span>
-              ) : (
-                part
-              ),
-            )}
-          </h1>
-          <p className="mt-4 max-w-[64ch] text-[18px] leading-[1.6] text-muted-foreground md:text-[19px]">
-            <Inline text={page.intro} />
-          </p>
+        <div className="mt-6 md:mt-8 lg:flex lg:items-start lg:justify-between lg:gap-8">
+          <div className="min-w-0">
+            <Meta page={page} />
+            <h1 id="feature-title" className="article-h1 mt-4 max-w-[22em] text-balance">
+              {/* The capture group keeps the product names in the split, so each can carry its logo. */}
+              {page.h1.split(/(Claude|ChatGPT)/).map((part, i) =>
+                part === 'Claude' || part === 'ChatGPT' ? (
+                  <span key={i} className="whitespace-nowrap">
+                    <img
+                      src={part === 'Claude' ? '/logos/claude.svg' : '/logos/openai.svg'}
+                      alt=""
+                      className={`mr-[0.2em] inline-block size-[0.8em] align-[-0.06em]${part === 'ChatGPT' ? ' dark:invert' : ''}`}
+                    />
+                    {part}
+                  </span>
+                ) : (
+                  part
+                ),
+              )}
+            </h1>
+            <p className="mt-4 max-w-[64ch] text-[18px] leading-[1.6] text-muted-foreground md:text-[19px]">
+              <Inline text={page.intro} />
+            </p>
+          </div>
+          {page.slug.startsWith('ai-assistant') && (
+            <div className="lg:w-[280px] lg:shrink-0">
+              <AskAI prompt={INTEGRATION_PROMPT} />
+            </div>
+          )}
         </div>
       </div>
     </header>

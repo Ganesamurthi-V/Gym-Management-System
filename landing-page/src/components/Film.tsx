@@ -1,3 +1,4 @@
+import { AskAI } from './AskAI';
 import { SectionHead, Section } from './layout/Section';
 import { HeroVideo } from './HeroVideo';
 
@@ -17,6 +18,7 @@ export function Film() {
         lead="How gyms are run today, then the GymFlow owner console and the member app."
       />
       <HeroVideo />
+      <AskAI />
     </Section>
   );
 }

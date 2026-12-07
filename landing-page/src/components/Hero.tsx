@@ -2,19 +2,8 @@ import { DashboardMock } from './dashboard/DashboardMock';
 import { FREE_MEMBER_LIMIT } from '../data/plans';
 import '../styles/home.css';
 
-const AI_PROMPT = encodeURIComponent(
-  'Explain GymFlow (https://www.thegymflow.in), gym management software for gyms in India. What does it do, who is it for, what are its main features and what does it cost?',
-);
-// gemini.google.com ignores a prompt in the URL, so Gemini opens through Google AI Mode, which runs on it.
-const AI_LINKS = [
-  { name: 'ChatGPT', logo: 'openai', href: 'https://chatgpt.com/?q=' },
-  { name: 'Claude', logo: 'claude', href: 'https://claude.ai/new?q=' },
-  { name: 'Perplexity', logo: 'perplexity', href: 'https://www.perplexity.ai/search?q=' },
-  { name: 'Gemini', logo: 'gemini', href: 'https://www.google.com/search?udm=50&q=' },
-];
-
 /**
- * The hero is alone on the first screen: the claim, the AI links, the trial terms (with the free plan's
+ * The hero is alone on the first screen: the claim, the trial terms (with the free plan's
  * member limit) and the product itself as live HTML, cut by the fold under a fade. No entrance
  * animation: the headline is the largest paint and is there on the first frame. The owner console is
  * shown from tablet up; on a phone it would be too small to read, so the member app Home takes its place.
@@ -41,20 +30,6 @@ export function Hero() {
           <div className="hero__side">
             <p className="hero__lead">Members, fees, attendance and WhatsApp reminders in one simple app.</p>
           </div>
-        </div>
-
-        <div className="hero__ask">
-          <p>Don&apos;t take our word for it. Ask your favourite AI.</p>
-          <ul>
-            {AI_LINKS.map(({ name, logo, href }) => (
-              <li key={name}>
-                <a href={href + AI_PROMPT} target="_blank" rel="noopener noreferrer">
-                  <img src={`/logos/${logo}.svg`} alt="" width={18} height={18} />
-                  {name}
-                </a>
-              </li>
-            ))}
-          </ul>
         </div>
 
         <p className="hero__terms">

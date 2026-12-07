@@ -23,6 +23,18 @@ describe('redactMember', () => {
   })
 })
 
+describe('latest plan', () => {
+  // PostgREST ignored the embed order when the same table was embedded twice, so a renewed
+  // member's years-old plan came first and "who is expiring" answered "nobody".
+  it('picks the latest end date whatever order the rows arrive in', () => {
+    const out = redactMember({
+      member_number: 1, name: 'x',
+      memberships: [{ plan: 'quarterly', end_date: '2022-03-13' }, { plan: 'monthly', end_date: '2026-12-08' }],
+    }, '2026-12-07')
+    expect(out).toMatchObject({ plan: 'monthly', end_date: '2026-12-08', status: 'expiring' })
+  })
+})
+
 describe('statusFor', () => {
   it('uses the dashboard thresholds', () => {
     expect(statusFor('2026-12-05', '2026-12-06')).toBe('expired')

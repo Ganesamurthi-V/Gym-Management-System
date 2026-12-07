@@ -42,9 +42,13 @@ export function money(amount: number | null | undefined) {
   return { amount: n, formatted: formatCurrency(n) }
 }
 
-/** Latest plan of a member: the embed is ordered by end_date desc, so the first row. */
+/**
+ * Latest plan of a member, by end_date. Do not trust the embed order: PostgREST ignores it when the
+ * query embeds memberships twice (list_expiring_memberships), and all rows arrive oldest first.
+ */
 export function latestMembership(row: RawMemberRow): RawMembershipRow | null {
-  return row.memberships?.[0] ?? null
+  return (row.memberships ?? []).reduce<RawMembershipRow | null>(
+    (best, m) => (!best || (m.end_date ?? '') > (best.end_date ?? '') ? m : best), null)
 }
 
 export function redactMember(row: RawMemberRow, today: string) {

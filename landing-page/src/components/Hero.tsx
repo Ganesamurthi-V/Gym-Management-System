@@ -2,8 +2,6 @@ import { DashboardMock } from './dashboard/DashboardMock';
 import { FREE_MEMBER_LIMIT } from '../data/plans';
 import '../styles/home.css';
 
-const APP_URL = 'https://app.thegymflow.in';
-
 const AI_PROMPT = encodeURIComponent(
   'Explain GymFlow (https://www.thegymflow.in), gym management software for gyms in India. What does it do, who is it for, what are its main features and what does it cost?',
 );
@@ -16,7 +14,7 @@ const AI_LINKS = [
 ];
 
 /**
- * The hero is alone on the first screen: the claim, one action pair, one hard fact (the free plan's
+ * The hero is alone on the first screen: the claim, the AI links, the trial terms (with the free plan's
  * member limit) and the product itself as live HTML, cut by the fold under a fade. No entrance
  * animation: the headline is the largest paint and is there on the first frame. The owner console is
  * shown from tablet up; on a phone it would be too small to read, so the member app Home takes its place.
@@ -42,19 +40,6 @@ export function Hero() {
 
           <div className="hero__side">
             <p className="hero__lead">Members, fees, attendance and WhatsApp reminders in one simple app.</p>
-            <div className="hero__actions">
-              <a href={APP_URL} className="btn btn-primary">
-                Start free trial
-              </a>
-              <a href="/pricing" className="btn btn-outline">
-                See pricing
-              </a>
-            </div>
-            <p className="hero__terms">
-              <span>14-day free trial</span>
-              <span>No credit card</span>
-              <span>Free for up to {FREE_MEMBER_LIMIT} members</span>
-            </p>
           </div>
         </div>
 
@@ -71,6 +56,12 @@ export function Hero() {
             ))}
           </ul>
         </div>
+
+        <p className="hero__terms">
+          <span>14-day free trial</span>
+          <span>No credit card</span>
+          <span>Free for up to {FREE_MEMBER_LIMIT} members</span>
+        </p>
 
         <div className="hero__product">
           <div className="hero__frame">

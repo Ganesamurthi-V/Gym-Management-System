@@ -7,6 +7,7 @@ import {
   AUTH_SETUP_PATHS,
   OWNER_HOME,
   isOwnerPath,
+  isSessionRefreshOnlyPath,
   legacyOwnerRedirect,
   LEGACY_OWNER_PREFIXES,
 } from '@/lib/protected-routes'
@@ -78,6 +79,7 @@ function needsAuthCheck(pathname: string) {
     isMemberPath(pathname) ||
     pathname.startsWith(AUTH_PREFIX) ||
     isAmbiguousLegacyPath(pathname) ||
+    isSessionRefreshOnlyPath(pathname) ||
     LEGACY_OWNER_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))
   )
 }
@@ -220,6 +222,14 @@ export async function middleware(request: NextRequest) {
    * above, which is what keeps sessions alive across navigations.
    */
   await supabase.auth.getSession()
+
+  // Refresh-only pages (OAuth consent): the cookies are now fresh; the page handles signed-out and
+  // member visitors itself. Returning here means no redirect of any kind can happen for them.
+  if (isSessionRefreshOnlyPath(pathname)) {
+    supabaseResponse.headers.set(REQUEST_ID_HEADER, requestId)
+    return supabaseResponse
+  }
+
   const { data: claimsData, error: claimsError } = await supabase.auth.getClaims()
   const claims = !claimsError && claimsData?.claims?.sub ? claimsData.claims : null
 

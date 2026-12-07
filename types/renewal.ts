@@ -13,7 +13,7 @@
  */
 
 /** The memberships.plan values the database accepts. */
-export type RenewalDuration = 'monthly' | 'quarterly' | 'annual'
+export type RenewalDuration = 'monthly' | 'quarterly' | 'annual' | 'custom'
 
 export type RenewalCategory = 'strength' | 'cardio' | 'both'
 
@@ -24,7 +24,7 @@ export interface RenewalPlanOption {
   /** The owner's own name for it, e.g. "Monthly" or "Yoga, 3 months". */
   name: string
   duration: RenewalDuration
-  /** Length in months: 1, 3 or 12. */
+  /** Length in months: 1, 3 or 12, or 1 to 24 for a custom plan. */
   months: number
   category: RenewalCategory
   /** Whole rupees. Joining fee is not included: this is a renewal. */

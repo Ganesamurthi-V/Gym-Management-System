@@ -93,6 +93,9 @@ CREATE TABLE IF NOT EXISTS gyms (
   -- Paid WhatsApp add-on end date. Billing state: owners cannot write it (the
   -- gyms column guard rejects every non-allowlisted column).
   whatsapp_addon_until    TIMESTAMPTZ,
+  -- Owner opt-in for the AI connector (Claude / ChatGPT over MCP). Off by default; the owner
+  -- switches it on in Settings (allowlisted in guard_gyms_privileged_columns).
+  ai_connector_enabled    BOOLEAN     NOT NULL DEFAULT false,
 
   -- Admin fields, written only by the admin app through the service role.
   is_vip                  BOOLEAN     NOT NULL DEFAULT false,
@@ -185,7 +188,7 @@ CREATE TABLE IF NOT EXISTS memberships (
   id            UUID        PRIMARY KEY DEFAULT uuid_generate_v4(),
   member_id     UUID        NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   gym_id        UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
-  plan          TEXT        NOT NULL CHECK (plan IN ('monthly', 'quarterly', 'annual')),
+  plan          TEXT        NOT NULL CHECK (plan IN ('monthly', 'quarterly', 'annual', 'custom')),
   category      TEXT        CHECK (category IN ('strength', 'cardio', 'both')) DEFAULT 'both',
   start_date    DATE        NOT NULL,
   end_date      DATE        NOT NULL,
@@ -637,8 +640,8 @@ CREATE TABLE IF NOT EXISTS member_renewal_requests (
   -- 'renewal' buys a plan; 'due' pays part or all of members.pending_amount (plan_name is then 'Due payment').
   request_type   TEXT        NOT NULL DEFAULT 'renewal' CHECK (request_type IN ('renewal', 'due')),
   plan_name      TEXT        NOT NULL,
-  duration       TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual')),
-  months         INTEGER     CHECK (months IN (1, 3, 12)),
+  duration       TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual', 'custom')),
+  months         INTEGER     CHECK (months BETWEEN 1 AND 24),
   category       TEXT        NOT NULL DEFAULT 'both' CHECK (category IN ('strength', 'cardio', 'both')),
   amount         INTEGER     NOT NULL CHECK (amount >= 0),
   -- Path inside the private member_payment_proofs bucket: <gym_id>/<member_id>/<file>.
@@ -690,8 +693,8 @@ CREATE TABLE IF NOT EXISTS razorpay_payment_attempts (
   kind                TEXT        NOT NULL CHECK (kind IN ('renewal', 'due')),
   -- Plan snapshot at checkout, so an owner editing plans mid-payment cannot change what was bought.
   plan_name           TEXT        NOT NULL,
-  duration            TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual')),
-  months              INTEGER     CHECK (months IN (1, 3, 12)),
+  duration            TEXT        CHECK (duration IN ('monthly', 'quarterly', 'annual', 'custom')),
+  months              INTEGER     CHECK (months BETWEEN 1 AND 24),
   category            TEXT        NOT NULL DEFAULT 'both' CHECK (category IN ('strength', 'cardio', 'both')),
   amount              INTEGER     NOT NULL CHECK (amount > 0),
   amount_paise        BIGINT      NOT NULL,
@@ -714,6 +717,8 @@ CREATE TABLE IF NOT EXISTS razorpay_payment_attempts (
   excess_amount       INTEGER     NOT NULL DEFAULT 0 CHECK (excess_amount >= 0),
   refunded_paise      BIGINT      NOT NULL DEFAULT 0 CHECK (refunded_paise >= 0),
   disputed            BOOLEAN     NOT NULL DEFAULT false,
+  -- The member app's key for one checkout, repeated on every retry of it (see begin_member_online_payment).
+  idempotency_key     UUID,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   applied_at          TIMESTAMPTZ,
@@ -749,6 +754,37 @@ CREATE TABLE IF NOT EXISTS owner_activity_events (
   label      TEXT        CHECK (char_length(label) <= 80),
   platform   TEXT        CHECK (platform IN ('mobile', 'desktop')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ── ai_connector_audit ───────────────────────────────────────
+-- One row per MCP tool call made through the AI connector. Written with the owner's own token (RLS),
+-- append-only: there is no UPDATE or DELETE policy.
+CREATE TABLE IF NOT EXISTS ai_connector_audit (
+  id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  gym_id      UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  user_id     UUID        NOT NULL,
+  client_id   TEXT,
+  tool        TEXT        NOT NULL,
+  ok          BOOLEAN     NOT NULL,
+  error_code  TEXT,
+  duration_ms INTEGER,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ── ai_action_previews ───────────────────────────────────────
+-- A write the AI prepared and the owner has not confirmed yet. Short-lived (15 minutes at most) and
+-- single-use (used_at), so a confirm cannot be replayed.
+CREATE TABLE IF NOT EXISTS ai_action_previews (
+  id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  gym_id     UUID        NOT NULL REFERENCES gyms(id) ON DELETE CASCADE,
+  user_id    UUID        NOT NULL,
+  action     TEXT        NOT NULL,
+  args       JSONB       NOT NULL,
+  summary    JSONB       NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ai_action_previews_expiry_check CHECK (expires_at <= created_at + interval '15 minutes')
 );
 
 -- ── attendance_devices ───────────────────────────────────────
@@ -1470,6 +1506,9 @@ CREATE INDEX IF NOT EXISTS idx_razorpay_payment_attempts_open
   ON razorpay_payment_attempts (status, created_at) WHERE status IN ('draft', 'created');
 CREATE INDEX IF NOT EXISTS idx_razorpay_payment_attempts_extra_payment
   ON razorpay_payment_attempts (extra_payment_id) WHERE extra_payment_id IS NOT NULL;
+-- One attempt per member per idempotency key; also serves the key lookup.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_payment_attempts_member_idempotency
+  ON razorpay_payment_attempts (member_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- ────────────────────────────────────────────────────────────
 -- indexes on owner_activity_events
@@ -1477,6 +1516,12 @@ CREATE INDEX IF NOT EXISTS idx_owner_activity_gym_created
   ON owner_activity_events (gym_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_owner_activity_created
   ON owner_activity_events (created_at);
+
+-- indexes on ai_connector_audit / ai_action_previews
+CREATE INDEX IF NOT EXISTS idx_ai_connector_audit_gym_created
+  ON ai_connector_audit (gym_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_action_previews_gym_created
+  ON ai_action_previews (gym_id, created_at DESC);
 
 -- indexes on device_punches
 CREATE INDEX IF NOT EXISTS idx_device_punches_device_pin_state ON device_punches (device_id, pin, state);
@@ -2027,7 +2072,7 @@ $$;
 -- ────────────────────────────────────────────────────────────
 
 -- Internal helper: the gym's renewable plans from gyms.onboarding_data.plans. key = zero-based index.
--- Skips custom durations, durations that are not 1/3/12 months and prices <= 0. Price is the plan's list
+-- Custom durations use their own month count (1 to 24); skips anything else and prices <= 0. Price is the plan's list
 -- price, exactly what owners/members/new charges (it ignores hasDiscount/discountPercent, so this does too).
 CREATE OR REPLACE FUNCTION public.renewal_plan_options(p_gym_id UUID)
 RETURNS JSONB
@@ -2049,7 +2094,14 @@ AS $$
     SELECT (e.ord - 1)::int AS idx,
            left(trim(COALESCE(NULLIF(e.elem->>'planName', ''), 'Plan')), 100) AS name,
            e.elem->>'duration' AS duration,
-           CASE e.elem->>'duration' WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'annual' THEN 12 END AS months,
+           CASE e.elem->>'duration'
+             WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 3 WHEN 'annual' THEN 12
+             -- Custom length: the owner's month count, 1 to 24 (the Plans page's own limit).
+             WHEN 'custom' THEN CASE
+               WHEN (e.elem->>'customDurationMonths') ~ '^[0-9]{1,2}$'
+                AND (e.elem->>'customDurationMonths')::int BETWEEN 1 AND 24
+               THEN (e.elem->>'customDurationMonths')::int END
+           END AS months,
            CASE WHEN e.elem->>'category' IN ('strength', 'cardio') THEN e.elem->>'category' ELSE 'both' END AS category,
            CASE WHEN (e.elem->>'price') ~ '^[0-9]{1,9}(\.[0-9]+)?$'
                 THEN round((e.elem->>'price')::numeric)::int END AS price
@@ -2432,10 +2484,12 @@ $$;
 -- Member from auth.uid(); price from the gym's plans, due amount checked against the real balance.
 -- Nothing but the plan key or due amount comes from the client. Inserts a 'draft' the server then
 -- turns into a Razorpay order. Returns what the server needs to create that order.
+DROP FUNCTION IF EXISTS public.begin_member_online_payment(TEXT, TEXT, INTEGER);
 CREATE OR REPLACE FUNCTION public.begin_member_online_payment(
-  p_kind     TEXT,
-  p_plan_key TEXT    DEFAULT NULL,
-  p_amount   INTEGER DEFAULT NULL
+  p_kind            TEXT,
+  p_plan_key        TEXT    DEFAULT NULL,
+  p_amount          INTEGER DEFAULT NULL,
+  p_idempotency_key UUID    DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -2444,17 +2498,23 @@ SET search_path = ''
 AS $$
 DECLARE
   v_member  public.members%ROWTYPE;
+  v_prior   public.razorpay_payment_attempts%ROWTYPE;
   v_account TEXT;
   v_plans   JSONB;
   v_plan    JSONB;
   v_amount  INTEGER;
   v_id      UUID;
+  v_order   TEXT;
+  v_name    TEXT;
   v_gym     TEXT;
 BEGIN
+  -- Locked: one member's checkouts run one at a time, so the replay and reuse checks below and the
+  -- insert are atomic. Two taps or two tabs can never both create a payable order.
   SELECT m.* INTO v_member
     FROM public.members m
    WHERE m.auth_user_id = auth.uid()
-   LIMIT 1;
+   LIMIT 1
+     FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_MEMBER';
   END IF;
@@ -2501,25 +2561,94 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ALREADY_PENDING';
   END IF;
 
-  INSERT INTO public.razorpay_payment_attempts
-    (gym_id, member_id, kind, plan_name, duration, months, category, amount, amount_paise, razorpay_account_id)
-  VALUES
-    (v_member.gym_id, v_member.id, p_kind,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END,
-     CASE WHEN p_kind = 'renewal' THEN (v_plan->>'months')::int END,
-     CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END,
-     v_amount, v_amount::bigint * 100, v_account)
-  RETURNING id INTO v_id;
+  v_name := CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END;
+
+  -- 1. Idempotency key. The member app makes one key per checkout and sends it again on every retry
+  --    (double tap, network resend, Checkout closed and reopened), so a replay gets the first answer:
+  --    the same order, never a second one. Razorpay accepts one successful payment per order.
+  IF p_idempotency_key IS NOT NULL THEN
+    SELECT a.* INTO v_prior
+      FROM public.razorpay_payment_attempts a
+     WHERE a.member_id = v_member.id AND a.idempotency_key = p_idempotency_key;
+    IF FOUND THEN
+      IF v_prior.kind <> p_kind
+         OR v_prior.amount_paise <> v_amount::bigint * 100
+         OR v_prior.plan_name IS DISTINCT FROM v_name THEN
+        -- Same key, different payment (or the plan price changed): never reuse it for another amount.
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'IDEMPOTENCY_MISMATCH';
+      ELSIF v_prior.status IN ('applied', 'needs_review') THEN
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ALREADY_PAID';
+      ELSIF v_prior.status = 'created' AND v_prior.razorpay_account_id = v_account THEN
+        v_id := v_prior.id;
+        v_order := v_prior.razorpay_order_id;
+      ELSIF v_prior.status = 'draft' AND v_prior.created_at > now() - interval '1 minute' THEN
+        -- The first request is still creating the order.
+        RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'PAYMENT_STARTING';
+      ELSE
+        -- Expired, an order on a Razorpay account the gym has since replaced, or a draft whose order
+        -- was never made (that request died): free the key and start afresh. An existing order still
+        -- applies if it is ever paid.
+        UPDATE public.razorpay_payment_attempts
+           SET idempotency_key = NULL,
+               status = CASE WHEN status = 'draft' THEN 'expired' ELSE status END,
+               updated_at = now()
+         WHERE id = v_prior.id;
+      END IF;
+    END IF;
+  END IF;
+
+  -- 2. No key match: the same checkout may still be open under another key (a second tab, a page
+  --    reload, an older app without keys). Hand back its order instead of a new one.
+  IF v_id IS NULL THEN
+    SELECT a.id, a.razorpay_order_id INTO v_id, v_order
+      FROM public.razorpay_payment_attempts a
+     WHERE a.member_id = v_member.id
+       AND a.kind = p_kind
+       AND a.status = 'created'
+       AND a.razorpay_order_id IS NOT NULL
+       AND a.razorpay_account_id = v_account
+       AND a.amount_paise = v_amount::bigint * 100
+       AND a.plan_name IS NOT DISTINCT FROM v_name
+       AND a.duration IS NOT DISTINCT FROM (CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END)
+       AND a.category IS NOT DISTINCT FROM (CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END)
+       AND a.created_at > now() - interval '1 hour'
+     ORDER BY a.created_at DESC
+     LIMIT 1;
+  END IF;
+
+  -- 3. A new attempt.
+  IF v_id IS NULL THEN
+    -- Another request is creating this member's order right now (its draft has no order yet).
+    -- The order route expires a draft whose order creation failed, so this never sticks.
+    IF EXISTS (
+      SELECT 1 FROM public.razorpay_payment_attempts a
+       WHERE a.member_id = v_member.id AND a.kind = p_kind AND a.status = 'draft'
+         AND a.created_at > now() - interval '1 minute'
+    ) THEN
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'PAYMENT_STARTING';
+    END IF;
+
+    INSERT INTO public.razorpay_payment_attempts
+      (gym_id, member_id, kind, plan_name, duration, months, category, amount, amount_paise,
+       razorpay_account_id, idempotency_key)
+    VALUES
+      (v_member.gym_id, v_member.id, p_kind, v_name,
+       CASE WHEN p_kind = 'renewal' THEN v_plan->>'duration' END,
+       CASE WHEN p_kind = 'renewal' THEN (v_plan->>'months')::int END,
+       CASE WHEN p_kind = 'renewal' THEN v_plan->>'category' ELSE 'both' END,
+       v_amount, v_amount::bigint * 100, v_account, p_idempotency_key)
+    RETURNING id INTO v_id;
+  END IF;
 
   SELECT g.name INTO v_gym FROM public.gyms g WHERE g.id = v_member.gym_id;
 
   RETURN jsonb_build_object(
     'attemptId', v_id,
+    'orderId', v_order,
     'gymId', v_member.gym_id,
     'gymName', COALESCE(v_gym, ''),
     'kind', p_kind,
-    'planName', CASE WHEN p_kind = 'renewal' THEN v_plan->>'name' ELSE 'Due payment' END,
+    'planName', v_name,
     'amount', v_amount,
     'amountPaise', v_amount::bigint * 100,
     'memberName', v_member.name,
@@ -5034,7 +5163,7 @@ SET search_path = ''
 AS $$
 DECLARE
   -- Columns an owner may write. Everything else is admin/billing state.
-  v_allowed TEXT[] := ARRAY['name','city','phone','gst_number','onboarding_completed','onboarding_data'];
+  v_allowed TEXT[] := ARRAY['name','city','phone','gst_number','onboarding_completed','onboarding_data','ai_connector_enabled'];
 BEGIN
   IF public.is_trusted_db_caller() THEN
     RETURN NEW;
@@ -6361,6 +6490,8 @@ ALTER TABLE admin_messages           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE support_tickets          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_plan_prices          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_gamification_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_connector_audit       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_action_previews       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE member_achievements      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gamification_awards      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_events               ENABLE ROW LEVEL SECURITY;
@@ -6552,6 +6683,49 @@ CREATE POLICY "Owner can update own gamification settings"
   ON gym_gamification_settings FOR UPDATE
   USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
   WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+-- ────────────────────────────────────────────────────────────
+-- policies on ai_connector_audit / ai_action_previews
+-- ────────────────────────────────────────────────────────────
+
+-- Audit is append-only for the owner's own token: no UPDATE or DELETE policy.
+DROP POLICY IF EXISTS "Owner can read own ai audit" ON ai_connector_audit;
+CREATE POLICY "Owner can read own ai audit"
+  ON ai_connector_audit FOR SELECT
+  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+DROP POLICY IF EXISTS "Owner can insert own ai audit" ON ai_connector_audit;
+CREATE POLICY "Owner can insert own ai audit"
+  ON ai_connector_audit FOR INSERT
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
+
+DROP POLICY IF EXISTS "Owner can read own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can read own ai previews"
+  ON ai_action_previews FOR SELECT
+  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+
+DROP POLICY IF EXISTS "Owner can insert own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can insert own ai previews"
+  ON ai_action_previews FOR INSERT
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
+
+DROP POLICY IF EXISTS "Owner can update own ai previews" ON ai_action_previews;
+CREATE POLICY "Owner can update own ai previews"
+  ON ai_action_previews FOR UPDATE
+  USING (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  )
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+  );
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_events
@@ -7327,6 +7501,17 @@ REVOKE ALL ON public.gym_gamification_settings FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.gym_gamification_settings TO authenticated;
 REVOKE ALL ON public.member_achievements FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.member_achievements TO authenticated;
+
+-- ── AI connector tables ──────────────────────────────────────
+-- Audit is append-only (no UPDATE); previews are single-use, so they are updated (used_at) but never deleted.
+REVOKE ALL ON public.ai_connector_audit FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.ai_connector_audit TO authenticated;
+REVOKE ALL ON public.ai_action_previews FROM PUBLIC, anon, authenticated;
+-- Column grants: a client holding the owner's token could otherwise re-arm a used preview, extend
+-- its expiry or backdate created_at through PostgREST. consumePreview only ever sets used_at.
+GRANT SELECT ON public.ai_action_previews TO authenticated;
+GRANT INSERT (gym_id, user_id, action, args, summary, expires_at) ON public.ai_action_previews TO authenticated;
+GRANT UPDATE (used_at) ON public.ai_action_previews TO authenticated;
 REVOKE ALL ON public.gamification_awards FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, DELETE ON public.gamification_awards TO authenticated;
 
@@ -7479,8 +7664,8 @@ GRANT ALL ON public.gym_razorpay_accounts TO service_role;
 REVOKE ALL ON public.razorpay_payment_attempts FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.razorpay_payment_attempts TO authenticated;
 GRANT ALL ON public.razorpay_payment_attempts TO service_role;
-REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER) TO authenticated;
+REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_owner_razorpay_status() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_owner_razorpay_status() TO authenticated;
 REVOKE ALL ON FUNCTION public.attach_razorpay_order(UUID, TEXT) FROM PUBLIC, anon, authenticated;

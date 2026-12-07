@@ -17,6 +17,9 @@ export const dynamic = 'force-dynamic'
 const RPC_ERRORS: Record<string, { status: number; code: string; message: string }> = {
   NOT_CONNECTED: { status: 409, code: 'NOT_CONNECTED', message: 'Online payment is not available for your gym right now.' },
   ALREADY_PENDING: { status: 409, code: 'ALREADY_PENDING', message: 'You already have a payment waiting for review.' },
+  PAYMENT_STARTING: { status: 409, code: 'PAYMENT_STARTING', message: 'Your payment is already starting. Please wait a moment.' },
+  ALREADY_PAID: { status: 409, code: 'ALREADY_PAID', message: 'This payment is already done.' },
+  IDEMPOTENCY_MISMATCH: { status: 409, code: 'IDEMPOTENCY_MISMATCH', message: 'The payment details changed. Please tap Pay again.' },
   INVALID_PLAN: { status: 400, code: 'INVALID_PLAN', message: 'That plan is not available. Please choose again.' },
   NO_PLANS: { status: 409, code: 'NO_PLANS', message: 'Your gym has not set up any plans yet.' },
   NOTHING_DUE: { status: 409, code: 'NOTHING_DUE', message: 'You have no pending dues to pay.' },
@@ -27,6 +30,8 @@ const RPC_ERRORS: Record<string, { status: number; code: string; message: string
 
 type BeginResult = {
   attemptId: string
+  /** Set when the database handed back this member's open order for the same thing (no new order). */
+  orderId: string | null
   gymId: string
   gymName: string
   kind: 'renewal' | 'due'
@@ -74,6 +79,7 @@ export async function POST(req: NextRequest) {
     p_kind: input.kind,
     p_plan_key: input.kind === 'renewal' ? input.plan_key : null,
     p_amount: input.kind === 'due' ? input.amount : null,
+    p_idempotency_key: input.idempotency_key ?? null,
   })
   if (error || !data) {
     const known = RPC_ERRORS[error?.message ?? '']
@@ -87,18 +93,22 @@ export async function POST(req: NextRequest) {
   const admin = createAdminClient()
   try {
     const token = await getGymAccessToken(begin.gymId, { store: supabaseTokenStore(admin) })
-    const order = await createOrder(token.accessToken, {
-      amountPaise: begin.amountPaise,
-      receipt: begin.attemptId,
-      notes: { attempt_id: begin.attemptId, gym_id: begin.gymId, kind: begin.kind },
-    })
-    // The order is only trusted once it is tied to the attempt; anything else is a server error.
-    if (order.amount !== begin.amountPaise) throw new Error('Order amount differs from the attempt')
-    const { data: attached, error: attachError } = await admin.rpc('attach_razorpay_order', {
-      p_attempt_id: begin.attemptId,
-      p_order_id: order.id,
-    })
-    if (attachError || attached !== true) throw new Error(`attach_razorpay_order failed: ${attachError?.message ?? 'not attached'}`)
+    let orderId = begin.orderId
+    if (!orderId) {
+      const order = await createOrder(token.accessToken, {
+        amountPaise: begin.amountPaise,
+        receipt: begin.attemptId,
+        notes: { attempt_id: begin.attemptId, gym_id: begin.gymId, kind: begin.kind },
+      })
+      // The order is only trusted once it is tied to the attempt; anything else is a server error.
+      if (order.amount !== begin.amountPaise) throw new Error('Order amount differs from the attempt')
+      const { data: attached, error: attachError } = await admin.rpc('attach_razorpay_order', {
+        p_attempt_id: begin.attemptId,
+        p_order_id: order.id,
+      })
+      if (attachError || attached !== true) throw new Error(`attach_razorpay_order failed: ${attachError?.message ?? 'not attached'}`)
+      orderId = order.id
+    }
 
     const prefill: RazorpayOrderResponse['prefill'] = {}
     if (begin.memberName) prefill.name = begin.memberName
@@ -107,7 +117,7 @@ export async function POST(req: NextRequest) {
 
     const response: RazorpayOrderResponse = {
       attemptId: begin.attemptId,
-      orderId: order.id,
+      orderId,
       key: token.publicToken,
       amountPaise: begin.amountPaise,
       currency: 'INR',
@@ -117,6 +127,16 @@ export async function POST(req: NextRequest) {
     }
     return apiSuccess(response, 201)
   } catch (err) {
+    // Release the draft so the member's retry is not refused as PAYMENT_STARTING. Only a draft: once
+    // an order is attached the attempt stays payable, and the webhook or reconcile settles it.
+    if (!begin.orderId) {
+      const { error: expireError } = await admin
+        .from('razorpay_payment_attempts')
+        .update({ status: 'expired', updated_at: new Date().toISOString() })
+        .eq('id', begin.attemptId)
+        .eq('status', 'draft')
+      if (expireError) logger.warn('razorpay_order_draft_expire_failed', { attemptId: begin.attemptId, error: expireError.message })
+    }
     if (err instanceof RazorpayNotConnectedError) {
       return apiError(409, 'NOT_CONNECTED', RPC_ERRORS.NOT_CONNECTED.message)
     }

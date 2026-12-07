@@ -9,8 +9,10 @@ const m = vi.hoisted(() => ({
   fetchPayment: vi.fn(),
   rpc: vi.fn(),
   attempt: null as Record<string, unknown> | null,
+  after: vi.fn(),
 }))
 
+vi.mock('next/server', () => ({ after: m.after }))
 vi.mock('@/lib/renewal/afterApproval', () => ({ runAfterApproval: m.runAfterApproval }))
 vi.mock('@/lib/razorpay/api', () => ({
   capturePayment: m.capturePayment,
@@ -67,6 +69,16 @@ describe('confirmRazorpayPayment', () => {
       p_order_id: 'order_1', p_payment_id: 'pay_1', p_account_id: 'acc_1', p_amount_paise: 99900,
       p_currency: 'INR', p_method: 'upi', p_refunded_paise: 0,
     })
+  })
+
+  it('defers the side effects past the response when asked (the webhook 5 s limit)', async () => {
+    m.rpc.mockResolvedValueOnce({ data: applied, error: null })
+    const res = await confirmRazorpayPayment(admin, captured, 'acc_1', undefined, { deferEffects: true })
+    expect(res.result).toBe('applied')
+    expect(m.runAfterApproval).not.toHaveBeenCalled()
+    expect(m.after).toHaveBeenCalledTimes(1)
+    await m.after.mock.calls[0][0]()
+    expect(m.runAfterApproval).toHaveBeenCalledTimes(1)
   })
 
   it('never runs effects for needs_review or a second payment', async () => {

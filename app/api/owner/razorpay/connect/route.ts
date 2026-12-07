@@ -20,11 +20,11 @@ const STATE_TTL_SECONDS = 600
 const RAZORPAY_STATE_COOKIE = 'gf_razorpay_state'
 
 function toAccount(req: NextRequest, query: string) {
-  return NextResponse.redirect(new URL(`/owner/account?${query}`, req.nextUrl.origin), { headers: NO_STORE })
+  return NextResponse.redirect(new URL(`/owner/account/integrations?${query}`, req.nextUrl.origin), { headers: NO_STORE })
 }
 
 /**
- * GET /api/owner/razorpay/connect — a plain link from the account page, not a fetch.
+ * GET /api/owner/razorpay/connect — a plain link from the Integrations page, not a fetch.
  *
  * Starts Razorpay OAuth for the signed-in owner's gym. `state` is bound to the browser by an
  * httpOnly cookie and to this owner and gym by Redis (10 min, single use), the same pattern as
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     }
 
     const { allowed } = await checkRateLimit(user.id, 'GET /api/owner/razorpay/connect', 10)
-    if (!allowed) return toAccount(req, 'razorpay=error&reason=state')
+    if (!allowed) return toAccount(req, 'razorpay=error&reason=rate_limited')
 
     const state = randomState()
     await redis.set(`razorpay-oauth:${state}`, { userId: user.id, gymId: gym.id }, { ex: STATE_TTL_SECONDS })

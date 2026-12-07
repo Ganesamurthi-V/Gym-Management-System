@@ -21,15 +21,16 @@ const SERVICE_ONLY = [
   ['apply_razorpay_payment', 'TEXT, TEXT, TEXT, BIGINT, TEXT, TEXT, BIGINT'],
   ['record_razorpay_adjustment', 'TEXT, BIGINT, BOOLEAN'],
 ] as const
-const AUTHENTICATED = [
-  ['begin_member_online_payment', 'TEXT, TEXT, INTEGER'],
+// begin_member_online_payment gained the idempotency key in 20261205100000; the canonical file has that end state.
+const authenticated = (label: string) => [
+  ['begin_member_online_payment', label === 'schema' ? 'TEXT, TEXT, INTEGER, UUID' : 'TEXT, TEXT, INTEGER'],
   ['get_owner_razorpay_status', ''],
 ] as const
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 for (const [label, sql] of Object.entries(files)) {
   describe(`razorpay SQL (${label})`, () => {
-    for (const [name] of [...SERVICE_ONLY, ...AUTHENTICATED]) {
+    for (const [name] of [...SERVICE_ONLY, ...authenticated(label)]) {
       it(`${name} is SECURITY DEFINER with an empty search_path and takes no gym or member id`, () => {
         const b = body(sql, name)
         expect(b).toContain('SECURITY DEFINER')
@@ -46,7 +47,7 @@ for (const [label, sql] of Object.entries(files)) {
       })
     }
 
-    for (const [name, args] of AUTHENTICATED) {
+    for (const [name, args] of authenticated(label)) {
       it(`${name} derives the caller from auth.uid() and is granted to authenticated only`, () => {
         expect(body(sql, name)).toContain('auth.uid()')
         expect(sql).toMatch(new RegExp(`REVOKE ALL ON FUNCTION public\\.${name}\\(${esc(args)}\\) FROM PUBLIC, anon;`))
@@ -93,6 +94,36 @@ for (const [label, sql] of Object.entries(files)) {
   })
 }
 
+const idempotencyFiles = {
+  migration: read('supabase/migrations/20261205100000_razorpay_idempotent_checkout.sql'),
+  schema: files.schema,
+}
+for (const [label, sql] of Object.entries(idempotencyFiles)) {
+  describe(`razorpay idempotent checkout SQL (${label})`, () => {
+    it('keeps one attempt per member per key', () => {
+      expect(sql).toMatch(/idempotency_key\s+UUID/)
+      expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS uq_razorpay_payment_attempts_member_idempotency\s+ON (public\.)?razorpay_payment_attempts \(member_id, idempotency_key\) WHERE idempotency_key IS NOT NULL;/)
+    })
+
+    it('replaces the 3-argument function and grants the new one to authenticated only', () => {
+      expect(sql).toContain('DROP FUNCTION IF EXISTS public.begin_member_online_payment(TEXT, TEXT, INTEGER);')
+      expect(sql).toContain('REVOKE ALL ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) FROM PUBLIC, anon;')
+      expect(sql).toContain('GRANT EXECUTE ON FUNCTION public.begin_member_online_payment(TEXT, TEXT, INTEGER, UUID) TO authenticated;')
+    })
+
+    it('locks the member, replays a key to the same order, and never reuses a key for another payment', () => {
+      const b = body(sql, 'begin_member_online_payment')
+      expect(b).toMatch(/WHERE m\.auth_user_id = auth\.uid\(\)\s+LIMIT 1\s+FOR UPDATE;/)
+      expect(b).toContain('WHERE a.member_id = v_member.id AND a.idempotency_key = p_idempotency_key;')
+      expect(b).toContain("MESSAGE = 'IDEMPOTENCY_MISMATCH'")
+      expect(b).toContain("MESSAGE = 'ALREADY_PAID'")
+      expect(b).toContain("ELSIF v_prior.status = 'created' AND v_prior.razorpay_account_id = v_account THEN")
+      expect(b).toContain("'orderId', v_order")
+      expect(b).toMatch(/v_amount, v_amount::bigint \* 100, v_account, p_idempotency_key\)/)
+    })
+  })
+}
+
 describe('renewal date rule the SQL mirrors', () => {
   // The SQL comment claims parity with date-fns; these are the cases it relies on.
   it('covered member starts the day after the latest end, lapsed member starts today', () => {
@@ -107,3 +138,27 @@ describe('renewal date rule the SQL mirrors', () => {
     expect(renewalEndDate('2026-11-30', 3)).toBe('2027-02-28')
   })
 })
+
+// Custom-length plans (20261206100000): the canonical schema and the migration agree.
+const customFiles = {
+  migration: read('supabase/migrations/20261206100000_custom_length_plans.sql'),
+  schema: files.schema,
+}
+for (const [label, sql] of Object.entries(customFiles)) {
+  describe(`custom-length plans SQL (${label})`, () => {
+    it('lets memberships, renewal requests and online payments hold a custom plan of 1 to 24 months', () => {
+      expect(sql).toMatch(/plan IN \('monthly', 'quarterly', 'annual', 'custom'\)/)
+      expect((sql.match(/duration IN \('monthly', 'quarterly', 'annual', 'custom'\)/g) ?? []).length).toBe(2)
+      expect((sql.match(/months BETWEEN 1 AND 24\)/g) ?? []).length).toBe(2)
+      expect(sql).not.toMatch(/months IN \(1, 3, 12\)/)
+    })
+
+    it('offers a custom plan with its own month count, only 1 to 24', () => {
+      const b = body(sql, 'renewal_plan_options')
+      expect(b).toContain("WHEN 'custom' THEN CASE")
+      expect(b).toContain("(e.elem->>'customDurationMonths') ~ '^[0-9]{1,2}$'")
+      expect(b).toContain("(e.elem->>'customDurationMonths')::int BETWEEN 1 AND 24")
+      expect(b).toContain('WHERE t.months IS NOT NULL')
+    })
+  })
+}

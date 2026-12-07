@@ -84,7 +84,13 @@ export async function POST(req: NextRequest) {
     }
 
     log.start('AI')
-    const result = await composeEmail({ instruction, recipientName: thread?.counterparty_name ?? null, gymNames, earlierEmail })
+    const result = await composeEmail({
+      instruction,
+      recipientName: thread?.counterparty_name ?? null,
+      gymNames,
+      earlierEmail,
+      conversationId: thread?.id ?? null,
+    })
     log.end('AI')
 
     if (!result.ok) {

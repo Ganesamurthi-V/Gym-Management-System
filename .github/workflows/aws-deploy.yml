@@ -94,6 +94,8 @@ jobs:
       NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${{ vars.NEXT_PUBLIC_VAPID_PUBLIC_KEY }}
       NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
       NEXT_PUBLIC_SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
+      NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: ${{ vars.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN }}
+      NEXT_PUBLIC_POSTHOG_HOST: ${{ vars.NEXT_PUBLIC_POSTHOG_HOST }}
       TRIAL_DURATION_DAYS: ${{ vars.TRIAL_DURATION_DAYS }}
       RESEND_FROM: ${{ vars.RESEND_FROM }}
       WHATSAPP_API_VERSION: ${{ vars.WHATSAPP_API_VERSION }}
@@ -118,6 +120,11 @@ jobs:
         working-directory: infra
       - run: npx sst deploy --stage production
         working-directory: infra
+        # `next build` (run by OpenNext inside this step) died with "JavaScript heap out of memory" at Node's
+        # ~2 GB default once the app grew a little; earlier deploys had passed with almost no headroom.
+        # A hosted runner has ~7 GB, so 5 GB leaves room for the OS and SST itself.
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
 
   # Separate SST app (infra/sst.admin.config.ts) for the admin panel. Secrets live in that app's own
   # SST stage; only public values and the ACM certificate ARN come from repository variables.

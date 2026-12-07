@@ -163,7 +163,7 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
       </div>
 
       <p className="text-xs text-slate-500">
-        Changes apply to new sign-ups and renewals. Plans with custom length are not offered for online renewal in the member app.
+        Changes apply to new sign-ups and renewals.
       </p>
 
       {unreadable > 0 && (
@@ -293,18 +293,6 @@ function Overlay({ children, onClose }: { children: React.ReactNode; onClose: ()
   )
 }
 
-function Toggle({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled: boolean }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}
-      className="w-full min-h-[44px] flex items-center justify-between text-sm text-slate-700">
-      <span>{label}</span>
-      <span className={cn('w-11 h-6 rounded-full p-0.5 transition-colors', checked ? 'bg-brand-500' : 'bg-slate-300')}>
-        <span className={cn('block w-5 h-5 rounded-full bg-white transition-transform', checked && 'translate-x-5')} />
-      </span>
-    </button>
-  )
-}
-
 function PlanModal({ title, draft, onChange, onClose, onSubmit, saving, error }: {
   title: string; draft: Draft; onChange: (d: Draft) => void; onClose: () => void
   onSubmit: () => void; saving: boolean; error: string
@@ -364,15 +352,6 @@ function PlanModal({ title, draft, onChange, onClose, onSubmit, saving, error }:
             <input className={input} inputMode="numeric" value={draft.joiningFee} disabled={saving} onChange={(e) => set('joiningFee', e.target.value)} />
           </label>
         </div>
-
-        <Toggle label="Offer a discount" checked={draft.hasDiscount} disabled={saving} onChange={(v) => set('hasDiscount', v)} />
-        {draft.hasDiscount && (
-          <label className="block space-y-1 text-sm text-slate-700">
-            Discount percent
-            <input className={input} inputMode="numeric" value={draft.discountPercent} disabled={saving} onChange={(e) => set('discountPercent', e.target.value)} />
-          </label>
-        )}
-        <Toggle label="Allow freezing" checked={draft.hasFreezeOption} disabled={saving} onChange={(v) => set('hasFreezeOption', v)} />
 
         {error && <div role="alert" className="rounded-xl bg-red-50 text-red-700 px-3 py-2 text-sm">{error}</div>}
 

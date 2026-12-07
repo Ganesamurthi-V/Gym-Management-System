@@ -51,7 +51,7 @@ type MembershipsRow = {
   id: string
   member_id: string
   gym_id: string
-  plan: 'monthly' | 'quarterly' | 'annual'
+  plan: 'monthly' | 'quarterly' | 'annual' | 'custom'
   category: 'strength' | 'cardio' | 'both' | null
   start_date: string   // ISO date YYYY-MM-DD
   end_date: string     // ISO date YYYY-MM-DD

@@ -32,7 +32,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'https://app.thegymflow.in'),
   title: 'gymflow — Gym Management',
   description:
-    'A powerful, intelligent management system for modern fitness centers in Tamil Nadu and Puducherry.',
+    'A powerful, intelligent management system for modern fitness centers in India.',
 }
 
 export const viewport: Viewport = {

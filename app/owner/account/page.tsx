@@ -1,7 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { AccountClient } from './AccountClient'
 import { startPageTimer, timed } from '@/lib/perf'
-import { getRazorpayStatus } from './razorpay-actions'
 
 // No `dynamic = 'force-dynamic'`: this page reads the auth cookie, which
 // already makes it dynamic. The export was redundant.
@@ -21,18 +20,13 @@ export default async function AccountPage() {
   // Extract onboarding details stored in JSONB
   const ob = (gym.onboarding_data ?? {}) as Record<string, any>
 
-  // The three counts and the UPI config are all independent. The UPI lookup
-  // used to run as a fifth sequential stage after the counts resolved.
-  const [membersRes, membershipsRes, attendanceRes, upiRes, razorpayStatus] = await Promise.all([
+  const [membersRes, membershipsRes, attendanceRes] = await Promise.all([
     timed('members count', () =>
       supabase.from('members').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
     timed('memberships count', () =>
       supabase.from('memberships').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
     timed('attendance count', () =>
       supabase.from('attendance').select('id', { count: 'exact', head: true }).eq('gym_id', gym.id)),
-    timed('upi config', () =>
-      supabase.from('gym_upi_config').select('*').eq('gym_id', gym.id).maybeSingle()),
-    timed('razorpay status', () => getRazorpayStatus()),
   ])
 
   done()
@@ -56,8 +50,6 @@ export default async function AccountPage() {
       planType={gym.plan_type ?? null}
       trialEndsAt={gym.trial_ends_at ?? null}
       subscriptionEndsAt={gym.subscription_ends_at ?? null}
-      upiConfig={upiRes.data ?? null}
-      razorpayStatus={razorpayStatus}
     />
   )
 }

@@ -26,12 +26,14 @@ function initialsOf(name: string): string {
  * MemberShell already pads the top safe area with `pt-safe-top` above <main>. A sticky element
  * would otherwise stick at the very top of the viewport, under the status bar, so the bar cancels
  * that shell padding with a negative margin and re-adds it as its own padding: it sits in the same
- * place at rest and keeps clear of the notch once stuck.
+ * place at rest and keeps clear of the notch once stuck. The padding is floored at 0.75rem because
+ * Android Chrome / PWAs without a cutout report an inset of 0, which left the bar flush against the
+ * status bar.
  */
 export function MemberTopBar(props: Props) {
   return (
     <header
-      className="sticky top-0 z-[var(--z-sticky)] -mt-[env(safe-area-inset-top,0px)] bg-surface/90 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md"
+      className="sticky top-0 z-[var(--z-sticky)] -mt-[env(safe-area-inset-top,0px)] bg-surface/90 pt-[max(env(safe-area-inset-top,0px),0.75rem)] backdrop-blur-md"
     >
       <div className="flex h-14 items-center gap-3 px-4 xs:px-5 sm:px-6">
         {props.variant === 'root' ? (

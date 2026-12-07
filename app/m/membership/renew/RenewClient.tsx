@@ -3,15 +3,18 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import posthog from 'posthog-js'
 import { motion } from 'framer-motion'
 import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
 import { spring } from '@/lib/motion'
 import { cn, formatCurrency } from '@/lib/utils'
-import type { RenewalCategory, RenewalPageData } from '@/types/renewal'
+import type { RenewalCategory, RenewalPageData, RenewalPlanOption } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
 import { RENEW_DRAFT_KEY, loadDraft, saveDraft } from './paymentDraft'
-import RazorpayPayButton from './RazorpayPayButton'
+import type { PaymentReceipt } from './RazorpayPayButton'
+import RenewStepper from './RenewStepper'
+import PaymentSuccess from './PaymentSuccess'
 
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
 
@@ -31,9 +34,10 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
 
   const [categoryPick, setCategoryPick] = useState<RenewalCategory | null>(null)
   const [planKey, setPlanKey] = useState<string | null>(null)
-  // Set once a Razorpay payment is applied or sent for review. Kept in client state because an online payment
-  // creates no renewal request, so the refreshed server data alone would show the plan picker again.
-  const [paidOnline, setPaidOnline] = useState<string | null>(null)
+  // Set once a Razorpay payment is applied or sent for review, with the plan it paid for. Kept in client
+  // state because an online payment creates no renewal request, so the refreshed server data alone would
+  // show the plan picker again.
+  const [paid, setPaid] = useState<{ receipt: PaymentReceipt; plan: RenewalPlanOption } | null>(null)
 
   // Restore the member's choice if the page was reloaded while they were in a UPI app, and keep it up to date.
   useEffect(() => {
@@ -54,20 +58,19 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   const upi = options.upi
 
   // --- terminal / blocked states ---
-  if (paidOnline) {
+  if (paid) {
+    const { receipt, plan: p } = paid
     return (
-      <section className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5" aria-live="polite">
-        <p className="flex items-center gap-2 text-sm font-bold text-emerald-600">
-          <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
-          {paidOnline}
-        </p>
-        <Link
-          href="/m/membership"
-          className={cn('mt-4 inline-flex min-h-[44px] items-center rounded-full bg-brand-500 px-5 text-sm font-bold text-white', focus)}
-        >
-          Back to membership
-        </Link>
-      </section>
+      <PaymentSuccess
+        receipt={receipt}
+        amount={p.price}
+        gymName={options.gymName}
+        rows={[
+          { label: 'Plan', value: p.name },
+          { label: 'Duration', value: durationLabel(p.months) },
+          ...(receipt.status === 'applied' && receipt.endDate ? [{ label: 'Valid until', value: fmtDate(receipt.endDate) }] : []),
+        ]}
+      />
     )
   }
 
@@ -139,6 +142,11 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
       })
       const json = await res.json().catch(() => null)
       if (res.ok && json?.success) {
+        posthog.capture('renewal_request_submitted', {
+          payment_method: 'upi_proof',
+          membership_category: plan.category,
+          duration_months: plan.months,
+        })
         router.refresh()
         return null
       }
@@ -146,6 +154,39 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
     } catch {
       return 'Could not reach the server. Check your connection and try again.'
     }
+  }
+
+  if (options.online) {
+    return (
+      <div className="space-y-5">
+        {latest?.status === 'rejected' && (
+          <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
+            <p className="flex items-center gap-2 text-sm font-bold text-amber-600">
+              <AlertCircle aria-hidden="true" className="h-4 w-4" />
+              Your last request was not approved
+            </p>
+            {latest.rejectReason && <p className="mt-1 text-sm text-slate-600">{latest.rejectReason}</p>}
+          </div>
+        )}
+        <RenewStepper
+          categories={categories}
+          category={category}
+          plans={plans}
+          plan={plan}
+          onCategory={(c) => { setCategoryPick(c); setPlanKey(null) }}
+          onPlan={setPlanKey}
+          onPaid={(receipt) => {
+            if (!plan) return
+            posthog.capture('online_renewal_paid', {
+              membership_category: plan.category,
+              duration_months: plan.months,
+              amount: plan.price,
+            })
+            setPaid({ receipt, plan })
+          }}
+        />
+      </div>
+    )
   }
 
   const stepTitle = 'text-base font-bold text-slate-900'
@@ -211,41 +252,6 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
             ))}
           </div>
         </fieldset>
-      )}
-
-      {plan && options.online && (
-        <section aria-labelledby="pay-title">
-          <h2 id="pay-title" className={stepTitle}>{planStep + 1}. Pay {formatCurrency(plan.price)}</h2>
-          <div className="tile mt-3 flex items-center justify-between bg-brand-50 p-4">
-            <div>
-              <p className="text-xs text-slate-500">{plan.name} · {durationLabel(plan.months)}</p>
-              <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Amount to pay</p>
-            </div>
-            <p className="text-3xl font-bold tracking-tight text-slate-900">{formatCurrency(plan.price)}</p>
-          </div>
-          <div className="mt-3">
-            <RazorpayPayButton
-              kind="renewal"
-              planKey={plan.key}
-              label={`Pay ${formatCurrency(plan.price)} online`}
-              onDone={setPaidOnline}
-            />
-            <p className="mt-2 text-center text-xs text-slate-500">UPI, card or net banking. Renews automatically.</p>
-          </div>
-          {upi && (
-            <>
-              <h3 className="mt-8 text-sm font-bold text-slate-700">Or pay by UPI and upload proof</h3>
-              <UpiPayPanel upi={upi} amount={plan.price} note={`Renewal ${plan.name}`} />
-            </>
-          )}
-        </section>
-      )}
-
-      {plan && options.online && upi && (
-        <section aria-labelledby="proof-title">
-          <h2 id="proof-title" className="text-sm font-bold text-slate-700">Upload proof of your UPI payment</h2>
-          <ProofUpload onSubmit={submit} />
-        </section>
       )}
 
       {plan && !options.online && upi && (

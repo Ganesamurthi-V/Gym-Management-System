@@ -51,6 +51,31 @@ export function upiOpenedRecently(): boolean {
   }
 }
 
+/**
+ * An online (Razorpay) payment in progress: saved when Checkout opens, cleared once the result is known
+ * or the member cancels. Kept in localStorage, not sessionStorage, because Android often closes the
+ * installed app while the member is in their UPI app; on return, CheckoutResume sends them back to
+ * the checkout page, which checks this payment.
+ */
+export const ONLINE_ATTEMPT_KEY = 'gf-razorpay-attempt'
+export type OnlineAttempt = { attemptId: string; orderId: string | null; kind: 'renewal' | 'due' }
+
+export const CHECKOUT_PATH: Record<OnlineAttempt['kind'], string> = {
+  renewal: '/m/membership/renew',
+  due: '/m/membership/pay-due',
+}
+
+export function loadOnlineAttempt(): OnlineAttempt | null {
+  const v = loadDraft<OnlineAttempt>(ONLINE_ATTEMPT_KEY)
+  return v && v.attemptId && (v.kind === 'renewal' || v.kind === 'due') ? v : null
+}
+
+export function clearOnlineAttempt(): void {
+  try {
+    localStorage.removeItem(ONLINE_ATTEMPT_KEY)
+  } catch { /* storage unavailable */ }
+}
+
 /** After a successful submit, or when the member starts over. */
 export function clearPaymentDraft(): void {
   try {

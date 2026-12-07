@@ -9,7 +9,9 @@ import type { RenewalPageData } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from '../renew/UpiPayPanel'
 import ProofUpload from '../renew/ProofUpload'
 import { DUE_DRAFT_KEY, loadDraft, saveDraft } from '../renew/paymentDraft'
-import RazorpayPayButton from '../renew/RazorpayPayButton'
+import RazorpayPayButton, { type PaymentReceipt } from '../renew/RazorpayPayButton'
+import PaymentSuccess from '../renew/PaymentSuccess'
+import { CheckoutBar, CheckoutBarSpacer, OrderSummary, SummaryRow } from '../renew/CheckoutParts'
 
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
 
@@ -18,8 +20,9 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
   const { options, pendingDue, latestDue } = data
   const upi = options.upi
   const [amountText, setAmountText] = useState(String(pendingDue))
-  // Message from a finished Razorpay payment. Client state so it survives the refresh that lowers pendingDue.
-  const [paidOnline, setPaidOnline] = useState<string | null>(null)
+  // A finished Razorpay payment, with the amount paid and the dues before it. Client state so it survives
+  // the refresh that lowers pendingDue.
+  const [paid, setPaid] = useState<{ receipt: PaymentReceipt; amount: number; dueBefore: number } | null>(null)
   // Resync when the server value changes (router.refresh after a payment is confirmed).
   const [prevDue, setPrevDue] = useState(pendingDue)
   if (prevDue !== pendingDue) {
@@ -52,18 +55,30 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     !!latestDue.reviewedAt &&
     Date.now() - new Date(latestDue.reviewedAt).getTime() < APPROVED_VISIBLE_MS
 
-  const paidOnlineBanner = paidOnline && (
-    <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" role="status">
-      <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
-      {paidOnline}
-    </p>
-  )
+  if (paid) {
+    const { receipt, amount: paidAmount, dueBefore } = paid
+    const collected = receipt.collected ?? paidAmount
+    return (
+      <PaymentSuccess
+        receipt={receipt}
+        amount={paidAmount}
+        gymName={options.gymName}
+        rows={
+          receipt.status === 'applied'
+            ? [
+                { label: 'Paid towards dues', value: formatCurrency(collected) },
+                { label: 'Dues left', value: formatCurrency(Math.max(0, dueBefore - collected)) },
+              ]
+            : [{ label: 'Dues before payment', value: formatCurrency(dueBefore) }]
+        }
+      />
+    )
+  }
 
   if (pendingDue === 0) {
     return (
       <div className="space-y-4">
-        {paidOnlineBanner}
-        {!paidOnline && recentlyApproved && (
+        {recentlyApproved && (
           <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" aria-live="polite">
             <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
             Your payment was confirmed.
@@ -151,7 +166,6 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
           <p className="mt-1 text-xs text-slate-500">You can try again below.</p>
         </div>
       )}
-      {paidOnlineBanner}
       {recentlyApproved && (
         <p className="flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-600" role="status">
           <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0" />
@@ -185,33 +199,24 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
       </section>
 
       {options.online && !amountError && (
-        <section aria-labelledby="pay-title">
-          <h2 id="pay-title" className={stepTitle}>2. Pay {formatCurrency(amount)}</h2>
-          <div className="mt-3">
+        <>
+          <OrderSummary>
+            <SummaryRow label="Pending dues" value={formatCurrency(pendingDue)} />
+            <SummaryRow label="Paying now" value={formatCurrency(amount)} />
+            <SummaryRow label="Left to pay after this" value={formatCurrency(pendingDue - amount)} />
+          </OrderSummary>
+          <CheckoutBarSpacer />
+          <CheckoutBar total={amount}>
             {/* Keyed on the balance so a partial payment leaves a fresh button for the rest. */}
             <RazorpayPayButton
               key={pendingDue}
               kind="due"
               amount={amount}
-              label={`Pay ${formatCurrency(amount)} online`}
-              onDone={setPaidOnline}
+              label={`Pay ${formatCurrency(amount)}`}
+              onDone={(_message, receipt) => setPaid({ receipt, amount, dueBefore: pendingDue })}
             />
-            <p className="mt-2 text-center text-xs text-slate-500">UPI, card or net banking. Updates your dues automatically.</p>
-          </div>
-          {upi && (
-            <>
-              <h3 className="mt-8 text-sm font-bold text-slate-700">Or pay by UPI and upload proof</h3>
-              <UpiPayPanel upi={upi} amount={amount} note="Dues payment" />
-            </>
-          )}
-        </section>
-      )}
-
-      {options.online && upi && (
-        <section aria-labelledby="proof-title">
-          <h2 id="proof-title" className="text-sm font-bold text-slate-700">Upload proof of your UPI payment</h2>
-          <ProofUpload onSubmit={submit} disabled={!!amountError} />
-        </section>
+          </CheckoutBar>
+        </>
       )}
 
       {!options.online && upi && !amountError && (

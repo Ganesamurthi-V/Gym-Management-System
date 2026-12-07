@@ -3,8 +3,33 @@
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
 import * as Sentry from "@sentry/nextjs";
+import posthog from "posthog-js";
 
 const isProd = process.env.NODE_ENV === 'production';
+const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim();
+const host = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim();
+
+if (token && host) {
+  posthog.init(token, {
+    api_host: host,
+    defaults: '2026-08-30',
+    capture_exceptions: true,
+    // Every screen shows member names, phones and payments: collect nothing readable.
+    person_profiles: 'identified_only',
+    mask_all_text: true,
+    session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+    // Forward the browser's PostHog distinct and session IDs on same-origin API requests.
+    tracing_headers: [window.location.hostname],
+    debug: process.env.NODE_ENV === 'development',
+  });
+} else if (process.env.NODE_ENV === 'development') {
+  const missingVariable = token
+    ? 'NEXT_PUBLIC_POSTHOG_HOST'
+    : 'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN';
+  console.error(
+    `${missingVariable} variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once ${missingVariable} is configured`
+  );
+}
 
 Sentry.init({
   // Issue 1 fix: DSN moved to environment variable — never commit credentials to source.

@@ -15,7 +15,7 @@ export type RazorpayStatus = {
 }
 
 /** Reasons in `?razorpay=error&reason=` after the OAuth callback. */
-export type RazorpayConnectErrorReason = 'denied' | 'state' | 'in_use' | 'exchange' | 'not_available'
+export type RazorpayConnectErrorReason = 'denied' | 'state' | 'in_use' | 'exchange' | 'not_available' | 'rate_limited'
 
 export type OnlinePaymentKind = 'renewal' | 'due'
 

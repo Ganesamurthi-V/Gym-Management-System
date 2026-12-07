@@ -1,6 +1,7 @@
 import { createAdminClient } from '@/lib/supabase-admin'
 import { SUPPORT_KNOWLEDGE } from '@/lib/support-knowledge'
 import { stripQuotedReply } from '@/lib/email-threading'
+import { captureAiGeneration } from '@/lib/posthog-ai'
 import {
   estimateTokens,
   getBudgetConfig,
@@ -256,15 +257,39 @@ export type CallResult =
   | { kind: 'badparam' }
   | { kind: 'error'; message: string }
 
+interface AiCallContext {
+  sessionId: string | null
+  traceId: string
+  spanName: string
+}
+
 export async function callModel(
   model: string,
   messages: { role: string; content: string }[],
   withReasoningParam: boolean,
   timeoutMs: number,
+  aiContext: AiCallContext,
 ): Promise<CallResult> {
   const key = process.env.AI_API_KEY
   if (!key) return { kind: 'error', message: 'AI_API_KEY is not set' }
   const base = (process.env.AI_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, '')
+  const startedAt = Date.now()
+  const capture = async (details: {
+    httpStatus?: number
+    inputTokens?: number
+    outputTokens?: number
+    output?: string
+    error?: string
+  }) => {
+    await captureAiGeneration({
+      ...aiContext,
+      model,
+      messages,
+      baseUrl: base,
+      latencySeconds: (Date.now() - startedAt) / 1_000,
+      ...details,
+    })
+  }
 
   const body: Record<string, unknown> = {
     model,
@@ -288,30 +313,51 @@ export async function callModel(
     })
 
     if (res.status === 429) {
+      await capture({ httpStatus: res.status, error: 'rate_limited' })
       const ra = Number(res.headers.get('retry-after'))
       return { kind: 'rate', retryAfterSec: Number.isFinite(ra) && ra > 0 ? ra : null }
     }
-    if (res.status === 413) return { kind: 'toolarge' }
+    if (res.status === 413) {
+      await capture({ httpStatus: res.status, error: 'request_too_large' })
+      return { kind: 'toolarge' }
+    }
     if (!res.ok) {
       const detail = (await res.text().catch(() => '')).slice(0, 300)
-      if (res.status === 400 && /reasoning/i.test(detail)) return { kind: 'badparam' }
-      if (res.status === 400 && /too large|too long|context|tokens/i.test(detail)) return { kind: 'toolarge' }
-      return { kind: 'error', message: `HTTP ${res.status} ${detail}` }
+      if (res.status === 400 && /reasoning/i.test(detail)) {
+        await capture({ httpStatus: res.status, error: 'unsupported_reasoning_parameter' })
+        return { kind: 'badparam' }
+      }
+      if (res.status === 400 && /too large|too long|context|tokens/i.test(detail)) {
+        await capture({ httpStatus: res.status, error: 'request_too_large' })
+        return { kind: 'toolarge' }
+      }
+      const message = `HTTP ${res.status} ${detail}`
+      await capture({ httpStatus: res.status, error: message })
+      return { kind: 'error', message }
     }
 
     const json = (await res.json()) as {
       choices?: { message?: { content?: string | null } }[]
-      usage?: { total_tokens?: number }
+      usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number }
     }
+    const text = json.choices?.[0]?.message?.content ?? ''
+    await capture({
+      httpStatus: res.status,
+      inputTokens: json.usage?.prompt_tokens,
+      outputTokens: json.usage?.completion_tokens,
+      output: text,
+    })
     const remaining = Number(res.headers.get('x-ratelimit-remaining-tokens'))
     return {
       kind: 'ok',
-      text: json.choices?.[0]?.message?.content ?? '',
+      text,
       usedTokens: json.usage?.total_tokens ?? null,
       remainingTokens: Number.isFinite(remaining) ? remaining : null,
     }
   } catch (e) {
-    return { kind: 'error', message: e instanceof Error ? e.message : String(e) }
+    const message = e instanceof Error ? e.message : String(e)
+    await capture({ error: message })
+    return { kind: 'error', message }
   } finally {
     clearTimeout(timer)
   }
@@ -398,6 +444,7 @@ export async function draftForThread(threadId: string, opts: { force?: boolean }
     const deadline = Date.now() + DEADLINE_MS
     let hitLimitOnly = true // stays true while every miss so far was a budget or rate limit
     let lastError = ''
+    const traceId = crypto.randomUUID()
 
     for (const model of models) {
       let retried429 = false
@@ -411,7 +458,13 @@ export async function draftForThread(threadId: string, opts: { force?: boolean }
         const reserved = prompt.promptTokens + MAX_COMPLETION
         if (!(await reserveTokens(model, reserved, cfg))) break // out of budget: next model
 
-        const result = await callModel(model, prompt.messages, withReasoning, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()))
+        const result = await callModel(
+          model,
+          prompt.messages,
+          withReasoning,
+          Math.min(CALL_TIMEOUT_MS, deadline - Date.now()),
+          { sessionId: threadId, traceId, spanName: 'email_reply_draft' },
+        )
 
         if (result.kind === 'ok') {
           await settleTokens(model, reserved, result.usedTokens)

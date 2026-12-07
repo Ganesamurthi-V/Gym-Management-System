@@ -57,6 +57,8 @@ export interface ComposeInput {
   gymNames: string[]
   /** The latest thing this person wrote to us, if any, as background. */
   earlierEmail: string | null
+  /** Thread id when the compose action belongs to an existing email conversation. */
+  conversationId: string | null
 }
 
 export type ComposeResult =
@@ -112,6 +114,7 @@ export async function composeEmail(input: ComposeInput): Promise<ComposeResult> 
   const models = (process.env.AI_MODELS ?? DEFAULT_MODELS).split(',').map(s => s.trim()).filter(Boolean)
   const deadline = Date.now() + DEADLINE_MS
   let sawBudgetOnly = true
+  const traceId = crypto.randomUUID()
 
   for (const model of models) {
     if (Date.now() > deadline - 2_000) break
@@ -120,7 +123,13 @@ export async function composeEmail(input: ComposeInput): Promise<ComposeResult> 
 
     let withReasoning = true
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await callModel(model, prompt.messages, withReasoning, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()))
+      const res = await callModel(
+        model,
+        prompt.messages,
+        withReasoning,
+        Math.min(CALL_TIMEOUT_MS, deadline - Date.now()),
+        { sessionId: input.conversationId, traceId, spanName: 'email_compose' },
+      )
       if (res.kind === 'ok') {
         await settleTokens(model, reserved, res.usedTokens)
         const parsed = parseCompose(res.text)

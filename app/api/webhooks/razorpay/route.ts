@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
         return ok()
       }
       if (payment?.id && payment.order_id) {
-        const res = await confirmRazorpayPayment(admin, payment, accountId)
+        const res = await confirmRazorpayPayment(admin, payment, accountId, undefined, { deferEffects: true })
         log.info('razorpay_webhook_payment', { result: res.result })
       }
       return ok()
@@ -80,9 +80,10 @@ export async function POST(req: NextRequest) {
       })
       if (error) throw new Error(`record_razorpay_adjustment failed: ${error.message}`)
       // Refund seen before the payment was ever applied (webhooks are unordered): apply now, so the
-      // attempt records it; a full refund lands as needs_review instead of a membership.
-      if (found !== true && payment?.id && payment.order_id) {
-        const res = await confirmRazorpayPayment(admin, payment, accountId)
+      // attempt records it; a full refund lands as needs_review instead of a membership. Not without
+      // the account id, for the same reason as above; verify and reconcile see the refund instead.
+      if (found !== true && accountId && payment?.id && payment.order_id) {
+        const res = await confirmRazorpayPayment(admin, payment, accountId, undefined, { deferEffects: true })
         log.info('razorpay_webhook_refund_before_apply', { result: res.result })
       }
       return ok()

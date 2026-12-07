@@ -3,6 +3,7 @@
 import * as Sentry from '@sentry/nextjs'
 import { useEffect } from 'react'
 import { AlertCircle, RefreshCcw } from 'lucide-react'
+import posthog from 'posthog-js'
  
 export default function GlobalError({
   error,
@@ -13,6 +14,7 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     Sentry.captureException(error)
+    posthog.captureException(error)
     console.error(error)
   }, [error])
  

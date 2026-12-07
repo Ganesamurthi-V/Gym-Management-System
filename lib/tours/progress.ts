@@ -26,7 +26,7 @@
  * not re-prompted, but the recorded version makes it possible to decide later
  * whether an existing completion should still count.
  */
-export const TOUR_VERSION = 1
+export const TOUR_VERSION = 2
 
 /** Ordered chapter ids. `lib/tours/definitions.ts` must cover exactly these. */
 export const TOUR_CHAPTER_IDS = [
@@ -40,6 +40,8 @@ export const TOUR_CHAPTER_IDS = [
   'programs',
   'reports',
   'member-app',
+  'account',
+  'integrations',
   'wrap-up',
 ] as const
 
@@ -66,6 +68,10 @@ export type TourProgress = {
   stepIndex: number
   startedAt: string | null
   updatedAt: string | null
+  /** True for owners who got the short first-login tour: other pages then explain themselves once. */
+  perPage: boolean
+  /** Chapters already shown, so a page never explains itself twice. */
+  seen: TourChapterId[]
 }
 
 export const EMPTY_TOUR_PROGRESS: TourProgress = {
@@ -75,6 +81,8 @@ export const EMPTY_TOUR_PROGRESS: TourProgress = {
   stepIndex: 0,
   startedAt: null,
   updatedAt: null,
+  perPage: false,
+  seen: [],
 }
 
 export function isTourChapterId(value: unknown): value is TourChapterId {
@@ -87,6 +95,11 @@ export function isTourStatus(value: unknown): value is TourStatus {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Known chapter ids only, without duplicates. */
+export function sanitizeChapterList(value: unknown): TourChapterId[] {
+  return Array.isArray(value) ? TOUR_CHAPTER_IDS.filter(id => value.includes(id)) : []
 }
 
 /** Accept only a bounded ISO-8601 timestamp string. */
@@ -125,6 +138,8 @@ export function sanitizeTourProgress(raw: unknown): TourProgress {
     stepIndex: sanitizeStepIndex(raw.stepIndex),
     startedAt: sanitizeTimestamp(raw.startedAt),
     updatedAt: sanitizeTimestamp(raw.updatedAt),
+    perPage: raw.perPage === true,
+    seen: sanitizeChapterList(raw.seen),
   }
 }
 

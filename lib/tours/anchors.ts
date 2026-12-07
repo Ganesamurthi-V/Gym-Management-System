@@ -107,6 +107,15 @@ export const TOUR_ANCHORS = {
   // ── Member App ─────────────────────────────────────────────────────────────
   memberAppOverview: 'member-app-overview',
   memberAppTabs: 'member-app-tabs',
+
+  // ── Account ────────────────────────────────────────────────────────────────
+  accountHeader: 'account-header',
+
+  // ── Integrations ───────────────────────────────────────────────────────────
+  integrationsHeader: 'integrations-header',
+  integrationsUpi: 'integrations-upi',
+  integrationsOnline: 'integrations-online',
+  integrationsAi: 'integrations-ai',
 } as const
 
 export type TourAnchorKey = keyof typeof TOUR_ANCHORS

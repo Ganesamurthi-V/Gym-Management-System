@@ -534,13 +534,13 @@
 }
 
 /* Fact lines: a bold noun and one short sentence per row, closed by a hairline. */
-.hero__ask {
+.ask {
   margin-top: 40px;
   text-align: center;
   font-family: var(--font-display);
   font-weight: 600;
 }
-.hero__ask ul {
+.ask ul {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -549,7 +549,7 @@
   padding: 0;
   list-style: none;
 }
-.hero__ask a {
+.ask a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -561,11 +561,11 @@
   font-size: 15px;
   font-weight: 500;
 }
-.hero__ask a:hover {
+.ask a:hover {
   border-color: currentColor;
 }
 /* The OpenAI mark is black and would vanish on the dark pill. */
-.dark .hero__ask img[src$="openai.svg"] {
+.dark .ask img[src$="openai.svg"] {
   filter: invert(1);
 }
 .facts {
@@ -589,7 +589,7 @@
 }
 
 /* ── Hero ─────────────────────────────────────────────────────────────────────────────────────────────────
-   The first screen holds the hero alone: the claim, the AI links, the trial terms, and the product as live
+   The first screen holds the hero alone: the claim, the trial terms, and the product as live
    HTML cut by the fold under a fade. The fade is a mask on the product, not a layer over it. */
 .hero {
   position: relative;
@@ -665,7 +665,7 @@
   line-height: 1.5;
   color: var(--muted-foreground);
 }
-/* The trial terms sit on their own quiet line under the AI links. */
+/* The trial terms sit on their own quiet line under the lead. */
 .hero__terms {
   display: flex;
   flex-wrap: wrap;

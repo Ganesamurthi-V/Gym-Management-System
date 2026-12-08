@@ -534,6 +534,40 @@
 }
 
 /* Fact lines: a bold noun and one short sentence per row, closed by a hairline. */
+.ask {
+  margin-top: 40px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+.ask ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ask a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+}
+.ask a:hover {
+  border-color: currentColor;
+}
+/* The OpenAI mark is black and would vanish on the dark pill. */
+.dark .ask img[src$="openai.svg"] {
+  filter: invert(1);
+}
 .facts {
   list-style: none;
   margin: 24px 0 0;
@@ -555,7 +589,7 @@
 }
 
 /* ── Hero ─────────────────────────────────────────────────────────────────────────────────────────────────
-   The first screen holds the hero alone: the claim, one action pair, one hard fact, and the product as live
+   The first screen holds the hero alone: the claim, the trial terms, and the product as live
    HTML cut by the fold under a fade. The fade is a mask on the product, not a layer over it. */
 .hero {
   position: relative;
@@ -582,16 +616,42 @@
   flex-direction: column;
   min-height: 0;
 }
-/* Centred: the claim, then the line under it, the action pair and the hard fact, then the product. */
+/* Centred: the claim, then the line under it, then the product. */
 .hero__head {
   display: grid;
   gap: 20px;
   justify-items: center;
   text-align: center;
 }
+/* The logos keep a white plate in both themes: the OpenAI mark is black. */
+.hero__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 16px 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.hero__badge-logos {
+  display: flex;
+}
+.hero__badge-logos img {
+  box-sizing: content-box;
+  padding: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #fff;
+}
+.hero__badge-logos img + img {
+  margin-left: -6px;
+}
 .hero__h1 {
   /* Two fixed lines at every width: the size scales with the viewport so the longer line (~25 chars) always fits. */
-  font-size: clamp(1.4rem, 6.1vw, 4.25rem);
+  font-size: clamp(1.4rem, 6.1vw, 5rem);
   line-height: 1.08;
   letter-spacing: -0.032em;
 }
@@ -605,37 +665,13 @@
   line-height: 1.5;
   color: var(--muted-foreground);
 }
-.hero__actions {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 20px;
-  width: 100%;
-}
-/* On a phone the two buttons are compact and sit side by side instead of two full-width bars. */
-@media (max-width: 639px) {
-  .hero__actions .btn {
-    min-height: 44px;
-    padding-inline: 20px;
-    font-size: 15px;
-  }
-}
-@media (min-width: 640px) {
-  .hero__actions {
-    flex-direction: row;
-    justify-content: center;
-    width: auto;
-  }
-}
-/* The one hard fact sits on its own quiet line under the buttons. */
+/* The trial terms sit on their own quiet line under the lead. */
 .hero__terms {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 20px;
-  margin-top: 16px;
+  margin-top: 20px;
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 500;
@@ -647,36 +683,53 @@
   background: var(--muted);
   border-top: 1px solid var(--border);
 }
-.hero__stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 24px;
-  margin: 0;
+.facts__title {
+  margin: 0 0 24px;
   text-align: center;
+  font-size: clamp(1.375rem, 2.6vw, 2rem);
+  line-height: 1.2;
 }
-.hero__stat dt {
+.facts__badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.facts__badges li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 3.4vw, 2.75rem);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-}
-.hero__stat dd {
-  margin: 6px auto 0;
-  max-width: 22ch;
   font-size: 15px;
-  line-height: 1.4;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.facts__badges small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--muted-foreground);
 }
-@media (max-width: 767px) {
-  .hero__stats {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 24px 16px;
-  }
-  /* Three stats on two columns: centre the odd one out instead of leaving a gap beside it. */
-  .hero__stat:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
+/* A white plate in both themes, so the black OpenAI mark stays visible. */
+.facts__logos {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 999px;
+  background: #fff;
 }
 .hero__product {
   position: relative;

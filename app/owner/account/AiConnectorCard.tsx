@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Bot, Check, ChevronLeft, ChevronRight, Copy, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { setAiConnectorEnabled } from './ai-connector-actions'
+import { tourAttr } from '@/lib/tours/anchors'
 
 export interface AiActivityRow {
   id: string
@@ -86,7 +87,7 @@ export default function AiConnectorCard({
   }
 
   return (
-    <div className="card p-5 space-y-4">
+    <div className="card p-5 space-y-4" {...tourAttr('integrationsAi')}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 bg-brand-100 rounded-lg flex items-center justify-center flex-shrink-0">

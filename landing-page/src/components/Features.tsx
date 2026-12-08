@@ -78,7 +78,7 @@ const CORE: {
     href: '/member-app',
     linkLabel: 'How the member app works',
     screen: (
-      <Screen story="app" describe="The GymFlow member app home screen on a phone: a greeting, the active membership with days left, an attendance streak, a weekly goal and quick actions.">
+      <Screen story="app" describe="The GymFlow member app home screen on a phone: the weekly goal, streak, check-ins and level, the next workout and the active membership.">
         <MemberAppCard compact />
       </Screen>
     ),

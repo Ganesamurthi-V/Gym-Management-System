@@ -32,7 +32,7 @@
  */
 
 import type { TourAnchorKey } from './anchors'
-import type { TourChapterId } from './progress'
+import type { TourChapterId, TourProgress } from './progress'
 
 /**
  * Which viewports a step applies to.
@@ -49,6 +49,8 @@ export type TourStepSide = 'top' | 'right' | 'bottom' | 'left'
 export type TourStepAlign = 'start' | 'center' | 'end'
 
 export type TourStep = {
+  /** Only in the short first-login tour ('intro') or the full replay ('full'). Omit for both. */
+  only?: 'intro' | 'full'
   /** Anchor to spotlight. Omit for a centred step with no target. */
   anchor?: TourAnchorKey
   /**
@@ -393,7 +395,7 @@ export const TOUR_CHAPTERS: TourChapter[] = [
     steps: [
       {
         navTarget: 'navMemberApp',
-        title: 'Last one: Member App',
+        title: 'Member App',
         description: 'The app your members get on their own phones.',
       },
       {
@@ -407,7 +409,68 @@ export const TOUR_CHAPTERS: TourChapter[] = [
     ],
   },
 
-  // ── 10. Wrap up ────────────────────────────────────────────────────────────
+  // ── Account ────────────────────────────────────────────────────────────────
+  {
+    id: 'account',
+    label: 'Account',
+    route: '/owner/account',
+    steps: [
+      {
+        anchor: 'accountHeader',
+        title: 'Your account',
+        description:
+          'Your gym details, subscription and password live here. Open it any time from your account menu.',
+        side: 'bottom',
+        align: 'start',
+      },
+    ],
+  },
+
+  // ── 11. Integrations ───────────────────────────────────────────────────────
+  // No nav item: the page is reached from the account menu, so the first step says so.
+  {
+    id: 'integrations',
+    label: 'Integrations',
+    route: '/owner/account/integrations',
+    steps: [
+      {
+        anchor: 'integrationsHeader',
+        title: 'Last one: Integrations',
+        description:
+          'Connect payments and your AI assistant here. To come back later, open your account menu and choose <strong>Integrations</strong>.',
+        side: 'bottom',
+        align: 'start',
+      },
+      {
+        anchor: 'integrationsUpi',
+        title: 'Your UPI QR',
+        description:
+          'Upload your merchant QR once. GymFlow then makes payment codes for your members with the amount already filled in.',
+        side: 'bottom',
+        align: 'start',
+      },
+      {
+        anchor: 'integrationsOnline',
+        title: 'Online payments',
+        description:
+          'Connect Razorpay so members can pay renewals and dues by UPI or card, and the payment is recorded for you.',
+        side: 'top',
+        align: 'start',
+        optional: true,
+      },
+      {
+        anchor: 'integrationsAi',
+        title: 'AI assistant',
+        description:
+          'Switch this on to ask Claude or ChatGPT about your gym, such as who is expiring or who owes money. Reminders, check-ins and payments happen only after you confirm.',
+        side: 'top',
+        align: 'start',
+        optional: true,
+      },
+    ],
+  },
+
+  // ── 12. Wrap up ────────────────────────────────────────────────────────────
   {
     id: 'wrap-up',
     label: 'Finishing up',
@@ -417,11 +480,18 @@ export const TOUR_CHAPTERS: TourChapter[] = [
         anchor: 'accountMenu',
         title: 'Settings and support',
         description:
-          'Your gym details, password, UPI setup and our support inbox live in here — along with <strong>Take the tour again</strong> if you ever want a refresher.',
+          'Your gym details, password, Integrations and our support inbox live in here — along with <strong>Take the tour again</strong> if you ever want a refresher.',
         side: 'bottom',
         align: 'end',
       },
       {
+        only: 'intro',
+        title: 'You are ready',
+        description:
+          'Open any other page from the menu and a short guide appears the first time. <strong>Take the tour again</strong> in your account menu shows everything.',
+      },
+      {
+        only: 'full',
         title: 'That is the whole tour',
         description:
           'A good first move is adding a few members, or importing your existing list. Everything else follows from that. If you get stuck, Contact &amp; Support in your account menu reaches us directly.',
@@ -429,6 +499,32 @@ export const TOUR_CHAPTERS: TourChapter[] = [
     ],
   },
 ]
+
+/** What a brand-new owner is shown on first login. */
+export const INTRO_CHAPTER_IDS: readonly TourChapterId[] = ['welcome', 'dashboard', 'account', 'integrations', 'wrap-up']
+
+/** The chapter to show because the owner just opened its page, or null. */
+export function pageChapterToShow(progress: TourProgress, pathname: string): TourChapterId | null {
+  if (!progress.perPage) return null
+  const chapter = TOUR_CHAPTERS.find(c => c.route === pathname && !INTRO_CHAPTER_IDS.includes(c.id))
+  return chapter && !progress.seen.includes(chapter.id) ? chapter.id : null
+}
+
+export type TourMode = 'intro' | 'page' | 'full'
+
+/**
+ * The chapters and steps one run shows. A single-page run drops the menu steps: the owner is
+ * already on the page, so "here is where it lives" has nothing left to say.
+ */
+export function chaptersFor(mode: TourMode, pageId?: TourChapterId): TourChapter[] {
+  return TOUR_CHAPTERS
+    .filter(c => mode === 'full' || (mode === 'intro' ? INTRO_CHAPTER_IDS.includes(c.id) : c.id === pageId))
+    .map(c => ({
+      ...c,
+      steps: c.steps.filter(s =>
+        (!s.only || s.only === mode) && !(mode === 'page' && (s.navTarget || s.openNav))),
+    }))
+}
 
 /**
  * Whether a step applies to the current viewport.

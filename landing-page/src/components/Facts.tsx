@@ -1,25 +1,34 @@
 import '../styles/home.css';
 
-/** Product facts only (no customer counts or ratings until there are real ones to show). */
-const HERO_FACTS = [
-  { value: '₹0', label: 'Starting at / month' },
-  { value: '100%', label: 'Automated renewal reminders on WhatsApp' },
-  { value: '2 min', label: 'Setup time' },
+const PARTNERS = [
+  { kicker: 'Official', name: 'Meta Business Partner', logos: ['meta'] },
+  { kicker: 'Official', name: 'Razorpay Tech Partner', logos: ['razorpay'] },
+  { kicker: 'Listed in', name: 'ChatGPT & Claude Plugins', logos: ['openai', 'claude'] },
 ] as const;
 
-/** A short strip of product facts between the hero and the film; its own section, not part of the hero. */
+/** A short strip of partner badges between the hero and the film; its own section, not part of the hero. */
 export function Facts() {
   return (
-    <section aria-label="GymFlow at a glance" className="facts">
+    <section aria-labelledby="partners-title" className="facts">
       <div className="wrap">
-        <dl className="hero__stats">
-          {HERO_FACTS.map((f) => (
-            <div key={f.label} className="hero__stat">
-              <dt>{f.value}</dt>
-              <dd>{f.label}</dd>
-            </div>
+        <h2 id="partners-title" className="facts__title">
+          Built on platforms you already trust
+        </h2>
+        <ul className="facts__badges">
+          {PARTNERS.map((p) => (
+            <li key={p.name}>
+              <span className="facts__logos">
+                {p.logos.map((logo) => (
+                  <img key={logo} src={`/logos/${logo}.svg`} alt="" width={18} height={18} />
+                ))}
+              </span>
+              <span>
+                <small>{p.kicker}</small>
+                {p.name}
+              </span>
+            </li>
           ))}
-        </dl>
+        </ul>
       </div>
     </section>
   );

@@ -6,6 +6,7 @@ import UPIQRSetup from '@/components/upi/UPIQRSetup'
 import RazorpayConnect from '@/components/razorpay/RazorpayConnect'
 import type { RazorpayStatus } from '@/types/razorpay'
 import type { UPIConfig } from '../upi-actions'
+import { tourAttr } from '@/lib/tours/anchors'
 import AiConnectorCard, { type AiActivityRow } from '../AiConnectorCard'
 
 interface Props {
@@ -19,7 +20,7 @@ export function IntegrationsClient({ upiConfig: initialUpiConfig, razorpayStatus
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3" {...tourAttr('integrationsHeader')}>
         <Link
           href="/owner/account"
           aria-label="Back to Account Settings"
@@ -34,7 +35,7 @@ export function IntegrationsClient({ upiConfig: initialUpiConfig, razorpayStatus
       </div>
 
       {/* UPI QR Code Setup */}
-      <div className="card p-5 space-y-4">
+      <div className="card p-5 space-y-4" {...tourAttr('integrationsUpi')}>
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 bg-violet-100 rounded-lg flex items-center justify-center">
             <svg className="w-4 h-4 text-violet-600" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -52,7 +53,7 @@ export function IntegrationsClient({ upiConfig: initialUpiConfig, razorpayStatus
 
       {/* Razorpay online payments. Hidden entirely when the feature is not configured or not enabled for this gym. */}
       {razorpayStatus.available && (
-        <div className="card p-5 space-y-4">
+        <div className="card p-5 space-y-4" {...tourAttr('integrationsOnline')}>
           <div className="flex items-center gap-2">
             <div className="w-7 h-7 bg-brand-100 rounded-lg flex items-center justify-center">
               <CreditCard className="w-4 h-4 text-brand-600" />

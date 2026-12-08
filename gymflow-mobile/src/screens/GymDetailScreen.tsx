@@ -206,6 +206,16 @@ export default function GymDetailScreen({ route, navigation }: Props) {
           />
         </SectionCard>
 
+        {/* Answers from the optional last onboarding step */}
+        <SectionCard title="About the Owner">
+          <DetailList
+            items={[
+              { label: 'Heard About Us From', value: String(gym.onboarding_data?.heardFrom || 'Not answered') },
+              { label: 'Wants Help With', value: String(gym.onboarding_data?.mainGoal || 'Not answered') },
+            ]}
+          />
+        </SectionCard>
+
         {/* Owner Activity */}
         <SectionCard title="Owner Activity">
           {activity ? (

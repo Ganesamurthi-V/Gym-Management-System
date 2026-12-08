@@ -24,10 +24,10 @@
   box-shadow: var(--shadow-lift);
 }
 
-/* The member app's own light-theme values. The device screen stays light in both themes because
-   it depicts the real app, so these do not flip. */
+/* The member app's own colours: it has a light and a dark theme, and the mock follows the page's. */
 :root {
   --ma-bezel: #0b0b0b;
+  --ma-screen: #ffffff;
   --ma-ink: #0f172a;
   --ma-ink2: #334155;
   --ma-ink3: #475569;
@@ -48,4 +48,15 @@
 :root {
   --ma-brand: #2563eb;
   --ma-track: #f1f5f9;
+}
+.dark {
+  --ma-screen: #0b1120;
+  --ma-ink: #f1f5f9;
+  --ma-ink2: #cbd5e1;
+  --ma-muted: #94a3b8;
+  --ma-faint: #7c8aa0;
+  --ma-chev: #475569;
+  --ma-tile: #161f32;
+  --ma-ok: #34d399;
+  --ma-okbg: #06281e;
 }

@@ -5,6 +5,7 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { homeAnchor, isFeaturePage } from '../lib/pageAnchors';
 import '../styles/nav.css';
 import '../styles/home.css';
+import SpecularButton from './SpecularButton';
 
 const APP_URL = 'https://app.thegymflow.in';
 
@@ -138,9 +139,9 @@ export function Navbar() {
               </a>
             </span>
             <span className="hidden sm:block">
-              <a href={APP_URL} className="btn btn-primary btn-nav">
+              <SpecularButton href={APP_URL} radius={8} tint="var(--accent)" textColor="#ffffff" baseColor="#93c5fd">
                 Start free trial
-              </a>
+              </SpecularButton>
             </span>
 
             {/* 44px so the menu button meets the touch-target minimum. */}

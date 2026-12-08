@@ -83,6 +83,9 @@ const withSerwist = withSerwistInit({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  // On a push to main the workflow's `check` job has already run `tsc --noEmit`, so the deploy build skips
+  // the repeat. Local and manual-dispatch builds leave this unset and still type check.
+  typescript: { ignoreBuildErrors: process.env.SKIP_BUILD_TYPECHECK === 'true' },
   async headers() {
     return [
       { source: '/(.*)', headers: securityHeaders },

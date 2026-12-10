@@ -25,6 +25,11 @@ export const dynamic = 'force-dynamic'
  * Failure: { error: string, code?: string }
  */
 export async function POST(req: NextRequest) {
+  // Reject cross-site form posts: a browser will not attach this header to a simple cross-origin request.
+  if (req.headers.get('x-requested-with') !== 'XMLHttpRequest') {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
+
   try {
     let body: { code?: unknown }
     try {

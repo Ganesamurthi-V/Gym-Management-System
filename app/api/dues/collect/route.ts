@@ -10,8 +10,8 @@ export const dynamic = 'force-dynamic'
 /**
  * POST /api/dues/collect
  *
- * Collect a due payment from a member. Updates member's pending_amount
- * and records a due_payment entry.
+ * Collect a due payment from a member. collect_due_payment() lowers pending_amount and
+ * records the due_payment entry in one transaction.
  *
  * Body: { member_id, amount, payment_mode }
  */
@@ -33,9 +33,11 @@ export const POST = withAuth('DUES_COLLECT', async (req: NextRequest, { supabase
     )
   }
 
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+  // Integer only: members.pending_amount and due_payments.amount are INTEGER columns, so a
+  // fractional amount would fail the DB cast after the fact and surface as a 500.
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount <= 0 || amount > 10_000_000) {
     return NextResponse.json(
-      { success: false, error: { code: 'BAD_REQUEST', message: 'amount must be a positive number' } },
+      { success: false, error: { code: 'BAD_REQUEST', message: 'amount must be a positive whole number' } },
       { status: 400 }
     )
   }
@@ -47,76 +49,45 @@ export const POST = withAuth('DUES_COLLECT', async (req: NextRequest, { supabase
     )
   }
 
-  // Verify member belongs to this gym and get current pending_amount
-  const { data: member } = await supabase
-    .from('members')
-    .select('id, pending_amount, gym_id')
-    .eq('id', member_id)
-    .eq('gym_id', gym.id)
-    .maybeSingle()
-
-  if (!member || member.gym_id !== gym.id) {
-    return NextResponse.json(
-      { success: false, error: { code: 'FORBIDDEN', message: 'Member does not belong to your gym' } },
-      { status: 403 }
-    )
-  }
-
-  const currentPending = member.pending_amount ?? 0
-  const collect = Math.min(amount, currentPending)
-  if (collect <= 0) {
-    return NextResponse.json(
-      { success: false, error: { code: 'NOTHING_DUE', message: 'This member has no pending amount' } },
-      { status: 409 }
-    )
-  }
-  const newPending = currentPending - collect
-
   // Double-tap guard: claimed only after validation so a 400 does not burn the key.
   const duplicate = await claimIdempotencyKey(req, gym.id, 'dues-collect')
   if (duplicate) return duplicate
 
-  // Optimistic lock on the balance we just read: two simultaneous collections
-  // would otherwise both subtract from the same starting value and one payment
-  // would be recorded without reducing the dues.
-  const { data: updated, error: updateError } = await supabase
-    .from('members')
-    .update({ pending_amount: newPending })
-    .eq('id', member_id)
-    .eq('gym_id', gym.id)
-    .eq('pending_amount', currentPending)
-    .select('id')
-
-  if (updateError) {
-    log.error('Could not update pending amount', updateError)
-    return NextResponse.json(
-      { success: false, error: { code: 'DATABASE_ERROR', message: 'Could not record the payment. Please try again.' } },
-      { status: 500 }
-    )
-  }
-  if (!updated || updated.length === 0) {
-    return NextResponse.json(
-      { success: false, error: { code: 'CONFLICT', message: 'The balance changed. Reload and try again.' } },
-      { status: 409 }
-    )
-  }
-
-  // Record the due payment; if that fails put the balance back so dues and
-  // the payment ledger never disagree.
-  const { error: ledgerError } = await supabase.from('due_payments').insert({
-    gym_id: gym.id,
-    member_id,
-    amount: collect,
-    payment_mode,
+  // One transaction in the database: locks the member row, lowers the balance and writes the ledger
+  // row together. The member is resolved under the caller's RLS (another gym's member is NOT_FOUND)
+  // and the ledger gym_id comes from that row, so nothing here trusts the client for tenancy.
+  // An amount above the balance is capped to the balance inside the lock.
+  const { data: result, error: rpcError } = await supabase.rpc('collect_due_payment', {
+    p_member_id: member_id,
+    p_payment_mode: payment_mode,
+    p_amount: amount,
   })
-  if (ledgerError) {
-    log.error('Could not record due payment; restoring balance', ledgerError)
-    await supabase.from('members').update({ pending_amount: currentPending }).eq('id', member_id).eq('gym_id', gym.id)
+  if (rpcError || !result) {
+    if (rpcError?.message === 'NOT_FOUND') {
+      return NextResponse.json(
+        { success: false, error: { code: 'FORBIDDEN', message: 'Member does not belong to your gym' } },
+        { status: 403 }
+      )
+    }
+    if (rpcError?.message === 'NOTHING_DUE') {
+      return NextResponse.json(
+        { success: false, error: { code: 'NOTHING_DUE', message: 'This member has no pending amount' } },
+        { status: 409 }
+      )
+    }
+    if (rpcError?.message === 'INVALID_AMOUNT') {
+      return NextResponse.json(
+        { success: false, error: { code: 'BAD_REQUEST', message: 'amount must be a positive whole number' } },
+        { status: 400 }
+      )
+    }
+    log.error('Could not collect due payment', rpcError)
     return NextResponse.json(
       { success: false, error: { code: 'DATABASE_ERROR', message: 'Could not record the payment. Please try again.' } },
       { status: 500 }
     )
   }
+  const { collected, newPending } = result as { collected: number; newPending: number }
 
   // Bust caches
   await Promise.all([
@@ -125,7 +96,7 @@ export const POST = withAuth('DUES_COLLECT', async (req: NextRequest, { supabase
   ])
 
   return NextResponse.json(
-    { success: true, data: { collected: collect, new_pending: newPending } },
+    { success: true, data: { collected, new_pending: newPending } },
     { headers: { 'Cache-Control': 'private, no-store' } }
   )
 })

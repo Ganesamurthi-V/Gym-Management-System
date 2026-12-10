@@ -3,11 +3,6 @@
  * In-memory queue; no Meta, Redis or QStash.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
-vi.mock('@/lib/whatsapp/recipientLimit', async (orig) => ({
-  ...(await orig<typeof import('@/lib/whatsapp/recipientLimit')>()),
-  reserveRecipient: async () => ({ allowed: true, isNew: true }),
-  releaseRecipient: async () => {},
-}))
 import {
   drainSendQueue, kickDrain, drainDedupId,
   BATCH_SIZE, DRAIN_INTERVAL_MINUTES, DRAIN_TIME_BUDGET_MS, CONTINUATION_DELAY_MINUTES,

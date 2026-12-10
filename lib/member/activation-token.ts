@@ -9,6 +9,7 @@
  */
 
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
+import { getClientIp } from '@/lib/client-ip'
 import { Ratelimit } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis'
 
@@ -46,9 +47,7 @@ export async function activateRateLimitOk(
     })
     limiters.set(name, limiter)
   }
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? req.headers.get('x-real-ip')
-    ?? 'unknown'
+  const ip = getClientIp(req.headers) ?? 'unknown'
   const { success } = await limiter.limit(ip)
   return success
 }

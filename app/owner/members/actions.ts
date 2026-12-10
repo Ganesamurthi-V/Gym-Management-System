@@ -5,10 +5,15 @@ import { sanitizeRow } from '@/lib/export/sanitizeCell'
 import { getMemberStatus, getDaysRemaining } from '@/lib/utils'
 import type { MemberWithStatus } from '@/types'
 import { formatMemberId } from '@/types'
+import { gymIsWritable } from '@/lib/subscription-utils'
+import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
+
+// Columns gymIsWritable needs (same set as getOwnerGymRow in member-app/actions.ts).
+const GYM_GATE_COLUMNS = 'id, is_active, subscription_status, plan_type, trial_ends_at, subscription_ends_at'
 
 // Our own thrown messages are safe to show; anything else (e.g. a raw Postgres or
 // PostgREST error) stays in the server log so internals never reach the browser.
-const SAFE_ERRORS = new Set(['Unauthorized', 'Unauthorized Gym Access', 'Invalid pagination'])
+const SAFE_ERRORS = new Set(['Unauthorized', 'Unauthorized Gym Access', 'Invalid pagination', SUBSCRIPTION_ENDED_MESSAGE])
 function clientError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : ''
   if (SAFE_ERRORS.has(msg)) return msg
@@ -29,8 +34,11 @@ export async function exportMembersToExcelAction(
     if (!user) throw new Error("Unauthorized")
 
     // Verify ownership
-    const { data: gym } = await supabase.from('gyms').select('id').eq('id', gymId).eq('owner_id', user.id).single()
+    const { data: gym } = await supabase.from('gyms').select(GYM_GATE_COLUMNS).eq('id', gymId).eq('owner_id', user.id).single()
     if (!gym) throw new Error("Unauthorized Gym Access")
+    // Same gate as withAuth, which refuses reads too: a lapsed or banned gym must not keep exporting
+    // tenant data through this public action endpoint.
+    if (!gymIsWritable(gym)) throw new Error(SUBSCRIPTION_ENDED_MESSAGE)
 
     // Fetch ALL members for the gym (no limit)
     // We only need fields for export
@@ -150,8 +158,9 @@ export async function loadMoreMembersAction(gymId: string, offset: number, limit
       throw new Error("Invalid pagination")
     }
 
-    const { data: gym } = await supabase.from('gyms').select('id').eq('id', gymId).eq('owner_id', user.id).maybeSingle()
+    const { data: gym } = await supabase.from('gyms').select(GYM_GATE_COLUMNS).eq('id', gymId).eq('owner_id', user.id).maybeSingle()
     if (!gym) throw new Error("Unauthorized Gym Access")
+    if (!gymIsWritable(gym)) throw new Error(SUBSCRIPTION_ENDED_MESSAGE)
 
     // Fetch members offset
     const { data: members, error } = await supabase

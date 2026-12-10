@@ -1,4 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
+import { getClientIp } from '@/lib/client-ip'
+import { originVerifyFailed } from '@/lib/origin-verify'
+import { SUPABASE_COOKIE_OPTIONS } from '@/lib/supabase/cookie-options'
 import { NextResponse, type NextRequest } from 'next/server'
 import { generateRequestId, REQUEST_ID_HEADER } from '@/lib/logger'
 import {
@@ -85,6 +88,10 @@ function needsAuthCheck(pathname: string) {
 }
 
 export async function middleware(request: NextRequest) {
+  // First, before host isolation or auth: a request that skipped CloudFront (direct Lambda Function URL) lacks the
+  // secret header the viewer function adds. Bare 403 so nothing is revealed. No-op unless ORIGIN_VERIFY_SECRET is set.
+  if (originVerifyFailed(request.headers)) return new NextResponse(null, { status: 403 })
+
   const { pathname } = request.nextUrl
   const hostname = request.headers.get('host')?.replace(/:\d+$/, '') ?? ''
 
@@ -131,9 +138,7 @@ export async function middleware(request: NextRequest) {
   // ══════════════════════════════════════════════════════════════════════════════
   if (hostname.includes(GRAPH_HOSTNAME)) {
     // Rate limit by IP (Upstash Redis — persistent across serverless instances)
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? request.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(request.headers) ?? 'unknown'
 
     const limiter = getGraphLimiter()
     if (limiter) {
@@ -192,6 +197,7 @@ export async function middleware(request: NextRequest) {
     process.env.SUPABASE_URL!,
     process.env.SUPABASE_ANON_KEY!,
     {
+      cookieOptions: SUPABASE_COOKIE_OPTIONS,
       cookies: {
         getAll: () => request.cookies.getAll(),
         setAll(cookiesToSet) {

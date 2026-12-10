@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { NextRequest } from 'next/server'
 import {
   runWatchdog, simulateCheck, CHECK_NAMES, type WatchdogDeps,
-  FAILED_24H_THRESHOLD, RECIPIENT_WINDOW_WARN, WEBHOOK_UNPROCESSED_THRESHOLD, QSTASH_BUDGET_WARN,
+  FAILED_24H_THRESHOLD, WEBHOOK_UNPROCESSED_THRESHOLD, QSTASH_BUDGET_WARN,
 } from '@/lib/monitoring/watchdog'
 
 vi.mock('server-only', () => ({}))
@@ -125,15 +125,6 @@ describe('each check alerts with the right key and severity', () => {
     await runWatchdog(d)
     expect(keys(reportAlert)).not.toContain('wa:token_expired')
   })
-  it('recipient window at the boundary', async () => {
-    const run = async (n: number) => {
-      const { d, reportAlert } = deps((t) => (t === 'whatsapp_recipient_window' ? { count: n } : {}))
-      await runWatchdog(d)
-      return keys(reportAlert)
-    }
-    expect(await run(RECIPIENT_WINDOW_WARN - 1)).not.toContain('wa:recipient_window_high')
-    expect(await run(RECIPIENT_WINDOW_WARN)).toContain('wa:recipient_window_high')
-  })
   it('cron stale is critical; exactly 26 h and missing are not alerts', async () => {
     const stale = deps(() => ({}), { cronLastOk: async () => new Date(NOW.getTime() - 27 * 3600_000) })
     await runWatchdog(stale.d)
@@ -219,9 +210,9 @@ describe('isolation', () => {
     expect(JSON.stringify(s)).not.toContain('boom')
   })
   it('a query error becomes a check_error warning', async () => {
-    const { d, reportAlert } = deps((t) => (t === 'whatsapp_recipient_window' ? { error: { message: 'bad' } } : {}))
+    const { d, reportAlert } = deps((t) => (t === 'subscription_requests' ? { error: { message: 'bad' } } : {}))
     await runWatchdog(d)
-    expect(keys(reportAlert)).toContain('watchdog:check_error:recipient_window_high')
+    expect(keys(reportAlert)).toContain('watchdog:check_error:sub_requests_waiting')
   })
   it('a hung check times out', async () => {
     const { d, reportAlert } = deps((t) => (t === 'subscription_requests' ? new Promise<Result>(() => {}) : {}), { timeoutMs: 30 })

@@ -12,7 +12,14 @@ NAMES=(
   GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
   ADMS_INGEST_SECRET ADMS_INGEST_SECRET_PREVIOUS ADMS_PUBLIC_HOST ADMS_PUBLIC_PORT
   RAZORPAY_CLIENT_ID RAZORPAY_CLIENT_SECRET RAZORPAY_WEBHOOK_SECRET RAZORPAY_TOKEN_ENC_KEY
+  ORIGIN_VERIFY_SECRET ORIGIN_VERIFY_SECRET_PREVIOUS
 )
+# First run only: generate the origin-verification secret and keep it in the env file so later runs push the same
+# value (a new value on every run would break the header match). Never printed.
+if ! grep -q "^ORIGIN_VERIFY_SECRET=" "$ENV_FILE"; then
+  printf '\nORIGIN_VERIFY_SECRET=%s\n' "$(openssl rand -hex 32)" >> "$ENV_FILE"
+  echo "generated: ORIGIN_VERIFY_SECRET (saved in $ENV_FILE)"
+fi
 for name in "${NAMES[@]}"; do
   line=$(grep -m1 "^${name}=" "$ENV_FILE" || true)
   if [ -z "$line" ]; then echo "MISSING: $name"; continue; fi

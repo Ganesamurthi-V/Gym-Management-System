@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { deleteCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 import { passesCsrf, UUID_RE } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
@@ -79,8 +80,8 @@ export async function POST(req: NextRequest) {
 
     // Drop the Redis copies (10 min TTL) so the deleted product disappears at once.
     await Promise.all([
-      deleteCache(`inventory-item:${inventoryId}`),
-      deleteCache(`inventory-sales:${inventoryId}`),
+      deleteCache(cacheKeys.inventoryItem(gym.id, inventoryId)),
+      deleteCache(cacheKeys.inventorySales(gym.id, inventoryId)),
       deleteCache(`inventory:${gym.id}`),
     ])
 

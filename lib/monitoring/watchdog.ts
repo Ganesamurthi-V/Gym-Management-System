@@ -15,8 +15,6 @@ export const QUEUE_BACKLOG_MS = 30 * 60_000
 export const STUCK_SENDING_MS = 15 * 60_000
 /** A handful of failures is normal (bad numbers); 10 in a day signals a template or token problem. */
 export const FAILED_24H_THRESHOLD = 10
-/** Meta caps unique recipients at 250 per rolling 24 h; warn with room to act. */
-export const RECIPIENT_WINDOW_WARN = 220
 /** Daily crons get 26 h: 24 h plus grace for a late start. */
 export const CRON_STALE_MS = 26 * 60 * 60_000
 /** Subscription cron should flip expired gyms the same night; 1 day late means it missed. */
@@ -136,16 +134,6 @@ const tokenExpired: Check = async (d) => {
   return pass('token_expired')
 }
 
-const recipientWindowHigh: Check = async (d) => {
-  const n = await count(
-    d.supabase.from('whatsapp_recipient_window').select('phone_e164', head)
-      .gt('first_sent_at', ago(d, 24 * 3600_000)),
-  )
-  return n < RECIPIENT_WINDOW_WARN ? pass('recipient_window_high', `${n}/250`)
-    : fail('recipient_window_high', 'warning', 'wa:recipient_window_high', 'WhatsApp recipient window nearly full',
-        `${n} of 250 unique recipients used in the rolling 24 h.`)
-}
-
 function cronStale(cron: CronName): Check {
   const name = `cron_${cron}_stale`
   return async (d) => {
@@ -235,7 +223,6 @@ const dbSlow: Check = async (d) => {
 /** Every table and column the checks query; the schema-conformance test reads this. */
 export const WATCHDOG_QUERY_TARGETS: Array<{ table: string; columns: string[] }> = [
   { table: 'whatsapp_send_queue', columns: ['id', 'status', 'scheduled_at', 'locked_at', 'created_at', 'sent_at', 'last_error'] },
-  { table: 'whatsapp_recipient_window', columns: ['phone_e164', 'first_sent_at'] },
   { table: 'gyms', columns: ['id', 'subscription_status', 'trial_ends_at', 'subscription_ends_at'] },
   { table: 'subscription_requests', columns: ['id', 'status', 'submitted_at'] },
   { table: 'whatsapp_webhook_logs', columns: ['id', 'processed', 'created_at'] },
@@ -246,7 +233,6 @@ export const CHECKS: Record<string, Check> = {
   queue_stuck_sending: queueStuckSending,
   queue_failed_high: queueFailedHigh,
   token_expired: tokenExpired,
-  recipient_window_high: recipientWindowHigh,
   cron_whatsapp_stale: cronStale('whatsapp'),
   cron_subscription_stale: cronStale('subscription'),
   sub_cron_missed: subCronMissed,
@@ -305,7 +291,6 @@ const SIMULATED: Record<string, { severity: AlertSeverity; title: string }> = {
   queue_stuck_sending: { severity: 'critical', title: 'WhatsApp queue stuck sending' },
   queue_failed_high: { severity: 'warning', title: 'Many WhatsApp sends failed' },
   token_expired: { severity: 'critical', title: 'WhatsApp access token looks invalid' },
-  recipient_window_high: { severity: 'warning', title: 'WhatsApp recipient window nearly full' },
   cron_whatsapp_stale: { severity: 'critical', title: 'whatsapp cron has not succeeded' },
   cron_subscription_stale: { severity: 'critical', title: 'subscription cron has not succeeded' },
   sub_cron_missed: { severity: 'critical', title: 'Subscription cron missed gyms' },

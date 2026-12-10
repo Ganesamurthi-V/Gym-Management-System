@@ -10,7 +10,7 @@ import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, end
 import { getAllTimePayments } from './actions'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
-import { idempotencyKeyFor } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
 
 interface Payment {
   id: string
@@ -254,16 +254,26 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   async function markPaid(member: PendingMember) {
     setMarkingId(member.id)
     const payload = { member_id: member.id }
-    await fetch('/api/dues/mark-paid', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-      body: JSON.stringify(payload),
-    })
-    idemSlot.current = null
-    setLocalPending(prev => prev.filter(m => m.id !== member.id))
-    setMarkingId(null)
-    // Dues, dashboard totals and the payments list all changed; drop the router cache.
-    router.refresh()
+    try {
+      const res = await fetch('/api/dues/mark-paid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
+        body: JSON.stringify(payload),
+      })
+      idemSlot.current = null
+      // 409 DUPLICATE_REQUEST means this exact action is already saved: treat as done.
+      if (!res.ok && !(await isDuplicateResponse(res))) {
+        const result = await res.json().catch(() => null)
+        throw new Error(result?.error?.message || 'Failed to mark as paid')
+      }
+      setLocalPending(prev => prev.filter(m => m.id !== member.id))
+      // Dues, dashboard totals and the payments list all changed; drop the router cache.
+      router.refresh()
+    } catch (err: any) {
+      alert(err.message || 'Failed to mark as paid. Please try again.')
+    } finally {
+      setMarkingId(null)
+    }
   }
 
   async function handlePeriodChange(p: Period) {

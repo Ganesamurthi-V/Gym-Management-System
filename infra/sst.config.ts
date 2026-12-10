@@ -54,6 +54,32 @@ export default $config({
     const BUILD_ONLY = new Set(['NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'NEXT_PUBLIC_GOOGLE_MAPS_API_KEY', 'NEXT_PUBLIC_SENTRY_DSN',
       'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN', 'NEXT_PUBLIC_POSTHOG_HOST'])
     for (const n of PLAIN_ENV_NAMES) if (!BUILD_ONLY.has(n) && process.env[n] !== undefined) environment[n] = process.env[n]!
+    // Not a secret. Tells lib/client-ip.ts to trust this header, which the CloudFront viewer function below
+    // overwrites on every request. Leave it unset anywhere no proxy you control sets it.
+    environment.TRUSTED_CLIENT_IP_HEADER = 'x-gf-client-ip'
+
+    // Origin verification (lib/origin-verify.ts). SST leaves the Lambda Function URLs public, so without this anyone
+    // holding one can skip CloudFront and its client-IP header. Created with an empty default so a deploy works
+    // before the secret is set (empty means off). Two-phase rollout, see infra/README.md "Origin verification":
+    //  1. Deploy with ORIGIN_VERIFY_ENFORCE unset: the viewer function below starts adding the header, the Lambda
+    //     does not check it yet. CloudFront function changes take a few minutes to reach every edge.
+    //  2. Confirm, then `sst secret set ORIGIN_VERIFY_ENFORCE 1` and deploy: the Lambda now rejects requests without
+    //     it. A stored secret (not a shell flag) so a later deploy cannot silently switch enforcement off.
+    // Rotation: set the new value as ORIGIN_VERIFY_SECRET and the old one as ORIGIN_VERIFY_SECRET_PREVIOUS for one
+    // enforced deploy cycle, then clear the previous one.
+    const originVerify = new sst.Secret('ORIGIN_VERIFY_SECRET', '')
+    const originVerifyPrevious = new sst.Secret('ORIGIN_VERIFY_SECRET_PREVIOUS', '')
+    const originVerifyEnforce = new sst.Secret('ORIGIN_VERIFY_ENFORCE', '')
+    // Empty until enforced (lib/origin-verify.ts treats empty as off): enforcing before CloudFront sends the header
+    // would lock everyone out. Trimmed on both sides so stray whitespace cannot make them disagree.
+    const enforced = (v: string) => $resolve([originVerifyEnforce.value, v]).apply(([e, s]) => (e.trim() === '1' ? s.trim() : ''))
+    environment.ORIGIN_VERIFY_SECRET = originVerify.value.apply(enforced)
+    environment.ORIGIN_VERIFY_SECRET_PREVIOUS = originVerifyPrevious.value.apply(enforced)
+    // The value lives only in this CloudFront function, inside the AWS account. JSON.stringify makes it a safe JS
+    // string literal. A client-sent copy of the header is overwritten here.
+    const originVerifyInjection = originVerify.value.apply((v) =>
+      v.trim() ? `event.request.headers['x-gf-origin-verify'] = { value: ${JSON.stringify(v.trim())} };` : '',
+    )
 
     // Lambda Function URLs rename a 401's WWW-Authenticate to x-amzn-Remapped-www-authenticate, and a CloudFront
     // viewer-response function never runs for origin status >= 400, so it cannot put the name back. A response
@@ -96,6 +122,14 @@ export default $config({
       // concurrency (billed), so a visitor after a long quiet spell can still hit one.
       warm: 3,
       environment,
+      // Rate limits key on the client IP, but x-forwarded-for is client-controlled (CloudFront appends the real
+      // viewer IP to whatever the client sent). The viewer function runs before the origin and overwrites this
+      // header with the real viewer address, so lib/client-ip.ts can trust it.
+      edge: {
+        viewerRequest: {
+          injection: $interpolate`event.request.headers['x-gf-client-ip'] = { value: event.viewer.ip }; ${originVerifyInjection}`,
+        },
+      },
       // SST also applies this timeout as the CloudFront origin read timeout, so no transform is needed.
       server: { timeout: '60 seconds', memory: '1024 MB', architecture: 'x86_64' },
       // _next/static is already immutable for a year. Images in public/ default to max-age=0, so every page view

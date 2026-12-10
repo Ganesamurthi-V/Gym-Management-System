@@ -5,6 +5,7 @@ import { getGymForUser } from '@/lib/supabase/queries'
 import { isValidUUID } from '@/lib/api/withAuth'
 import { apiLogger } from '@/lib/logger'
 import { deleteCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 import { passesCsrf, csrfRejected, boundedInt, boundedNumber, boundedText, MAX_MONEY, MAX_STOCK } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
@@ -161,7 +162,7 @@ export async function PATCH(
     // The list/detail pages read these keys from Redis for 10 minutes, so the
     // route itself must drop them rather than rely on the client.
     await Promise.all([
-      deleteCache(`inventory-item:${id}`),
+      deleteCache(cacheKeys.inventoryItem(gym.id, id)),
       deleteCache(`inventory:${gym.id}`),
     ])
 

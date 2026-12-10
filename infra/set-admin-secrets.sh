@@ -23,6 +23,8 @@ for name in "${NAMES[@]}"; do
   value="${value%$'\r'}"          # Windows line endings
   value="${value%\"}"; value="${value#\"}"
   # FIREBASE_PRIVATE_KEY keeps its literal \n sequences: the value is passed through unchanged.
-  npx sst secret set "$name" "$value" --stage production --config sst.admin.config.ts >/dev/null
+  # Through stdin, not as an argument: a value starting with "-" (a PEM key) was read as a flag and the
+  # script stopped there, and an argument is visible in the process list.
+  printf '%s' "$value" | npx sst secret set "$name" --stage production --config sst.admin.config.ts >/dev/null
   echo "set: $name"
 done

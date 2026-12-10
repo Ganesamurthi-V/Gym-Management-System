@@ -26,6 +26,8 @@ for name in "${NAMES[@]}"; do
   value="${line#*=}"
   value="${value%$'\r'}"          # Windows line endings
   value="${value%\"}"; value="${value#\"}"
-  npx sst secret set "$name" "$value" --stage production >/dev/null
+  # Through stdin, not as an argument: a value starting with "-" is read as a flag, and an argument is
+  # visible in the process list.
+  printf '%s' "$value" | npx sst secret set "$name" --stage production >/dev/null
   echo "set: $name"
 done

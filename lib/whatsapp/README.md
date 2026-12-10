@@ -45,8 +45,7 @@ The route returns 200 quickly so Meta does not retry. It only processes changes 
 
 1. Per-gym switch (see below).
 2. Template validation.
-3. Meta 250-customer reservation (see below).
-4. The Graph API call.
+3. The Graph API call.
 
 ## Setup
 
@@ -62,8 +61,6 @@ Copy `.env.example` to `.env.local`. Without these four the module is not config
 | `WHATSAPP_ACCESS_TOKEN` | Yes | Access token for the WhatsApp Business Platform. |
 | `WHATSAPP_API_VERSION` | No | Graph API version. Default `v21.0`. |
 | `WHATSAPP_BASE_URL` | No | Where Graph calls are sent. `.env.example` uses `https://graph.facebook.com`. The code default is the hosted GymFlow proxy, so set this yourself if you self-host. |
-| `WHATSAPP_DAILY_RECIPIENT_LIMIT` | No | Unique customers per rolling 24 h. Default 250. |
-| `WHATSAPP_QUEUE_RECIPIENT_RESERVE` | No | Slots kept free for inline sends. Default 30. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes | The webhook and queue write with the service role. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Recommended | Webhook idempotency and the queue rate limit. |
 | `QSTASH_TOKEN`, `QSTASH_URL`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` | For the queue | QStash calls the drain route and verifies its signature. |
@@ -82,7 +79,6 @@ Main tables:
 | `gym_whatsapp_config` | Per-gym WhatsApp settings. |
 | `whatsapp_send_queue` | Scheduled sends waiting to go out. |
 | `whatsapp_automation_logs` | One row per scheduled send slot, so the cron never sends twice. |
-| `whatsapp_recipient_window` | The rolling 24 h recipient window (service role only). |
 
 ### 3. Meta webhook
 
@@ -110,11 +106,10 @@ Production runs on AWS with SST (`infra/sst.config.ts`). `vercel.json` stays in 
 ## Files
 
 ```
-lib/whatsapp/                  engine: automation, queue, sender, gym gate, limits, webhook helpers
+lib/whatsapp/                  engine: automation, queue, sender, gym gate, webhook helpers
   automation.ts                runDailyWhatsAppAutomation(), prize message
   queue.ts                     whatsapp_send_queue drain
   gymGate.ts                   per-gym on/off switch
-  recipientLimit.ts            Meta 250 / 24 h limit
   reminderWindow.ts            3-month reminder rule
   gamificationNudges.ts        pure selectNudges()
   verifySignature.ts, verifyWebhook.ts, parseWebhook.ts, webhookSchemas.ts, idempotency.ts
@@ -138,19 +133,6 @@ app/api/whatsapp/              webhook, send, queue/drain, automation/*
 - It is read fresh on every send, never cached, in `sendTemplate` (`lib/whatsapp/gymGate.ts`).
 - The daily cron also skips such gyms.
 - A skipped send is recorded as `error`, not `cancelled`. This is on purpose: reminders resume when the switch is turned back on.
-
-## Meta 250 customers / 24 h limit
-
-Meta lets our one shared number message **250 unique customers per rolling 24 hours** (business-initiated). A customer messaged several times in the window counts once. They leave the count 24 h after their first message in it. Going over blocks messaging and hurts the number's quality.
-
-- **Global, not per gym.** All gyms share one table, `whatsapp_recipient_window(phone_e164, first_sent_at)`.
-- **Where it is enforced.** `sendTemplate` calls `reserve_whatsapp_recipient(phone, limit)` (through `reserveRecipient` in `recipientLimit.ts`). This happens after the gym switch and validation, and before the Graph call. Queue, welcome, renewal, prize and owner manual sends all pass through it. An advisory lock stops two senders taking the last slot.
-- **Reserve.** The queue may only use `LIMIT - RESERVE` recipients. This keeps room for OTPs and inline welcome or renewal messages.
-- **Defer, not fail.** A denied send returns `deferred` with `retryAt`. The queue puts the row back to `pending` at `retryAt` and does not count an attempt. Automation log rows are released like `skipped`. The owner manual send gets a 429.
-- **Slot hand-back.** A definite Meta rejection frees a slot that this attempt created. A success or an unknown outcome keeps it.
-- **Fail closed.** If the RPC errors or is missing (migration not applied), nothing is sent. Callers are told to retry in about 2 minutes.
-- **Higher tier.** When Meta raises the number's tier, set `WHATSAPP_DAILY_RECIPIENT_LIMIT` to the new value. No code change is needed.
-- **Check usage.** `select public.whatsapp_recipient_window_usage()` returns `{in_window, oldest}`.
 
 ## Exactly-once sends
 
@@ -216,7 +198,6 @@ To receive real webhooks on your machine, expose the dev server (`http://localho
 - **Messages not saving.** Check `SUPABASE_SERVICE_ROLE_KEY`, that the schema is applied, and the Supabase logs.
 - **Duplicates.** Check that the Upstash Redis variables are set and Redis is reachable.
 - **Nothing is sent for one gym.** Check `gyms.whatsapp_enabled`. Rows show `error`, not `cancelled`.
-- **Sends are `deferred`.** The 250 / 24 h window is full. Check `whatsapp_recipient_window_usage()`.
 - **Signup OTP is gone.** The WhatsApp OTP for signup phone verification was dropped (Meta rejected the code templates). Its code and template contract are in `_archived/phone-otp-verification/`.
 
 ## Monitoring queries

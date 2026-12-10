@@ -5,6 +5,7 @@ import { apiLogger } from '@/lib/logger'
 import { passesCsrf, UUID_RE } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { deleteCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 
 export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -59,8 +60,8 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
     await Promise.all([
       deleteCache(`gym:${gym.id}:payments_page:allTime`),
       ...(sale.inventory_id ? [
-        deleteCache(`inventory-sales:${sale.inventory_id}`),
-        deleteCache(`inventory-item:${sale.inventory_id}`),
+        deleteCache(cacheKeys.inventorySales(gym.id, sale.inventory_id)),
+        deleteCache(cacheKeys.inventoryItem(gym.id, sale.inventory_id)),
         deleteCache(`inventory:${gym.id}`),
       ] : []),
     ])

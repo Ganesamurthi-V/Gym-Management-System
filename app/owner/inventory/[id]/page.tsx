@@ -14,7 +14,7 @@ export default async function InventoryItemPage(props: { params: Promise<{ id: s
 
   // Fetch sales and siblings in parallel
   const [sales, siblings] = await Promise.all([
-    getCachedInventorySales(id).catch(() => []),
+    getCachedInventorySales(gym.id, id).catch(() => []),
     getCachedInventorySiblings(gym.id, product.product_name),
   ])
 

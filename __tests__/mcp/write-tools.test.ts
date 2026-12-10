@@ -107,11 +107,8 @@ describe('payment reminder', () => {
     expect(JSON.stringify(r)).not.toContain(PHONE)
   })
 
-  it('confirm: deferred is ok, due cleared or changed refuses without sending', async () => {
+  it('confirm: due cleared or changed refuses without sending', async () => {
     h.consume.mockResolvedValue({ ok: true, args: { member_id: MEMBER.id, expected_pending: 1500 } })
-    h.send.mockResolvedValue({ success: false, deferred: true, error: 'limit' })
-    expect(await confirmPaymentReminder.handler({ preview_id: 'pid' }, ctxWith().ctx)).toMatchObject({ ok: true, data: { status: 'deferred' } })
-    h.send.mockClear()
     expect(await confirmPaymentReminder.handler({ preview_id: 'pid' }, ctxWith({ ...MEMBER, pending_amount: 0 }).ctx)).toMatchObject({ ok: false, code: 'NOTHING_DUE' })
     expect(await confirmPaymentReminder.handler({ preview_id: 'pid' }, ctxWith({ ...MEMBER, pending_amount: 900 }).ctx)).toMatchObject({ ok: false, code: 'DUE_CHANGED' })
     expect(h.send).not.toHaveBeenCalled()

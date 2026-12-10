@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { webhookVerificationSchema } from './webhookSchemas'
 import { RequestLogger } from '@/lib/logger'
+import { timingSafeSecretEqual } from '@/lib/monitoring/health'
 
 /**
  * Verify webhook endpoint with Meta
@@ -67,10 +68,9 @@ export async function verifyWebhook(
     }
 
     // Verify token matches
-    if (token !== verifyToken) {
+    if (!timingSafeSecretEqual(token ?? '', verifyToken)) {
       log.warn('Webhook verification failed - token mismatch', {
         tokenLength: token?.length,
-        expectedLength: verifyToken.length,
       })
       return NextResponse.json(
         { error: 'Invalid verify token' },

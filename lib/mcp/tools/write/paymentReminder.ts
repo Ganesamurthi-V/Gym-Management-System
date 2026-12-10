@@ -11,8 +11,8 @@ import { CONFIRM_HINT, PREVIEW_ANNOTATIONS, findMember, validPhone } from './sha
 const TEMPLATE = 'payment_due_reminder'
 const ACTION = 'payment_reminder'
 
-// Each reminder uses one of Meta's 250 unique customers / 24 h on the shared number, so a prompt-injected
-// or runaway assistant must not be able to burn the quota for every gym.
+// Each reminder is a real WhatsApp message to a member, so a prompt-injected or runaway assistant must
+// not be able to spam members.
 const HOURLY_LIMIT = 20
 const HOUR_MS = 60 * 60_000
 const COOLDOWN_MS = 24 * HOUR_MS
@@ -126,9 +126,6 @@ export const confirmPaymentReminder: McpToolDef<typeof confirmShape> = {
     })
 
     const who = { member_name: m.name, member_id: formatMemberId(m.member_number) }
-    if (result.deferred) {
-      return { ok: true, data: { status: 'deferred', ...who, message: 'WhatsApp has reached its daily limit of new recipients. The reminder was not sent; try again tomorrow.' } }
-    }
     if (!result.success) {
       ctx.log.warn('mcp payment reminder not sent', { skipped: result.skipped })
       return result.skipped

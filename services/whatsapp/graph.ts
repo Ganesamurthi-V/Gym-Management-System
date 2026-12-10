@@ -22,7 +22,6 @@
 import { fetchJson }              from '@/lib/fetch'
 import { getGymWhatsAppState, WHATSAPP_DISABLED_MESSAGE } from '@/lib/whatsapp/gymGate'
 import { logger }                 from '@/lib/logger'
-import { normalisePhone, reserveRecipient, releaseRecipient, DAILY_RECIPIENT_LIMIT } from '@/lib/whatsapp/recipientLimit'
 import { formatDate } from '@/lib/utils'
 import { GRAPH_PROXY_SECRET_HEADER, getGraphProxySecret } from '@/lib/graph-domain'
 import { validateTemplatePayload, formatValidationError } from './validateTemplate'
@@ -160,7 +159,12 @@ export async function sendTemplate(
 
   // The per-gym switch, checked here because every send (welcome, renewal, daily reminders
   // through the queue, invitations, the owner's manual send) ends up in this function.
-  if (ctx.gymId) {
+  // Fails closed without a gymId: a gym-less send would bypass the switch and trial coverage.
+  if (!ctx.gymId) {
+    logger.warn('sendTemplate skipped: missing gymId', { templateId })
+    return { success: false, skipped: true, error: 'Could not confirm WhatsApp is enabled for this gym' }
+  }
+  {
     // memberRowId is members.id (ctx.memberId is the printed GF id); null = unknown member.
     const state = await getGymWhatsAppState(ctx.gymId, undefined, ctx.memberRowId ?? null)
     if (state !== 'enabled') {
@@ -195,24 +199,21 @@ export async function sendTemplate(
     return { success: false, error }
   }
 
-  // Meta caps unique customers per rolling 24 h on our one shared number. Reserved only now,
-  // after the gym switch and validation, so a message that is never sent never burns a slot.
-  // Denied (or unable to check) means defer, not fail: the caller retries after retryAt.
-  const slot = await reserveRecipient(ctx.phone, { cap: ctx.recipientCap ?? DAILY_RECIPIENT_LIMIT })
-  if (!slot.allowed) {
-    logger.warn('sendTemplate deferred: daily recipient limit', { templateId, retryAt: slot.retryAt.toISOString() })
-    return { success: false, deferred: true, retryAt: slot.retryAt.toISOString(), error: 'WhatsApp daily recipient limit reached' }
-  }
-
   // Added after validation: the validator enforces the exact approved template contract and
   // this field is not part of it. Meta echoes it in status webhooks (max 512 chars); it is
   // an opaque row id, not PII, and the payload log above ran before it was added.
-  const result = await sendMessage(ctx.dedupeKey ? { ...body, biz_opaque_callback_data: ctx.dedupeKey } : body)
+  return sendMessage(ctx.dedupeKey ? { ...body, biz_opaque_callback_data: ctx.dedupeKey } : body)
+}
 
-  // A definite rejection means Meta did not take the message, so a slot this attempt created
-  // is handed back. A success or an ambiguous outcome (it may have been delivered) keeps it.
-  if (!result.success && !result.ambiguous && slot.isNew) await releaseRecipient(ctx.phone)
-  return result
+/**
+ * 91XXXXXXXXXX form used for Meta's `to`. The Indian subscriber number is the last 10 digits;
+ * guarding on startsWith('91') would leave a valid 10-digit mobile that itself starts with "91"
+ * without a country code. Idempotent for numbers already in this form.
+ */
+function normalisePhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length >= 10) return `91${digits.slice(-10)}`
+  return digits
 }
 
 /** Mask all but the last 4 digits of the recipient for safe logging. */

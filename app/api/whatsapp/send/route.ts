@@ -25,6 +25,7 @@ import { withAuth } from '@/lib/api/withAuth'
 import { sendWhatsAppTemplate } from '@/lib/whatsapp/sender'
 import type { TemplateId } from '@/lib/whatsapp/sender'
 import { formatMemberId } from '@/types'
+import { logger } from '@/lib/logger'
 import { z } from 'zod'
 
 // ─── Request schema ───────────────────────────────────────────────────────────
@@ -97,12 +98,13 @@ export const POST = withAuth('WHATSAPP_SEND', async (req, { gym, supabase }) => 
     memberRowId: member.id,
   })
 
-  if (result.deferred) {
-    return NextResponse.json({ success: false, error: 'WhatsApp daily limit reached, try again tomorrow' }, { status: 429 })
-  }
-
   if (!result.success) {
-    return NextResponse.json({ success: false, error: result.error }, { status: result.skipped ? 403 : 502 })
+    // Upstream/config error text stays in the logs, never in the response.
+    logger.warn('WhatsApp manual send failed', { templateId, skipped: !!result.skipped, error: result.error })
+    return NextResponse.json({
+      success: false,
+      error: result.skipped ? 'WhatsApp is not available for this gym' : 'Could not send the WhatsApp message',
+    }, { status: result.skipped ? 403 : 502 })
   }
 
   return NextResponse.json({ success: true, messageId: result.messageId })

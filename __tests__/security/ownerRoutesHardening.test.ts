@@ -51,24 +51,30 @@ describe('tenant scope on writes by request-supplied id', () => {
     expect(s).toContain(".from('attendance').delete().in('member_id', ids).eq('gym_id', gym.id)")
     expect(s).toContain(".from('memberships').delete().in('member_id', ids).eq('gym_id', gym.id)")
   })
-  it('dues routes scope the member update by gym_id', () => {
+  it('dues routes go through collect_due_payment, which derives gym_id from the locked member row', () => {
     for (const p of ['app/api/dues/collect/route.ts', 'app/api/dues/mark-paid/route.ts']) {
       const s = read(p)
-      expect(s).toMatch(/\.update\(\{ pending_amount: [^}]+\}\)\s*\.eq\('id', member_id\)\s*\.eq\('gym_id', gym\.id\)/)
+      expect(s).toContain("rpc('collect_due_payment'")
+      expect(s).not.toMatch(/\.update\(\{ pending_amount/)
     }
   })
   it('inventory delete / update are scoped by gym_id', () => {
     expect(read('app/api/inventory/delete/route.ts')).toContain(".eq('id', inventoryId)\n      .eq('gym_id', gym.id)")
     expect(read('app/api/inventory/[id]/route.ts')).toContain(".update(updates)\n      .eq('id', id)\n      .eq('gym_id', gym.id)")
   })
+  it('inventory delete does not query inventory_units (absent on older databases; its FK cascades)', () => {
+    expect(read('app/api/inventory/delete/route.ts')).not.toContain(".from('inventory_units')")
+  })
 })
 
 describe('money and stock integrity', () => {
-  it('dues collection uses an optimistic lock and restores the balance if the ledger insert fails', () => {
+  it('dues collection is one atomic RPC (row lock, balance and ledger in one transaction)', () => {
     const s = read('app/api/dues/collect/route.ts')
-    expect(s).toContain(".eq('pending_amount', currentPending)")
-    expect(s).toContain('ledgerError')
+    expect(s).toContain("rpc('collect_due_payment'")
     expect(s).toContain("code: 'NOTHING_DUE'")
+    const sql = read('supabase/migrations/20261209150000_collect_due_payment.sql')
+    expect(sql).toMatch(/FROM public\.members m\s+WHERE m\.id = p_member_id\s+FOR UPDATE/)
+    expect(sql).toContain('INSERT INTO public.due_payments')
   })
   it('sale delete removes and reads back in one statement, then checks the stock restore', () => {
     const s = read('app/api/inventory/sales/[id]/route.ts')

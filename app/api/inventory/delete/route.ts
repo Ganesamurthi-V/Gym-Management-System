@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { deleteCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 import { passesCsrf, UUID_RE } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
@@ -53,19 +54,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 })
     }
 
-    // Delete inventory_units first (cascade should handle it, but be explicit)
-    const { error: unitsError } = await supabase
-      .from('inventory_units')
-      .delete()
-      .eq('inventory_id', inventoryId)
-      .eq('gym_id', gym.id)
-
-    if (unitsError) {
-      log.error('Unit delete failed', unitsError)
-      return NextResponse.json({ error: 'Could not delete the product' }, { status: 500 })
-    }
-
-    // Delete the product itself
+    // No explicit inventory_units delete: older databases never got that table (PostgREST then fails and every
+    // delete answered 500), and where it exists fk_inventory_units_item_same_gym is ON DELETE CASCADE. Sales
+    // rows keep their history: their inventory_id is set to NULL.
     const { error: deleteError } = await supabase
       .from('inventory')
       .delete()
@@ -79,8 +70,8 @@ export async function POST(req: NextRequest) {
 
     // Drop the Redis copies (10 min TTL) so the deleted product disappears at once.
     await Promise.all([
-      deleteCache(`inventory-item:${inventoryId}`),
-      deleteCache(`inventory-sales:${inventoryId}`),
+      deleteCache(cacheKeys.inventoryItem(gym.id, inventoryId)),
+      deleteCache(cacheKeys.inventorySales(gym.id, inventoryId)),
       deleteCache(`inventory:${gym.id}`),
     ])
 

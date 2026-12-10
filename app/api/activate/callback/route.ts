@@ -25,6 +25,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server'
+import { SUPABASE_COOKIE_OPTIONS } from '@/lib/supabase/cookie-options'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { getServiceSupabase } from '@/lib/member/activation-token'
@@ -64,6 +65,7 @@ export async function GET(req: NextRequest) {
     const cookieStore = await cookies()
 
     const supabase = createServerClient(url, anonKey, {
+      cookieOptions: SUPABASE_COOKIE_OPTIONS,
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll(cookiesToSet) {

@@ -32,9 +32,12 @@ async function getDashboardData(gymId: string, logger: RequestLogger) {
     
     // Only fetch memberships expiring within last/next year to prevent full table scan
     const oneYearAgo = addDays(today, -365)
-    
+    // Today's IST calendar day as a UTC range on created_at, as in get_gym_dashboard().
+    const dayStart = new Date(`${today}T00:00:00+05:30`).toISOString()
+    const dayEnd = new Date(`${addDays(today, 1)}T00:00:00+05:30`).toISOString()
+
     logger.start('DB_QUERIES')
-    const [membershipsRes, attendanceRes, todayPaymentsRes, duesRes] = await Promise.all([
+    const [membershipsRes, attendanceRes, todayPaymentsRes, duesRes, todayDuePaymentsRes] = await Promise.all([
       supabase
         .from('memberships')
         .select('member_id, end_date, member:members!fk_memberships_member_same_gym(id, name, phone, member_number)')
@@ -42,8 +45,9 @@ async function getDashboardData(gymId: string, logger: RequestLogger) {
         .gte('end_date', oneYearAgo)
         .order('created_at', { ascending: false }),
       supabase.from('attendance').select('*', { count: 'exact', head: true }).eq('gym_id', gymId).eq('date', today),
-      supabase.from('memberships').select('amount, admission_fee, start_date, created_at, member:members!fk_memberships_member_same_gym(is_imported)').eq('gym_id', gymId).eq('start_date', today),
+      supabase.from('memberships').select('amount, admission_fee, due_amount, start_date, created_at, member:members!fk_memberships_member_same_gym(is_imported)').eq('gym_id', gymId).gte('created_at', dayStart).lt('created_at', dayEnd),
       supabase.from('members').select('pending_amount').eq('gym_id', gymId).gt('pending_amount', 0),
+      supabase.from('due_payments').select('amount').eq('gym_id', gymId).gte('created_at', dayStart).lt('created_at', dayEnd),
     ])
     logger.end('DB_QUERIES')
 
@@ -58,8 +62,12 @@ async function getDashboardData(gymId: string, logger: RequestLogger) {
     const allMembers = Array.from(memberMap.values()) as any[]
     const expiringThisWeek = allMembers.filter(m => m.status === 'expiring')
 
-    // Imported memberships are plans paid before joining GymFlow, not today's money.
-    const todayCollection = (todayPaymentsRes.data ?? []).filter(p => !isImportedMembership(p as any)).reduce((s, p) => s + p.amount + (p.admission_fee ?? 0), 0)
+    // Money taken today, the same rule as get_gym_dashboard(): what was paid at sale (the unpaid part is
+    // left out, or it would count twice once collected) plus dues collected today. Imported memberships are
+    // plans paid before joining GymFlow, not today's money.
+    const todayCollection =
+      (todayPaymentsRes.data ?? []).filter(p => !isImportedMembership(p as any)).reduce((s, p) => s + p.amount + (p.admission_fee ?? 0) - (p.due_amount ?? 0), 0) +
+      (todayDuePaymentsRes.data ?? []).reduce((s, p) => s + (p.amount ?? 0), 0)
     const totalDues = (duesRes.data ?? []).reduce((s, m) => s + (m.pending_amount ?? 0), 0)
 
     return {

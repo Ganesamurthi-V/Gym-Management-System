@@ -92,7 +92,7 @@ export const POST = withAuth('ACCOUNT_DELETE_GYM', async (req: NextRequest, ctx)
     log.error('Delete-gym OTP verification failed', { reason: otpResult.reason })
     const message =
       otpResult.reason === 'too_many_attempts'
-        ? 'Too many incorrect attempts. Request a new code and try again.'
+        ? 'Too many incorrect attempts. Wait 5 minutes, then request a new code.'
         : 'That code is incorrect or has expired. Request a new code and try again.'
     return apiError(400, 'INVALID_OTP', message)
   }

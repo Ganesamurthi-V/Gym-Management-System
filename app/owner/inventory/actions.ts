@@ -3,6 +3,7 @@
 import { redis } from '@/lib/redis'
 import { createClient } from '@/lib/supabase/server'
 import { getAuthUser } from '@/lib/dal'
+import { cacheKeys } from '@/lib/cache-keys'
 
 // Deleting a cache key is harmless on its own, but without an ownership check any
 // signed-in user (even a member) could flush any gym's cache on demand. getAuthUser()
@@ -29,8 +30,8 @@ export async function invalidateInventoryItemCache(gymId: string, itemId: string
   await requireGymOwner(gymId)
   // Wipe the individual item, its sales, and the global list cache in parallel.
   await Promise.all([
-    redis.del(`inventory-item:${itemId}`),
-    redis.del(`inventory-sales:${itemId}`),
+    redis.del(cacheKeys.inventoryItem(gymId, itemId)),
+    redis.del(cacheKeys.inventorySales(gymId, itemId)),
     redis.del(`inventory:${gymId}`),
   ])
 }

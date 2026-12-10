@@ -2,6 +2,8 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { cacheWrapper } from '@/lib/cache'
+import { gymIsWritable } from '@/lib/subscription-utils'
+import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
 
 export async function getAllTimePayments(gymId: string) {
   // Auth gate — MUST run before cache lookup.
@@ -12,11 +14,15 @@ export async function getAllTimePayments(gymId: string) {
 
   const { data: gym } = await supabase
     .from('gyms')
-    .select('id')
+    .select('id, is_active, subscription_status, plan_type, trial_ends_at, subscription_ends_at')
     .eq('id', gymId)
     .eq('owner_id', user.id)
     .single()
   if (!gym) throw new Error('Forbidden')
+  // Same gate as withAuth, which refuses reads too. Also runs before the cache lookup so a cached
+  // payload is never served to a lapsed or banned gym. The caller feeds both the All-time view and
+  // the export, so it is not export-only and gets the full gate.
+  if (!gymIsWritable(gym)) throw new Error(SUBSCRIPTION_ENDED_MESSAGE)
 
   const cacheKey = `gym:${gymId}:payments_page:allTime`
 

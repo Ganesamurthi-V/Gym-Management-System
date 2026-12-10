@@ -182,6 +182,36 @@ Check after deploy:
   sets and CloudFront does not), then falls back to the last `x-forwarded-for` hop. Confirm which header reaches the
   app on CloudFront, or all users may share one bucket.
 
+## Origin verification
+
+SST leaves each app's Lambda Function URLs (server and image optimizer) publicly invokable. Anyone who finds one
+skips CloudFront, including the viewer function that sets the trusted `x-gf-client-ip`. The `oac` protection modes do
+not fit (they break POST bodies or cap them at 1 MB, and proof uploads go to 10 MB), so both apps use a secret header
+instead: the CloudFront viewer function adds `x-gf-origin-verify: <ORIGIN_VERIFY_SECRET>` and the app's middleware
+(`middleware.ts`, `gymflow-admin/proxy.ts`) answers a bare 403 without it. The value lives only in the CloudFront
+function inside the AWS account. `/_next/static` and `/_next/image` are excluded from the main middleware matcher
+(static files come from S3; the image optimizer is a separate Function URL, which only resizes images).
+
+Rollout (per app; admin uses `--config sst.admin.config.ts`):
+
+1. Run `bash set-secrets.sh` (and `set-admin-secrets.sh`). It generates `ORIGIN_VERIFY_SECRET` into the env file on
+   first run and pushes it. Never print it.
+2. Deploy normally. CloudFront now adds the header; the Lambda does not check it yet. Wait a few minutes for the
+   CloudFront function to propagate, then confirm the public domain still works.
+3. `sst secret set ORIGIN_VERIFY_ENFORCE 1`, then deploy again. Only now does the Lambda receive the secret and
+   enforce. It is a stored secret, not a shell flag, so later deploys keep enforcing.
+   Rollback: `sst secret set ORIGIN_VERIFY_ENFORCE 0` and deploy.
+
+Rotation: `sst secret set ORIGIN_VERIFY_SECRET_PREVIOUS <old>` and `ORIGIN_VERIFY_SECRET <new>`, deploy (both are
+accepted while enforcing, and CloudFront sends the new one), then clear the previous value and deploy once more.
+
+Checks after the enforced deploy:
+
+- The public domain answers 200.
+- The direct Function URL answers 403, also with a forged `x-gf-client-ip`.
+- A QStash queue drain and a Meta and Razorpay webhook test still answer 200.
+- The ADMS worker ingest still answers 200. The worker must post to the public domain, not a Function URL.
+
 ## Manual console steps
 
 - AWS Budget: Billing, Budgets, create a monthly cost budget of $5 with an email alert at 80% and 100%.

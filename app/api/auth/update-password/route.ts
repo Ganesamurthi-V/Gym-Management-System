@@ -30,6 +30,11 @@ function fail(status: number, error: string, code?: string) {
  * Failure: { error: string, code?: string }  (400 invalid, 401 no session)
  */
 export async function POST(req: NextRequest) {
+  // Reject cross-site form posts: a browser will not attach this header to a simple cross-origin request.
+  if (req.headers.get('x-requested-with') !== 'XMLHttpRequest') {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
+
   try {
     let body: { password?: unknown }
     try {

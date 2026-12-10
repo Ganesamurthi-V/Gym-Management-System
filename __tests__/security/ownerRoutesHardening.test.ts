@@ -62,6 +62,9 @@ describe('tenant scope on writes by request-supplied id', () => {
     expect(read('app/api/inventory/delete/route.ts')).toContain(".eq('id', inventoryId)\n      .eq('gym_id', gym.id)")
     expect(read('app/api/inventory/[id]/route.ts')).toContain(".update(updates)\n      .eq('id', id)\n      .eq('gym_id', gym.id)")
   })
+  it('inventory delete does not query inventory_units (absent on older databases; its FK cascades)', () => {
+    expect(read('app/api/inventory/delete/route.ts')).not.toContain(".from('inventory_units')")
+  })
 })
 
 describe('money and stock integrity', () => {

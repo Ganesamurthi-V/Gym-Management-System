@@ -4531,10 +4531,31 @@ BEGIN
   FROM attendance
   WHERE gym_id = p_gym_id AND date = p_today;
 
-  -- 2. Today's collection
-  SELECT COALESCE(SUM(amount + admission_fee), 0) INTO v_today_collection
-  FROM memberships
-  WHERE gym_id = p_gym_id AND start_date = p_today;
+  -- 2. Today's collection: money actually taken today (IST), the same rule as get_gym_reports().
+  --    What was paid at sale (plan + admission fee minus what was left as due) plus dues collected
+  --    today; counting the full plan price would count a due twice once it is paid. Imported
+  --    memberships are stamped created_at = midnight UTC of start_date and are not money taken;
+  --    keep in sync with lib/payments/import-membership.ts.
+  SELECT
+    COALESCE((
+      SELECT SUM(ms.amount + ms.admission_fee - ms.due_amount)
+      FROM memberships ms
+      WHERE ms.gym_id = p_gym_id
+        AND ms.created_at >= (p_today::timestamp AT TIME ZONE 'Asia/Kolkata')
+        AND ms.created_at <  ((p_today + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        AND NOT (
+          ms.created_at = (ms.start_date::timestamp AT TIME ZONE 'UTC')
+          AND EXISTS (SELECT 1 FROM members mb WHERE mb.id = ms.member_id AND mb.is_imported)
+        )
+    ), 0)
+    + COALESCE((
+      SELECT SUM(dp.amount)
+      FROM due_payments dp
+      WHERE dp.gym_id = p_gym_id
+        AND dp.created_at >= (p_today::timestamp AT TIME ZONE 'Asia/Kolkata')
+        AND dp.created_at <  ((p_today + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+    ), 0)
+  INTO v_today_collection;
 
   -- 3. Total dues
   SELECT COALESCE(SUM(pending_amount), 0) INTO v_total_dues

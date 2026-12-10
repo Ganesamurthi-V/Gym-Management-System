@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   MoreVertical, Loader2, ChevronLeft, ChevronRight, Users,
-  Send, RefreshCw, Ban, CheckCircle2, KeyRound, LogOut,
+  Send, RefreshCw, Ban, CheckCircle2,
 } from 'lucide-react'
 import type { MemberBulkAction, MemberPortalRow, MemberRowAction } from '@/types/member-app'
 import { memberRowAction, memberBulkAction } from '@/app/owner/member-app/actions'
@@ -423,14 +423,11 @@ function RowMenu({
 
   const blocked = appUseStatus(row) === 'blocked'
 
-  // Rarely needed actions sit below the divider in smaller, quieter text.
-  const quiet: Array<{ label: string; action: MemberRowAction; icon: React.ReactNode }> = [
-    { label: 'Sign out of the app', action: 'force_logout',   icon: <LogOut className="w-3.5 h-3.5" /> },
-    { label: 'Reset password',      action: 'reset_password', icon: <KeyRound className="w-3.5 h-3.5" /> },
-  ]
+  // "Sign out of the app" and "Reset password" were removed: the server never implemented them.
+  const rowPending = isPending(`${row.memberId}:suspend_access`)
 
-  const rowPending = ['suspend_access', ...quiet.map(item => item.action)]
-    .some(action => isPending(`${row.memberId}:${action}`))
+  // "Block access" is the only item left, so a blocked row has nothing to show.
+  if (blocked && !rowPending) return null
 
   function choose(action: MemberRowAction) {
     setOpen(false)
@@ -467,21 +464,8 @@ function RowMenu({
                 <Ban className="w-3.5 h-3.5" />
                 Block access
               </button>
-              <div role="separator" className="my-1 border-t border-surface-border" />
             </>
           )}
-          {quiet.map(item => (
-            <button
-              key={item.action}
-              type="button"
-              role="menuitem"
-              onClick={() => choose(item.action)}
-              className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-500 hover:bg-slate-50 transition-colors"
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
         </div>
       )}
     </div>

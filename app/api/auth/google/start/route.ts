@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { Ratelimit } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis'
 import {
@@ -46,9 +47,7 @@ export async function GET(req: NextRequest) {
   try {
     if (!isGoogleConfigured()) return toLogin(req, 'google_unavailable')
 
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? req.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(req.headers) ?? 'unknown'
     const { success } = await startLimiter.limit(ip)
     if (!success) return toLogin(req, 'google_failed')
 

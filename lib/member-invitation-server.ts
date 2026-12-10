@@ -30,7 +30,7 @@ export async function prepareMemberInvitation(
 
   const { data: member, error: memberErr } = await serviceSupabase
     .from('members')
-    .select('id, name, phone, email, auth_user_id, portal_enabled, invitation_status')
+    .select('id, name, phone, email, auth_user_id, portal_enabled, portal_suspended, invitation_status')
     .eq('id', memberId)
     .eq('gym_id', gymId)
     .single()
@@ -42,6 +42,12 @@ export async function prepareMemberInvitation(
   }
 
   if (!member.phone) return fail('BAD_REQUEST', 'Member has no phone number', true)
+
+  // A suspended member cannot activate (login and /activate refuse them), so an invite would only
+  // send a dead link and flip the status to pending. Permanent: the queue must not retry.
+  if (member.portal_suspended) {
+    return fail('SUSPENDED', 'This member\'s access is suspended. Reactivate it before sending an invitation.', true)
+  }
 
   // A queued bulk invite can wait hours; the member may have activated in the meantime.
   // Re-minting would reset their activation, so the worker opts in to stopping here.

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { verifyAdminSession, bearerToken, COOKIE_NAME } from './lib/auth'
 import { generateRequestId, REQUEST_ID_HEADER } from './lib/logger'
+import { originVerifyFailed } from './lib/origin-verify'
 
 /*
   Paths that bypass the session/Bearer check here because they authenticate
@@ -22,6 +23,10 @@ const isPublicPath = (pathname: string) =>
   PUBLIC_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'))
 
 export async function proxy(request: NextRequest) {
+  // First, before the public-path allowlist: a request that skipped CloudFront (direct Lambda Function URL) lacks
+  // the secret header the viewer function adds. No-op unless ORIGIN_VERIFY_SECRET is set.
+  if (originVerifyFailed(request.headers)) return new NextResponse(null, { status: 403 })
+
   const { pathname } = request.nextUrl
 
   // Stamp every admin request with a unique request ID

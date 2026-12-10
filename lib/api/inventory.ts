@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { getCache, setCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 
 // Cache expiry in seconds (10 minutes).
 const CACHE_EXPIRY = 600
@@ -36,7 +37,7 @@ export async function getCachedInventory(gymId: string) {
 }
 
 export async function getCachedInventoryItem(gymId: string, itemId: string) {
-  const cacheKey = `inventory-item:${itemId}`
+  const cacheKey = cacheKeys.inventoryItem(gymId, itemId)
 
   const cachedData = await getCache<any>(cacheKey)
   if (cachedData) return cachedData
@@ -55,8 +56,8 @@ export async function getCachedInventoryItem(gymId: string, itemId: string) {
   return data
 }
 
-export async function getCachedInventorySales(itemId: string) {
-  const cacheKey = `inventory-sales:${itemId}`
+export async function getCachedInventorySales(gymId: string, itemId: string) {
+  const cacheKey = cacheKeys.inventorySales(gymId, itemId)
 
   const cachedData = await getCache<any[]>(cacheKey)
   if (cachedData) return cachedData

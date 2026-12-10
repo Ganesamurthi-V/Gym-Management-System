@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { cache } from 'react'
 import { getSupabaseUrl, getSupabaseAnonKey } from './env'
+import { SUPABASE_COOKIE_OPTIONS } from './cookie-options'
 
 /**
  * Request-scoped Supabase server client.
@@ -23,6 +24,7 @@ export const createClient = cache(async () => {
   const supabaseAnonKey = getSupabaseAnonKey()
 
   return createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookieOptions: SUPABASE_COOKIE_OPTIONS,
     cookies: {
       getAll() {
         return cookieStore.getAll()

@@ -237,11 +237,6 @@ export interface TemplateContext {
    * and echoed back in status webhooks, so an unknown send outcome can be confirmed later.
    */
   dedupeKey?: string
-  /**
-   * Max unique recipients in the rolling 24 h window this send may fill. The queue passes a
-   * lower cap than the default so inline sends and OTPs keep headroom.
-   */
-  recipientCap?: number
 }
 
 export interface SendResult {
@@ -262,13 +257,6 @@ export interface SendResult {
    * Falsy for definite outcomes: success, 4xx, 429, config/validation errors, gym switch.
    */
   ambiguous?: boolean
-  /**
-   * True when nothing was sent because the 24 h unique-recipient limit is reached (or could not
-   * be checked). Not a failure: retry at retryAt.
-   */
-  deferred?: boolean
-  /** ISO time the next slot frees up; set with deferred. */
-  retryAt?: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

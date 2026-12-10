@@ -22,6 +22,11 @@ export const dynamic = 'force-dynamic'
  * are trying to leave; the client redirects to /auth/login either way.
  */
 export async function POST(req: NextRequest) {
+  // Reject cross-site form posts: a browser will not attach this header to a simple cross-origin request.
+  if (req.headers.get('x-requested-with') !== 'XMLHttpRequest') {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
+
   let scope: 'global' | 'local' | 'others' = 'global'
 
   try {

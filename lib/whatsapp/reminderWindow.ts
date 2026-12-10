@@ -3,7 +3,7 @@
  *
  * Pure rule: no automatic expiry/lapse reminder once the membership ended more than
  * REMINDER_CUTOFF_MONTHS calendar months ago. Long-lapsed and bulk-imported members are not
- * messaged, which also keeps the shared 250-recipients/24 h Meta limit free for active members.
+ * messaged.
  */
 
 import { format, parseISO, subMonths } from 'date-fns'

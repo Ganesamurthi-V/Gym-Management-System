@@ -5,11 +5,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-// The recipient-window RPC needs a database; these tests are about the send path, so slots are always granted.
-vi.mock('@/lib/whatsapp/recipientLimit', async (orig) => ({
-  ...(await orig<typeof import('@/lib/whatsapp/recipientLimit')>()),
-  reserveRecipient: async () => ({ allowed: true, isNew: true }),
-  releaseRecipient: async () => {},
+// sendTemplate now requires a gymId and reads the per-gym switch; that read needs a database.
+vi.mock('@/lib/whatsapp/gymGate', async (orig) => ({
+  ...(await orig<typeof import('@/lib/whatsapp/gymGate')>()),
+  getGymWhatsAppState: async () => 'enabled' as const,
 }))
 import { fetchJson } from '@/lib/fetch'
 import { sendMessage, sendTemplate } from '@/services/whatsapp/graph'
@@ -87,7 +86,7 @@ describe('sendMessage / sendTemplate', () => {
     const f = vi.fn().mockResolvedValue(jsonRes(200, { messages: [{ id: 'wamid.1' }] }))
     vi.stubGlobal('fetch', f)
     const res = await sendTemplate('payment_due_reminder', {
-      phone: '9876543210', gymName: 'Iron Temple', memberName: 'Arjun', dueAmount: 2000, dedupeKey: 'row-id-1',
+      phone: '9876543210', gymName: 'Iron Temple', memberName: 'Arjun', dueAmount: 2000, dedupeKey: 'row-id-1', gymId: 'gym-1',
     })
     expect(res).toMatchObject({ success: true, messageId: 'wamid.1' })
     const sent = JSON.parse(f.mock.calls[0][1].body)

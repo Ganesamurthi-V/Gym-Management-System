@@ -16,6 +16,8 @@ const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'application/pdf']
 /** Messages raised by create_member_renewal_request, mapped to the codes in RenewalErrorCode. */
 const RPC_ERRORS: Record<string, { status: number; code: string; message: string }> = {
   ALREADY_PENDING: { status: 409, code: 'ALREADY_PENDING', message: 'You already have a payment waiting for review.' },
+  // Same client code as ALREADY_PENDING, but a message that matches what actually blocks the upload.
+  ONLINE_PAYMENT_OPEN: { status: 409, code: 'ALREADY_PENDING', message: 'You started an online payment for this. Finish it there, or try again in an hour.' },
   INVALID_PLAN: { status: 400, code: 'INVALID_PLAN', message: 'That plan is not available. Please choose again.' },
   NO_PLANS: { status: 409, code: 'NO_PLANS', message: 'Your gym has not set up any plans yet.' },
   NO_UPI: { status: 409, code: 'NO_UPI', message: 'Your gym has not set up UPI payments yet.' },

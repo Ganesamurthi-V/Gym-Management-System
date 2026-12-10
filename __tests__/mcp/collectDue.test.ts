@@ -5,55 +5,44 @@ import { collectDue } from '@/lib/dues/collectDue'
 
 const log = { error: vi.fn() }
 beforeEach(() => log.error.mockClear())
-function db(pending: number, ledgerError: unknown = null, restoreRows: unknown[] = [{ id: 'm' }]) {
-  const updates: unknown[] = []
-  const eqs: Array<[string, unknown]> = []
-  let updateCount = 0
-  const supabase = {
-    from: (t: string) => {
-      if (t === 'due_payments') return { insert: async () => ({ error: ledgerError }) }
-      const q: any = {
-        select: () => q, eq: (c: string, v: unknown) => { eqs.push([c, v]); return q },
-        maybeSingle: async () => ({ data: { id: 'm', pending_amount: pending }, error: null }),
-        update: (p: unknown) => { updates.push(p); updateCount++; return q },
-        then: (res: any) => res({ data: updateCount >= 2 ? restoreRows : [{ id: 'm' }], error: null }),
-      }
-      return q
-    },
+// pending is what the pre-check reads; rpcResult is what collect_due_payment returns.
+function db(pending: number, rpcResult: { data?: unknown; error?: { message: string } | null } = {}) {
+  const rpc = vi.fn(async (_fn: string, a: { p_amount: number }) => ({
+    data: rpcResult.data ?? { collected: a.p_amount, newPending: pending - a.p_amount, paymentId: 'p' },
+    error: rpcResult.error ?? null,
+  }))
+  const q: any = {
+    select: () => q, eq: () => q,
+    maybeSingle: async () => ({ data: { id: 'm', pending_amount: pending }, error: null }),
   }
-  return { supabase: supabase as any, updates, eqs }
+  return { supabase: { from: () => q, rpc } as any, rpc }
 }
 const args = { gymId: 'g', memberId: 'm', paymentMode: 'cash' as const }
 
 describe('collectDue', () => {
   it('refuses an amount above the pending balance without writing', async () => {
-    const { supabase, updates } = db(500)
+    const { supabase, rpc } = db(500)
     expect(await collectDue(supabase, { ...args, amount: 600 }, log)).toMatchObject({ ok: false, code: 'AMOUNT_EXCEEDS_DUE', pending: 500 })
-    expect(updates).toEqual([])
+    expect(rpc).not.toHaveBeenCalled()
   })
   it('refuses when nothing is due', async () => {
-    expect(await collectDue(db(0).supabase, { ...args, amount: 1 }, log)).toMatchObject({ ok: false, code: 'NOTHING_DUE' })
+    const { supabase, rpc } = db(0)
+    expect(await collectDue(supabase, { ...args, amount: 1 }, log)).toMatchObject({ ok: false, code: 'NOTHING_DUE' })
+    expect(rpc).not.toHaveBeenCalled()
   })
-  it('lowers the balance and records the payment', async () => {
-    const { supabase, updates } = db(500)
+  it('records the payment through collect_due_payment', async () => {
+    const { supabase, rpc } = db(500)
     expect(await collectDue(supabase, { ...args, amount: 200 }, log)).toEqual({ ok: true, collected: 200, newPending: 300 })
-    expect(updates).toEqual([{ pending_amount: 300 }])
+    expect(rpc).toHaveBeenCalledWith('collect_due_payment', { p_member_id: 'm', p_payment_mode: 'cash', p_amount: 200 })
   })
-  it('restores the balance if the ledger insert fails', async () => {
-    const { supabase, updates } = db(500, { message: 'x' })
-    expect(await collectDue(supabase, { ...args, amount: 200 }, log)).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
-    expect(updates).toEqual([{ pending_amount: 300 }, { pending_amount: 500 }])
+  it('reports what was really collected when a race made the RPC cap the amount', async () => {
+    const { supabase } = db(500, { data: { collected: 150, newPending: 0, paymentId: 'p' } })
+    expect(await collectDue(supabase, { ...args, amount: 200 }, log)).toEqual({ ok: true, collected: 150, newPending: 0 })
   })
-  it('restores only if the balance is still the one we wrote, and logs when it is not', async () => {
-    const ok = db(500, { message: 'x' })
-    await collectDue(ok.supabase, { ...args, amount: 200 }, log)
-    expect(ok.eqs.filter(([c]) => c === 'pending_amount')).toEqual([['pending_amount', 500], ['pending_amount', 300]])
+  it('maps RPC failures', async () => {
+    expect(await collectDue(db(500, { error: { message: 'NOTHING_DUE' } }).supabase, { ...args, amount: 200 }, log)).toMatchObject({ ok: false, code: 'NOTHING_DUE' })
+    expect(await collectDue(db(500, { error: { message: 'NOT_FOUND' } }).supabase, { ...args, amount: 200 }, log)).toMatchObject({ ok: false, code: 'NOT_FOUND' })
+    expect(await collectDue(db(500, { error: { message: 'boom' } }).supabase, { ...args, amount: 200 }, log)).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
     expect(log.error).toHaveBeenCalledTimes(1)
-
-    log.error.mockClear()
-    const raced = db(500, { message: 'x' }, [])
-    expect(await collectDue(raced.supabase, { ...args, amount: 200 }, log)).toMatchObject({ ok: false, code: 'DATABASE_ERROR' })
-    expect(log.error).toHaveBeenCalledTimes(2)
-    expect(log.error).toHaveBeenLastCalledWith(expect.stringContaining('could not restore'), expect.anything())
   })
 })

@@ -10,11 +10,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-// The recipient-window RPC needs a database; these tests are about the send path, so slots are always granted.
-vi.mock('@/lib/whatsapp/recipientLimit', async (orig) => ({
-  ...(await orig<typeof import('@/lib/whatsapp/recipientLimit')>()),
-  reserveRecipient: async () => ({ allowed: true, isNew: true }),
-  releaseRecipient: async () => {},
+// sendTemplate now requires a gymId and reads the per-gym switch; that read needs a database.
+vi.mock('@/lib/whatsapp/gymGate', async (orig) => ({
+  ...(await orig<typeof import('@/lib/whatsapp/gymGate')>()),
+  getGymWhatsAppState: async () => 'enabled' as const,
 }))
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -210,7 +209,7 @@ describe('gamification templates are off until enabled', () => {
   })
 
   it('still sends the existing templates', async () => {
-    const r = await sendTemplate('_birthday_wishes', { phone: '9876543210', gymName: 'Iron Temple', memberName: 'Arjun' })
+    const r = await sendTemplate('_birthday_wishes', { phone: '9876543210', gymName: 'Iron Temple', memberName: 'Arjun', gymId: 'gym-1' })
     expect(r.success).toBe(true)
     expect(h.fetchJson).toHaveBeenCalledTimes(1)
   })

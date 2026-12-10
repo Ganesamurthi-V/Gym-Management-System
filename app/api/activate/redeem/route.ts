@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { logger } from '@/lib/logger'
 import { reportAlertInBackground } from '@/lib/monitoring/alert'
 import { createClient } from '@/lib/supabase/server'
@@ -63,9 +64,7 @@ export async function POST(req: NextRequest) {
       return fail(400, 'Invalid request', 'INVALID_REQUEST')
     }
 
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? req.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(req.headers) ?? 'unknown'
 
     const { success } = await redeemLimiter.limit(ip)
     if (!success) {

@@ -27,6 +27,7 @@ dist/
 graphify-out/
 graphify-out
 Saas.mp4
+slow_query.md
 
 # Removing the block that ignores everything except src/ since this project uses app/ structure
 # Sentry Config File

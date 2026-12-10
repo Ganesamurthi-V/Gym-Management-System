@@ -1713,7 +1713,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
               '**Approve.** Check the app name, tap approve, and you are back in the chat. Try "who is expiring this week?"',
             ],
           },
-          { type: 'note', text: 'Works with Claude, including the free plan. ChatGPT needs a Business or Enterprise plan.' },
+          { type: 'note', text: 'Works with Claude and ChatGPT, including the free plan.' },
         ],
       },
       {

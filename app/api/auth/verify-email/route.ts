@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { createClient } from '@/lib/supabase/server'
 import { Ratelimit } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis'
@@ -39,10 +40,13 @@ function fail(status: number, error: string, code: string) {
  * password-setup flow.
  */
 export async function POST(req: NextRequest) {
+  // Reject cross-site form posts: a browser will not attach this header to a simple cross-origin request.
+  if (req.headers.get('x-requested-with') !== 'XMLHttpRequest') {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
+
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? req.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(req.headers) ?? 'unknown'
     const { success } = await verificationLimiter.limit(ip)
     if (!success) {
       return fail(429, 'Too many verification attempts. Please wait a few minutes and try again.', 'RATE_LIMITED')

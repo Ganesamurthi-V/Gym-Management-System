@@ -20,6 +20,7 @@ import {
   MEMBER_APP_NOT_INCLUDED_MESSAGE,
 } from '@/lib/member/memberAppAccess'
 import { logger } from '@/lib/logger'
+import { checkRateLimit } from '@/lib/rateLimit'
 import { WHATSAPP_DISABLED_MESSAGE } from '@/lib/whatsapp/gymGate'
 import { leaderboardRpcArgs, mapLeaderboard } from '@/lib/gamification/mapLeaderboard'
 import {
@@ -85,6 +86,27 @@ async function memberAppCovered(gym: OwnerGymRow, memberIds: string[]): Promise<
     console.error('[member-app] trial eligibility lookup failed:', err)
     return { allowed: [], skipped: memberIds.length }
   }
+}
+
+// Server actions are public POST endpoints and these two fan out to writes and WhatsApp sends, so they
+// carry the same per-user rate limit withAuth gives the API routes.
+const ROW_ACTION_RPM = 30
+const BULK_ACTION_RPM = 10
+const MAX_BULK_MEMBERS = 200
+const bulkIdsSchema = z.array(z.string().uuid()).min(1).max(MAX_BULK_MEMBERS)
+
+async function rateLimited(route: string, rpm: number): Promise<ActionResult | null> {
+  const { user } = await getAuthUser()
+  if (!user) return { success: false, message: 'Unauthorized' }
+  // Redis being unreachable must not lock owners out of these actions (rate limiting degrades gracefully
+  // without Upstash, see Environment); ownership, plan and subscription checks still apply.
+  let allowed = true
+  try {
+    allowed = (await checkRateLimit(user.id, route, rpm)).allowed
+  } catch (err) {
+    logger.warn('rate limit check failed, allowing', { route, detail: err instanceof Error ? err.message : String(err) })
+  }
+  return allowed ? null : { success: false, message: 'Too many requests. Please wait a minute and try again.' }
 }
 
 async function logActivity(gymId: string, memberId: string, activity: MemberActivityType) {
@@ -324,6 +346,9 @@ export async function memberRowAction(
   if (!gym) return { success: false, message: 'Unauthorized' }
   const gymId = gym.id
 
+  const limited = await rateLimited('MEMBER_ROW_ACTION', ROW_ACTION_RPM)
+  if (limited) return limited
+
   // Every row action writes (or deletes portal data); a lapsed gym is read-only.
   if (!gymIsWritable(gym)) return { success: false, message: SUBSCRIPTION_ENDED_MESSAGE }
 
@@ -433,14 +458,10 @@ export async function memberRowAction(
       return { success: true, message: 'Member access reactivated' }
     }
 
-    case 'reset_password': {
-      await logActivity(gymId, memberId, 'password_reset')
-      return { success: true, message: 'Password reset link sent' }
-    }
-
-    case 'force_logout': {
-      return { success: true, message: 'Member signed out of all devices' }
-    }
+    // Never implemented (they only returned success). Refuse honestly instead of faking a security control.
+    case 'reset_password':
+    case 'force_logout':
+      return { success: false, message: 'Not available' }
 
     default:
       return { success: false, message: 'Unknown action' }
@@ -456,7 +477,16 @@ export async function memberBulkAction(
   const gym = await getOwnerGymRow()
   if (!gym) return { success: false, message: 'Unauthorized' }
   const gymId = gym.id
-  if (memberIds.length === 0) return { success: false, message: 'No members selected' }
+
+  const limited = await rateLimited('MEMBER_BULK_ACTION', BULK_ACTION_RPM)
+  if (limited) return limited
+
+  // Bound the work (and the WhatsApp sends) one call can trigger. memberIds comes from the browser.
+  const idsParsed = bulkIdsSchema.safeParse(memberIds)
+  if (!idsParsed.success) {
+    return { success: false, message: `Select between 1 and ${MAX_BULK_MEMBERS} members at a time.` }
+  }
+  memberIds = idsParsed.data
 
   // Export only reads; every other bulk action writes.
   if (action !== 'bulk_export' && !gymIsWritable(gym)) return { success: false, message: SUBSCRIPTION_ENDED_MESSAGE }

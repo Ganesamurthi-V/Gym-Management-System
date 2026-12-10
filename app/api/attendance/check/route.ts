@@ -49,6 +49,22 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
     )
   }
 
+  // Real calendar date within +-1 IST day of today (the kiosk page may stay open across midnight);
+  // otherwise a client could backdate or future-date attendance and its streak/XP.
+  const [y, m, d] = date.split('-').map(Number)
+  const dateMs = Date.UTC(y, m - 1, d)
+  const parsedDate = new Date(dateMs)
+  const isRealDate =
+    parsedDate.getUTCFullYear() === y && parsedDate.getUTCMonth() === m - 1 && parsedDate.getUTCDate() === d
+  const [ty, tm, td] = todayIST().split('-').map(Number)
+  const dayOffset = Math.abs(dateMs - Date.UTC(ty, tm - 1, td)) / 86_400_000
+  if (!isRealDate || dayOffset > 1) {
+    return NextResponse.json(
+      { success: false, error: { code: 'BAD_REQUEST', message: 'date must be today (IST)' } },
+      { status: 400 }
+    )
+  }
+
   // 1. Find member
   const { data: memberData, error: memberError } = await supabase
     .from('members')

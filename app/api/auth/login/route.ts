@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import { createClient } from '@/lib/supabase/server'
 import { roleFromClaims, homeForRole } from '@/lib/auth/roles'
 import { Ratelimit } from '@upstash/ratelimit'
@@ -54,9 +55,7 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   try {
     // ── Rate limit by IP ───────────────────────────────────────────────────
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? req.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(req.headers) ?? 'unknown'
 
     const { success: ipAllowed, reset: ipReset } = await loginLimiter.limit(ip)
     if (!ipAllowed) {

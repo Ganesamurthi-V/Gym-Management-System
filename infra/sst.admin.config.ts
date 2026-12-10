@@ -44,14 +44,36 @@ export default $config({
     // Skip empty values: an exported-but-blank variable must not reach the app as an empty string.
     for (const n of PLAIN_ENV_NAMES) if (process.env[n]) environment[n] = process.env[n]!
 
+    // Origin verification, same two-phase scheme as sst.config.ts (see infra/README.md "Origin verification"):
+    // SST leaves the Lambda Function URLs public, so the CloudFront viewer function adds a secret header and
+    // gymflow-admin/proxy.ts rejects requests without it. The Lambda only gets the secret once the stored secret
+    // ORIGIN_VERIFY_ENFORCE is 1, after a first deploy has made CloudFront send the header. Empty default: off.
+    const originVerify = new sst.Secret('ORIGIN_VERIFY_SECRET', '')
+    const originVerifyPrevious = new sst.Secret('ORIGIN_VERIFY_SECRET_PREVIOUS', '')
+    const originVerifyEnforce = new sst.Secret('ORIGIN_VERIFY_ENFORCE', '')
+    const enforced = (v: string) => $resolve([originVerifyEnforce.value, v]).apply(([e, s]) => (e.trim() === '1' ? s.trim() : ''))
+    environment.ORIGIN_VERIFY_SECRET = originVerify.value.apply(enforced)
+    environment.ORIGIN_VERIFY_SECRET_PREVIOUS = originVerifyPrevious.value.apply(enforced)
+    // The value lives only in this CloudFront function, inside the AWS account.
+    const originVerifyInjection = originVerify.value.apply((v) =>
+      v.trim() ? `event.request.headers['x-gf-origin-verify'] = { value: ${JSON.stringify(v.trim())} };` : '',
+    )
+
     new sst.aws.Nextjs('Admin', {
       path: '../gymflow-admin',
       // Pinned release. 4.1.13 fails on Next 16.5 (esbuild cannot resolve the optional
       // @next/safe-image-optimization-*-wasm packages); 4.2.2 builds it.
       openNextVersion: '4.2.2',
+      // A deploy built on Windows drops Turbopack's hashed external-package symlinks from the Lambda zip, so
+      // firebase-admin and @aws-sdk/client-s3 fail to load (push dispatch answered 500). CI builds on Linux and
+      // keeps the default command. Keep the version in step with openNextVersion above.
+      ...(process.platform === 'win32'
+        ? { buildCommand: 'npx --yes @opennextjs/aws@4.2.2 build && node ../infra/deref-bundle-symlinks.mjs' }
+        : {}),
       // DNS stays outside AWS: CNAME admin -> the CloudFront domain after the first deploy.
       domain: { name: 'admin.thegymflow.in', cert, dns: false },
       environment,
+      edge: { viewerRequest: { injection: originVerifyInjection } },
       server: { timeout: '60 seconds', memory: '1024 MB', architecture: 'x86_64' },
       // Read-only access for the AWS Monitor page (CloudWatch, inventory, cost, budget). Nothing here mutates.
       permissions: [

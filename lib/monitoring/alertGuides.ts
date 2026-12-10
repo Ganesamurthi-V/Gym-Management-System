@@ -268,32 +268,6 @@ const EXACT: Record<string, AlertGuide> = {
     ],
     links: [AWS],
   },
-  'wa:recipient_reserve_failed': {
-    happening: 'The check that enforces Meta\'s 250 unique recipients per 24 h is erroring.',
-    failing: 'WhatsApp sends are deferred (not lost) while the check fails.',
-    check: [
-      'Supabase > SQL editor: select the function reserve_whatsapp_recipient and run it for a test.',
-      'Supabase > Project status.',
-    ],
-    fix: [
-      'Re-run the latest migrations if the function is missing.',
-      'Once the function works, deferred sends go out automatically.',
-    ],
-    links: [SUPABASE],
-  },
-  'wa:recipient_window_high': {
-    happening: 'Over 220 of Meta\'s 250 unique recipients for the rolling 24 h are used.',
-    failing: 'Nothing is lost. New recipients will be deferred until room frees up.',
-    check: [
-      'Supabase > Table editor > whatsapp_recipient_window: count rows from the last 24 h.',
-      'Did a gym just run a big import or campaign?',
-    ],
-    fix: [
-      'Wait; room frees up as the 24 h window rolls.',
-      'To lift the limit, raise the messaging limit in Meta Business Suite.',
-    ],
-    links: [META, SUPABASE],
-  },
   'wa:webhook_bad_signature': {
     happening: 'WhatsApp webhook calls arrived with an invalid signature.',
     failing: 'Delivery receipts may be ignored. It may also be someone probing the URL.',
@@ -368,7 +342,6 @@ const EXACT: Record<string, AlertGuide> = {
     happening: 'Meta is rate-limiting our WhatsApp sends.',
     failing: 'Some sends fail or slow down until the limit eases.',
     check: [
-      'Supabase > whatsapp_recipient_window: how many recipients in the last 24 h?',
       'Meta > WhatsApp Manager: messaging limit and quality rating.',
     ],
     fix: [

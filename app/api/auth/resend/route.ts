@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getClientIp } from '@/lib/client-ip'
 import type { User } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -98,9 +99,7 @@ async function isEligibleOwnerIdentity(user: User): Promise<boolean> {
  */
 export async function POST(req: NextRequest) {
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? req.headers.get('x-real-ip')
-      ?? 'unknown'
+    const ip = getClientIp(req.headers) ?? 'unknown'
 
     const { success, reset } = await resendLimiter.limit(ip)
     if (!success) {

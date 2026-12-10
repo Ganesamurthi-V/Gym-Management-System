@@ -12,11 +12,6 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/lib/monitoring/alert', () => ({ reportAlert: h.alert, reportAlertInBackground: h.alert }))
 vi.mock('@/lib/redis', () => ({ redis: { incr: h.incr, expire: h.expire } }))
-vi.mock('@/lib/whatsapp/recipientLimit', async (orig) => ({
-  ...(await orig<typeof import('@/lib/whatsapp/recipientLimit')>()),
-  reserveRecipient: async () => ({ allowed: true, isNew: true }),
-  releaseRecipient: async () => {},
-}))
 
 import { kickDrain, drainSendQueue, QSTASH_BUDGET_WARN_AT } from '@/lib/whatsapp/queue'
 import type { TemplateId, SendResult } from '@/types/whatsapp'

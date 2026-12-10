@@ -1,4 +1,5 @@
 import 'server-only'
+import { getClientIp } from '@/lib/client-ip'
 
 import type { NextRequest } from 'next/server'
 import type { User } from '@supabase/supabase-js'
@@ -25,7 +26,5 @@ export async function requirePhoneRouteUser(
 }
 
 export function clientIp(req: NextRequest): string {
-  return req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    ?? req.headers.get('x-real-ip')
-    ?? 'unknown'
+  return getClientIp(req.headers) ?? 'unknown'
 }

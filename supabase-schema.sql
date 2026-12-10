@@ -1188,13 +1188,6 @@ CREATE TABLE IF NOT EXISTS owner_phone_leads (
   unsubscribed_at      TIMESTAMPTZ
 );
 
--- Unique recipients messaged in the last 24 h on the one shared WhatsApp number.
--- Meta allows 250 unique customers per rolling 24 h; a customer counts once and leaves
--- the count 24 h after their FIRST message in the window. Service role only.
-CREATE TABLE IF NOT EXISTS whatsapp_recipient_window (
-  phone_e164    TEXT        PRIMARY KEY,
-  first_sent_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
 
 
 -- ############################################################
@@ -1652,6 +1645,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_created   ON subscription_audit_logs(g
 
   CREATE INDEX IF NOT EXISTS idx_sub_requests_status ON subscription_requests(status);
 
+  -- One pending request per gym: the route's check-then-insert alone can be raced.
+  CREATE UNIQUE INDEX IF NOT EXISTS subscription_requests_one_pending_per_gym
+    ON public.subscription_requests (gym_id) WHERE status = 'pending';
+
 -- ────────────────────────────────────────────────────────────
 -- indexes on support_tickets
 -- ────────────────────────────────────────────────────────────
@@ -1757,8 +1754,6 @@ CREATE INDEX IF NOT EXISTS idx_workout_programs_gym_id ON workout_programs(gym_i
 
 CREATE INDEX IF NOT EXISTS idx_workout_programs_created ON workout_programs(gym_id, created_at DESC);
 
-
-CREATE INDEX IF NOT EXISTS idx_whatsapp_recipient_window_first_sent ON whatsapp_recipient_window (first_sent_at);
 
 -- ────────────────────────────────────────────────────────────
 -- Covering indexes for foreign keys
@@ -1878,6 +1873,45 @@ PARALLEL SAFE
 SET search_path = ''
 AS $$
   SELECT CASE WHEN p_plan = 'trial' THEN 1 ELSE 5 END
+$$;
+
+-- ── owner_gym_writable: may the signed-in owner WRITE this gym's data? ──
+-- The database copy of the paywall's read-only rule (withAuth -> gymIsWritable in
+-- lib/subscription-utils.ts), so an owner whose gym has lapsed or been deactivated cannot
+-- keep writing by calling PostgREST or an owner RPC with their own JWT and the public anon
+-- key. Owner INSERT/UPDATE/DELETE policies and owner write RPCs call it; SELECT policies
+-- never do (a lapsed owner can still read and pay). The caller must own the gym, so it
+-- also stands in for the old "gyms.owner_id = auth.uid()" test.
+-- MUST stay in step with computeSubscriptionState().isExpired:
+--   cancelled / suspended / expired / any unknown status  -> not writable
+--   NULL status (legacy)                                  -> writable
+--   active: NULL subscription_ends_at (lifetime) or end > now()
+--   trial:  trial_ends_at present and > now()  (NULL end counts as expired)
+-- plus is_active IS NOT FALSE (gymIsWritable's "is_active !== false"; member_app_allowed
+-- is stricter and treats NULL is_active as blocked). SECURITY DEFINER so the gyms lookup
+-- does not depend on the caller's column grants; takes the gym id only to ask about it,
+-- the owner comes from auth.uid().
+CREATE OR REPLACE FUNCTION public.owner_gym_writable(p_gym_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.gyms g
+     WHERE g.id = p_gym_id
+       AND g.owner_id = auth.uid()
+       AND g.is_active IS NOT FALSE
+       AND (
+         g.subscription_status IS NULL
+         OR (g.subscription_status = 'active'
+             AND (g.subscription_ends_at IS NULL OR g.subscription_ends_at > now()))
+         OR (g.subscription_status = 'trial'
+             AND g.trial_ends_at IS NOT NULL AND g.trial_ends_at > now())
+       )
+  )
 $$;
 
 -- ── member_app_allowed: may the signed-in member use the member app? ──
@@ -2218,6 +2252,20 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ALREADY_PENDING';
   END IF;
 
+  -- Mirror of the guard in the online checkout: an open Razorpay order for the same renewal
+  -- plus an approved manual proof would extend the membership twice for one thing. Same windows
+  -- the checkout uses: it reuses a created order for 1 hour and treats a draft as in flight for 1 minute.
+  IF EXISTS (
+    SELECT 1 FROM public.razorpay_payment_attempts a
+     WHERE a.member_id = v_member_id AND a.kind = 'renewal'
+       AND (
+         (a.status = 'created' AND a.razorpay_order_id IS NOT NULL AND a.created_at > now() - interval '1 hour')
+         OR (a.status = 'draft' AND a.created_at > now() - interval '1 minute')
+       )
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'ONLINE_PAYMENT_OPEN';
+  END IF;
+
   BEGIN
     INSERT INTO public.member_renewal_requests
       (gym_id, member_id, request_type, plan_name, duration, months, category, amount, proof_path, transaction_id, notes)
@@ -2338,6 +2386,10 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
   END IF;
+  IF NOT public.owner_gym_writable(v_req.gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
+  END IF;
+
   IF v_req.status <> 'pending' THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_PENDING';
   END IF;
@@ -2409,6 +2461,10 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
   END IF;
+  IF NOT public.owner_gym_writable(v_req.gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
+  END IF;
+
   IF v_req.status <> 'pending' THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_PENDING';
   END IF;
@@ -2440,6 +2496,62 @@ BEGIN
 END;
 $$;
 
+-- One transaction: lock the member row, lower pending_amount, write the due_payments ledger row.
+-- SECURITY INVOKER on purpose: the caller's RLS decides which member rows are visible and writable, so
+-- a member of another gym is simply NOT_FOUND, and any owner write-policy gate (e.g. subscription
+-- paywall) applies here without a second copy. gym_id on the ledger row comes from the locked member
+-- row, never from the caller.
+-- p_amount NULL means "everything pending" (Mark Paid), decided under the row lock so it cannot race.
+-- A positive p_amount above the balance is capped to the balance (same rule the route always had).
+DROP FUNCTION IF EXISTS public.collect_due_payment(UUID, TEXT, INTEGER);
+CREATE FUNCTION public.collect_due_payment(
+  p_member_id    UUID,
+  p_payment_mode TEXT,
+  p_amount       INTEGER DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+DECLARE
+  v_gym_id  UUID;
+  v_pending INTEGER;
+  v_collect INTEGER;
+  v_payment UUID;
+BEGIN
+  IF p_payment_mode IS NULL OR p_payment_mode NOT IN ('cash', 'upi', 'card') THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'INVALID_PAYMENT_MODE';
+  END IF;
+  IF p_amount IS NOT NULL AND p_amount <= 0 THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'INVALID_AMOUNT';
+  END IF;
+
+  SELECT m.gym_id, COALESCE(m.pending_amount, 0) INTO v_gym_id, v_pending
+    FROM public.members m
+   WHERE m.id = p_member_id
+     FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
+  END IF;
+
+  v_collect := LEAST(COALESCE(p_amount, v_pending), v_pending);
+  IF v_collect <= 0 THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOTHING_DUE';
+  END IF;
+
+  UPDATE public.members
+     SET pending_amount = v_pending - v_collect
+   WHERE id = p_member_id AND gym_id = v_gym_id;
+
+  INSERT INTO public.due_payments (gym_id, member_id, amount, payment_mode)
+  VALUES (v_gym_id, p_member_id, v_collect, p_payment_mode)
+  RETURNING id INTO v_payment;
+
+  RETURN jsonb_build_object('collected', v_collect, 'newPending', v_pending - v_collect, 'paymentId', v_payment);
+END;
+$$;
+
 DROP FUNCTION IF EXISTS public.reject_member_renewal_request(UUID, TEXT);
 CREATE FUNCTION public.reject_member_renewal_request(
   p_request_id UUID,
@@ -2466,6 +2578,10 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_FOUND';
   END IF;
+  IF NOT public.owner_gym_writable(v_req.gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
+  END IF;
+
   IF v_req.status <> 'pending' THEN
     RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'NOT_PENDING';
   END IF;
@@ -4088,6 +4204,10 @@ BEGIN
     RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
   END IF;
 
+  IF NOT public.owner_gym_writable(v_ev.gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
+  END IF;
+
   IF NOT v_ev.is_active OR v_ev.start_date > (now() AT TIME ZONE 'Asia/Kolkata')::date THEN
     RETURN 0;
   END IF;
@@ -4753,6 +4873,10 @@ BEGIN
     RAISE EXCEPTION 'Access denied';
   END IF;
 
+  IF NOT public.owner_gym_writable(v_gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
+  END IF;
+
   UPDATE inventory
   SET initial_stock = GREATEST(0, initial_stock + amount),
       updated_at = NOW()
@@ -4805,6 +4929,10 @@ BEGIN
   -- Re-verify ownership inside the definer function.
   IF NOT EXISTS (SELECT 1 FROM gyms WHERE id = v_product.gym_id AND owner_id = auth.uid()) THEN
     RAISE EXCEPTION 'ACCESS_DENIED';
+  END IF;
+
+  IF NOT public.owner_gym_writable(v_product.gym_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'SUBSCRIPTION_REQUIRED';
   END IF;
 
   IF v_product.initial_stock < p_quantity THEN
@@ -4885,69 +5013,6 @@ BEGIN
     updated_at     = now();
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
-
--- Reserve a slot for one recipient. One global advisory lock serialises every caller, so
--- two sends cannot both take the last slot. Re-messaging a phone already in the window is
--- free (Meta counts unique customers).
-CREATE OR REPLACE FUNCTION public.reserve_whatsapp_recipient(p_phone text, p_limit int)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  v_count  int;
-  v_oldest timestamptz;
-BEGIN
-  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('wa_recipient_window'));
-
-  DELETE FROM public.whatsapp_recipient_window
-   WHERE first_sent_at < pg_catalog.now() - interval '24 hours';
-
-  IF EXISTS (SELECT 1 FROM public.whatsapp_recipient_window WHERE phone_e164 = p_phone) THEN
-    RETURN pg_catalog.jsonb_build_object('allowed', true, 'is_new', false);
-  END IF;
-
-  SELECT pg_catalog.count(*), pg_catalog.min(first_sent_at)
-    INTO v_count, v_oldest
-    FROM public.whatsapp_recipient_window;
-
-  IF v_count >= p_limit THEN
-    RETURN pg_catalog.jsonb_build_object(
-      'allowed', false,
-      'retry_at', pg_catalog.to_char((v_oldest + interval '24 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-      'in_window', v_count
-    );
-  END IF;
-
-  INSERT INTO public.whatsapp_recipient_window (phone_e164) VALUES (p_phone);
-  RETURN pg_catalog.jsonb_build_object('allowed', true, 'is_new', true);
-END;
-$$;
-
--- Give back a slot this attempt just created, when Meta definitely rejected the send.
-CREATE OR REPLACE FUNCTION public.release_whatsapp_recipient(p_phone text)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  DELETE FROM public.whatsapp_recipient_window WHERE phone_e164 = p_phone;
-END;
-$$;
-
--- For monitoring and the invite-all estimate. Read only; expired rows are ignored, not deleted.
-CREATE OR REPLACE FUNCTION public.whatsapp_recipient_window_usage()
-RETURNS jsonb
-LANGUAGE sql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-  SELECT pg_catalog.jsonb_build_object('in_window', pg_catalog.count(*), 'oldest', pg_catalog.min(first_sent_at))
-    FROM public.whatsapp_recipient_window
-   WHERE first_sent_at >= pg_catalog.now() - interval '24 hours';
-$$;
 
 -- Remembers a number typed at signup. p_consent NULL leaves consent untouched; true/false is recorded
 -- with a timestamp only when it changes. Ticking again after an unsubscribe is a fresh opt-in.
@@ -5451,6 +5516,26 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
+END;
+$$;
+
+-- ── 4. ai_action_previews: used_at may only be set once ───────
+-- Owners hold GRANT UPDATE (used_at) so consumePreview can run on their token.
+-- Without this guard they could reset used_at to NULL / an old date, replaying a
+-- consumed preview and zeroing the reminder caps that protect the shared Meta quota.
+CREATE OR REPLACE FUNCTION public.guard_ai_action_previews_used_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF public.is_trusted_db_caller() THEN RETURN NEW; END IF;
+  IF OLD.used_at IS NULL AND NEW.used_at IS NOT NULL THEN
+    NEW.used_at := now();
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'ai_action_previews: used_at can only be set once'
+    USING ERRCODE = '42501';
 END;
 $$;
 
@@ -6125,6 +6210,15 @@ CREATE TRIGGER trg_guard_admin_messages_owner_update
   FOR EACH ROW EXECUTE FUNCTION public.guard_admin_messages_owner_update();
 
 -- ────────────────────────────────────────────────────────────
+-- triggers on ai_action_previews
+-- ────────────────────────────────────────────────────────────
+
+DROP TRIGGER IF EXISTS trg_guard_ai_action_previews_used_at ON public.ai_action_previews;
+CREATE TRIGGER trg_guard_ai_action_previews_used_at
+  BEFORE UPDATE ON public.ai_action_previews
+  FOR EACH ROW EXECUTE FUNCTION public.guard_ai_action_previews_used_at();
+
+-- ────────────────────────────────────────────────────────────
 -- triggers on attendance
 -- ────────────────────────────────────────────────────────────
 
@@ -6534,7 +6628,6 @@ ALTER TABLE whatsapp_automation_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE whatsapp_send_queue      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gym_admin_notes          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE owner_verified_phones    ENABLE ROW LEVEL SECURITY;
-ALTER TABLE whatsapp_recipient_window ENABLE ROW LEVEL SECURITY;
 ALTER TABLE owner_phone_leads         ENABLE ROW LEVEL SECURITY;
 
 -- ── platform_settings ────────────────────────────────────────
@@ -6586,21 +6679,21 @@ CREATE POLICY "Gym owners can view attendance"
 DROP POLICY IF EXISTS "Gym owners can insert attendance" ON attendance;
 CREATE POLICY "Gym owners can insert attendance"
   ON attendance FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = attendance.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(attendance.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete attendance" ON attendance;
 CREATE POLICY "Gym owners can delete attendance"
   ON attendance FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = attendance.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(attendance.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update attendance" ON attendance;
 CREATE POLICY "Gym owners can update attendance"
   ON attendance FOR UPDATE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = attendance.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(attendance.gym_id)
   )
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = attendance.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(attendance.gym_id)
   );
 
 DROP POLICY IF EXISTS "Members can view their own attendance" ON public.attendance;
@@ -6629,18 +6722,18 @@ CREATE POLICY "Gym owners can view due payments"
 DROP POLICY IF EXISTS "Gym owners can insert due payments" ON due_payments;
 CREATE POLICY "Gym owners can insert due payments"
   ON due_payments FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = due_payments.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(due_payments.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update due payments" ON due_payments;
 CREATE POLICY "Gym owners can update due payments"
   ON due_payments FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = due_payments.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = due_payments.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(due_payments.gym_id))
+  WITH CHECK (public.owner_gym_writable(due_payments.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete due payments" ON due_payments;
 CREATE POLICY "Gym owners can delete due payments"
   ON due_payments FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = due_payments.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(due_payments.gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gamification_awards
@@ -6654,12 +6747,12 @@ CREATE POLICY "Gym owners can view gamification awards"
 DROP POLICY IF EXISTS "Gym owners can insert gamification awards" ON gamification_awards;
 CREATE POLICY "Gym owners can insert gamification awards"
   ON gamification_awards FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = gamification_awards.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(gamification_awards.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete gamification awards" ON gamification_awards;
 CREATE POLICY "Gym owners can delete gamification awards"
   ON gamification_awards FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = gamification_awards.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gamification_awards.gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_gamification_settings
@@ -6676,13 +6769,13 @@ CREATE POLICY "Owner can read own gamification settings"
 DROP POLICY IF EXISTS "Owner can insert own gamification settings" ON gym_gamification_settings;
 CREATE POLICY "Owner can insert own gamification settings"
   ON gym_gamification_settings FOR INSERT
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 DROP POLICY IF EXISTS "Owner can update own gamification settings" ON gym_gamification_settings;
 CREATE POLICY "Owner can update own gamification settings"
   ON gym_gamification_settings FOR UPDATE
-  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_id))
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on ai_connector_audit / ai_action_previews
@@ -6699,7 +6792,7 @@ CREATE POLICY "Owner can insert own ai audit"
   ON ai_connector_audit FOR INSERT
   WITH CHECK (
     user_id = (SELECT auth.uid())
-    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+    AND public.owner_gym_writable(gym_id)
   );
 
 DROP POLICY IF EXISTS "Owner can read own ai previews" ON ai_action_previews;
@@ -6712,7 +6805,7 @@ CREATE POLICY "Owner can insert own ai previews"
   ON ai_action_previews FOR INSERT
   WITH CHECK (
     user_id = (SELECT auth.uid())
-    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+    AND public.owner_gym_writable(gym_id)
   );
 
 DROP POLICY IF EXISTS "Owner can update own ai previews" ON ai_action_previews;
@@ -6720,11 +6813,11 @@ CREATE POLICY "Owner can update own ai previews"
   ON ai_action_previews FOR UPDATE
   USING (
     user_id = (SELECT auth.uid())
-    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+    AND public.owner_gym_writable(gym_id)
   )
   WITH CHECK (
     user_id = (SELECT auth.uid())
-    AND gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid()))
+    AND public.owner_gym_writable(gym_id)
   );
 
 -- ────────────────────────────────────────────────────────────
@@ -6740,18 +6833,18 @@ CREATE POLICY "Owner can read own gym events"
 DROP POLICY IF EXISTS "Owner can insert own gym events" ON gym_events;
 CREATE POLICY "Owner can insert own gym events"
   ON gym_events FOR INSERT
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 DROP POLICY IF EXISTS "Owner can update own gym events" ON gym_events;
 CREATE POLICY "Owner can update own gym events"
   ON gym_events FOR UPDATE
-  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_id))
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 DROP POLICY IF EXISTS "Owner can delete own gym events" ON gym_events;
 CREATE POLICY "Owner can delete own gym events"
   ON gym_events FOR DELETE
-  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_event_completions
@@ -6767,8 +6860,8 @@ CREATE POLICY "Owner can read own event completions"
 DROP POLICY IF EXISTS "Owner can update own event completions" ON gym_event_completions;
 CREATE POLICY "Owner can update own event completions"
   ON gym_event_completions FOR UPDATE
-  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_id))
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_notices
@@ -6782,18 +6875,18 @@ CREATE POLICY "Owner can read own gym notices"
 DROP POLICY IF EXISTS "Owner can insert own gym notices" ON gym_notices;
 CREATE POLICY "Owner can insert own gym notices"
   ON gym_notices FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = gym_notices.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(gym_notices.gym_id));
 
 DROP POLICY IF EXISTS "Owner can update own gym notices" ON gym_notices;
 CREATE POLICY "Owner can update own gym notices"
   ON gym_notices FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = gym_notices.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = gym_notices.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_notices.gym_id))
+  WITH CHECK (public.owner_gym_writable(gym_notices.gym_id));
 
 DROP POLICY IF EXISTS "Owner can delete own gym notices" ON gym_notices;
 CREATE POLICY "Owner can delete own gym notices"
   ON gym_notices FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = gym_notices.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_notices.gym_id));
 
 -- Members of the gym read its notices; blocked gyms lose them like other member data.
 DROP POLICY IF EXISTS "Members can view their gym notices" ON gym_notices;
@@ -6817,13 +6910,13 @@ CREATE POLICY "Owner can read own plan prices"
 DROP POLICY IF EXISTS "Owner can upsert own plan prices" ON gym_plan_prices;
 CREATE POLICY "Owner can upsert own plan prices"
   ON gym_plan_prices FOR INSERT
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 DROP POLICY IF EXISTS "Owner can update own plan prices" ON gym_plan_prices;
 CREATE POLICY "Owner can update own plan prices"
   ON gym_plan_prices FOR UPDATE
-  USING (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())))
-  WITH CHECK (gym_id IN (SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(gym_id))
+  WITH CHECK (public.owner_gym_writable(gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on gym_upi_config
@@ -6840,24 +6933,24 @@ DROP POLICY IF EXISTS "Gym owners can insert their UPI config" ON gym_upi_config
 CREATE POLICY "Gym owners can insert their UPI config"
   ON gym_upi_config FOR INSERT
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = gym_upi_config.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(gym_upi_config.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can update their UPI config" ON gym_upi_config;
 CREATE POLICY "Gym owners can update their UPI config"
   ON gym_upi_config FOR UPDATE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = gym_upi_config.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(gym_upi_config.gym_id)
   )
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = gym_upi_config.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(gym_upi_config.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can delete their UPI config" ON gym_upi_config;
 CREATE POLICY "Gym owners can delete their UPI config"
   ON gym_upi_config FOR DELETE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = gym_upi_config.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(gym_upi_config.gym_id)
   );
 
 -- ────────────────────────────────────────────────────────────
@@ -6889,6 +6982,12 @@ CREATE POLICY "Users can update their own gym"
   USING (owner_id = (SELECT auth.uid()))
   WITH CHECK (owner_id = (SELECT auth.uid()));
 
+-- app/api/account/delete-gym deletes the gym with the owner's own session.
+DROP POLICY IF EXISTS "Users can delete their own gym" ON gyms;
+CREATE POLICY "Users can delete their own gym"
+  ON gyms FOR DELETE
+  USING (owner_id = (SELECT auth.uid()));
+
 -- ────────────────────────────────────────────────────────────
 -- policies on inventory
 -- ────────────────────────────────────────────────────────────
@@ -6901,18 +7000,18 @@ CREATE POLICY "Gym owners can view their inventory"
 DROP POLICY IF EXISTS "Gym owners can insert inventory" ON inventory;
 CREATE POLICY "Gym owners can insert inventory"
   ON inventory FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = inventory.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(inventory.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update inventory" ON inventory;
 CREATE POLICY "Gym owners can update inventory"
   ON inventory FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = inventory.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = inventory.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(inventory.gym_id))
+  WITH CHECK (public.owner_gym_writable(inventory.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete inventory" ON inventory;
 CREATE POLICY "Gym owners can delete inventory"
   ON inventory FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = inventory.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(inventory.gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on inventory_sales
@@ -6926,18 +7025,18 @@ CREATE POLICY "Gym owners can view their inventory sales"
 DROP POLICY IF EXISTS "Gym owners can insert inventory sales" ON inventory_sales;
 CREATE POLICY "Gym owners can insert inventory sales"
   ON inventory_sales FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = inventory_sales.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(inventory_sales.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete inventory sales" ON inventory_sales;
 CREATE POLICY "Gym owners can delete inventory sales"
   ON inventory_sales FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = inventory_sales.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(inventory_sales.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update inventory sales" ON inventory_sales;
 CREATE POLICY "Gym owners can update inventory sales"
   ON inventory_sales FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = inventory_sales.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = inventory_sales.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(inventory_sales.gym_id))
+  WITH CHECK (public.owner_gym_writable(inventory_sales.gym_id));
 
 -- ────────────────────────────────────────────────────────────
 -- policies on inventory_units
@@ -6954,24 +7053,24 @@ DROP POLICY IF EXISTS "Gym owners can insert inventory units" ON inventory_units
 CREATE POLICY "Gym owners can insert inventory units"
   ON inventory_units FOR INSERT
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = inventory_units.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(inventory_units.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can update inventory units" ON inventory_units;
 CREATE POLICY "Gym owners can update inventory units"
   ON inventory_units FOR UPDATE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = inventory_units.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(inventory_units.gym_id)
   )
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = inventory_units.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(inventory_units.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can delete inventory units" ON inventory_units;
 CREATE POLICY "Gym owners can delete inventory units"
   ON inventory_units FOR DELETE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = inventory_units.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(inventory_units.gym_id)
   );
 
 -- ────────────────────────────────────────────────────────────
@@ -7011,7 +7110,7 @@ CREATE POLICY "Gym owners can view portal activity"
 DROP POLICY IF EXISTS "Gym owners can insert portal activity" ON member_portal_activity;
 CREATE POLICY "Gym owners can insert portal activity"
   ON member_portal_activity FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = member_portal_activity.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(member_portal_activity.gym_id));
 
 DROP POLICY IF EXISTS "Members can view their own activity" ON public.member_portal_activity;
 CREATE POLICY "Members can view their own activity"
@@ -7138,18 +7237,18 @@ CREATE POLICY "Gym owners can view their members"
 DROP POLICY IF EXISTS "Gym owners can insert members" ON members;
 CREATE POLICY "Gym owners can insert members"
   ON members FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = members.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(members.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update members" ON members;
 CREATE POLICY "Gym owners can update members"
   ON members FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = members.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = members.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(members.gym_id))
+  WITH CHECK (public.owner_gym_writable(members.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete members" ON members;
 CREATE POLICY "Gym owners can delete members"
   ON members FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = members.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(members.gym_id));
 
 DROP POLICY IF EXISTS "Members can view their own profile" ON public.members;
 CREATE POLICY "Members can view their own profile"
@@ -7169,18 +7268,18 @@ CREATE POLICY "Gym owners can view memberships"
 DROP POLICY IF EXISTS "Gym owners can insert memberships" ON memberships;
 CREATE POLICY "Gym owners can insert memberships"
   ON memberships FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = memberships.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(memberships.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can update memberships" ON memberships;
 CREATE POLICY "Gym owners can update memberships"
   ON memberships FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = memberships.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = memberships.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(memberships.gym_id))
+  WITH CHECK (public.owner_gym_writable(memberships.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete memberships" ON memberships;
 CREATE POLICY "Gym owners can delete memberships"
   ON memberships FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = memberships.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(memberships.gym_id));
 
 DROP POLICY IF EXISTS "Members can view their own memberships" ON public.memberships;
 CREATE POLICY "Members can view their own memberships"
@@ -7205,28 +7304,28 @@ CREATE POLICY "Gym owners can view devices" ON attendance_devices FOR SELECT
   USING (EXISTS (SELECT 1 FROM gyms WHERE id = attendance_devices.gym_id AND owner_id = (SELECT auth.uid())));
 DROP POLICY IF EXISTS "Gym owners can insert devices" ON attendance_devices;
 CREATE POLICY "Gym owners can insert devices" ON attendance_devices FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = attendance_devices.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(attendance_devices.gym_id));
 DROP POLICY IF EXISTS "Gym owners can update devices" ON attendance_devices;
 CREATE POLICY "Gym owners can update devices" ON attendance_devices FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = attendance_devices.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = attendance_devices.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(attendance_devices.gym_id))
+  WITH CHECK (public.owner_gym_writable(attendance_devices.gym_id));
 DROP POLICY IF EXISTS "Gym owners can delete devices" ON attendance_devices;
 CREATE POLICY "Gym owners can delete devices" ON attendance_devices FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = attendance_devices.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(attendance_devices.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can view device users" ON device_user_map;
 CREATE POLICY "Gym owners can view device users" ON device_user_map FOR SELECT
   USING (EXISTS (SELECT 1 FROM gyms WHERE id = device_user_map.gym_id AND owner_id = (SELECT auth.uid())));
 DROP POLICY IF EXISTS "Gym owners can insert device users" ON device_user_map;
 CREATE POLICY "Gym owners can insert device users" ON device_user_map FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = device_user_map.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(device_user_map.gym_id));
 DROP POLICY IF EXISTS "Gym owners can update device users" ON device_user_map;
 CREATE POLICY "Gym owners can update device users" ON device_user_map FOR UPDATE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = device_user_map.gym_id AND owner_id = (SELECT auth.uid())))
-  WITH CHECK (EXISTS (SELECT 1 FROM gyms WHERE id = device_user_map.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(device_user_map.gym_id))
+  WITH CHECK (public.owner_gym_writable(device_user_map.gym_id));
 DROP POLICY IF EXISTS "Gym owners can delete device users" ON device_user_map;
 CREATE POLICY "Gym owners can delete device users" ON device_user_map FOR DELETE
-  USING (EXISTS (SELECT 1 FROM gyms WHERE id = device_user_map.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(device_user_map.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can view device punches" ON device_punches;
 CREATE POLICY "Gym owners can view device punches" ON device_punches FOR SELECT
@@ -7266,12 +7365,12 @@ CREATE POLICY "Gym owners can view program assignments"
 DROP POLICY IF EXISTS "Gym owners can insert program assignments" ON public.program_assignments;
 CREATE POLICY "Gym owners can insert program assignments"
   ON public.program_assignments FOR INSERT
-  WITH CHECK (EXISTS (SELECT 1 FROM public.gyms WHERE id = program_assignments.gym_id AND owner_id = (SELECT auth.uid())));
+  WITH CHECK (public.owner_gym_writable(program_assignments.gym_id));
 
 DROP POLICY IF EXISTS "Gym owners can delete program assignments" ON public.program_assignments;
 CREATE POLICY "Gym owners can delete program assignments"
   ON public.program_assignments FOR DELETE
-  USING (EXISTS (SELECT 1 FROM public.gyms WHERE id = program_assignments.gym_id AND owner_id = (SELECT auth.uid())));
+  USING (public.owner_gym_writable(program_assignments.gym_id));
 
 DROP POLICY IF EXISTS "Members can view their own assignments" ON public.program_assignments;
 CREATE POLICY "Members can view their own assignments"
@@ -7361,23 +7460,17 @@ DROP POLICY IF EXISTS whatsapp_messages_insert_policy ON whatsapp_messages;
 CREATE POLICY whatsapp_messages_insert_policy ON whatsapp_messages
   FOR INSERT
   WITH CHECK (
-    gym_id IN (
-      SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())
-    )
+    public.owner_gym_writable(gym_id)
   );
 
 DROP POLICY IF EXISTS whatsapp_messages_update_policy ON whatsapp_messages;
 CREATE POLICY whatsapp_messages_update_policy ON whatsapp_messages
   FOR UPDATE
   USING (
-    gym_id IN (
-      SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())
-    )
+    public.owner_gym_writable(gym_id)
   )
   WITH CHECK (
-    gym_id IN (
-      SELECT id FROM gyms WHERE owner_id = (SELECT auth.uid())
-    )
+    public.owner_gym_writable(gym_id)
   );
 
 -- ────────────────────────────────────────────────────────────
@@ -7404,24 +7497,24 @@ DROP POLICY IF EXISTS "Gym owners can insert programs" ON workout_programs;
 CREATE POLICY "Gym owners can insert programs"
   ON workout_programs FOR INSERT
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = workout_programs.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(workout_programs.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can update programs" ON workout_programs;
 CREATE POLICY "Gym owners can update programs"
   ON workout_programs FOR UPDATE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = workout_programs.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(workout_programs.gym_id)
   )
   WITH CHECK (
-    EXISTS (SELECT 1 FROM gyms WHERE id = workout_programs.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(workout_programs.gym_id)
   );
 
 DROP POLICY IF EXISTS "Gym owners can delete programs" ON workout_programs;
 CREATE POLICY "Gym owners can delete programs"
   ON workout_programs FOR DELETE
   USING (
-    EXISTS (SELECT 1 FROM gyms WHERE id = workout_programs.gym_id AND owner_id = (SELECT auth.uid()))
+    public.owner_gym_writable(workout_programs.gym_id)
   );
 
 DROP POLICY IF EXISTS "Members can view their gym programs" ON public.workout_programs;
@@ -7448,7 +7541,7 @@ BEGIN
     'gym_admin_notes', 'gym_razorpay_accounts', 'gym_whatsapp_config', 'member_push_subscriptions',
     'notifications', 'owner_activity_events', 'owner_phone_leads',
     'owner_verified_phones', 'subscription_audit_logs',
-    'whatsapp_recipient_window', 'whatsapp_webhook_logs'
+    'whatsapp_webhook_logs'
   ] LOOP
     EXECUTE format('DROP POLICY IF EXISTS "Service role only" ON public.%I', t);
     EXECUTE format(
@@ -7550,17 +7643,6 @@ GRANT ALL ON public.subscription_audit_logs TO service_role;
 REVOKE ALL ON public.owner_verified_phones FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.owner_verified_phones TO service_role;
 
--- ── whatsapp_recipient_window: service role only ────────────
-REVOKE ALL ON public.whatsapp_recipient_window FROM PUBLIC, anon, authenticated;
-GRANT ALL ON public.whatsapp_recipient_window TO service_role;
-
-REVOKE ALL ON FUNCTION public.reserve_whatsapp_recipient(text, int) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reserve_whatsapp_recipient(text, int) TO service_role;
-REVOKE ALL ON FUNCTION public.release_whatsapp_recipient(text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.release_whatsapp_recipient(text) TO service_role;
-REVOKE ALL ON FUNCTION public.whatsapp_recipient_window_usage() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.whatsapp_recipient_window_usage() TO service_role;
-
 -- ── owner_phone_leads: service role only ────────────────────
 REVOKE ALL ON public.owner_phone_leads FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.owner_phone_leads TO service_role;
@@ -7599,6 +7681,15 @@ END $$;
 -- grant entirely. Definer functions the app calls are granted to exactly the
 -- role that calls them.
 
+-- Hardening: functions created from now on (by the role running this file) do not get
+-- EXECUTE for PUBLIC / anon automatically, so a forgotten REVOKE no longer exposes a SECURITY
+-- DEFINER function to anon. Supabase still grants `authenticated` by default, so a new definer
+-- function still needs its own REVOKE. Existing functions are unaffected (they carry the
+-- explicit REVOKE/GRANT lines below). Every .rpc() the app calls has an explicit grant to
+-- `authenticated` or `service_role`, so nothing relies on the default.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon;
+
 -- Trigger-only functions.
 REVOKE ALL ON FUNCTION public.broadcast_admin_realtime_invalidation() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.broadcast_owner_delete_invalidation()   FROM PUBLIC, anon, authenticated;
@@ -7615,6 +7706,7 @@ REVOKE ALL ON FUNCTION public.enforce_free_plan_member_cap()          FROM PUBLI
 REVOKE ALL ON FUNCTION public.enforce_biometric_device_limit()        FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.guard_support_tickets_owner_update()    FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.guard_admin_messages_owner_update()     FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.guard_ai_action_previews_used_at()      FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.guard_member_leaderboard_visibility()   FROM PUBLIC, anon, authenticated;
 
 REVOKE ALL ON FUNCTION public.guard_members_gym_id()                 FROM PUBLIC, anon, authenticated;
@@ -7654,6 +7746,8 @@ REVOKE ALL ON FUNCTION public.create_member_due_payment_request(INTEGER, TEXT, T
 GRANT EXECUTE ON FUNCTION public.create_member_due_payment_request(INTEGER, TEXT, TEXT, TEXT) TO authenticated;
 REVOKE ALL ON FUNCTION public.approve_member_due_payment_request(UUID)              FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.approve_member_due_payment_request(UUID)           TO authenticated;
+REVOKE ALL ON FUNCTION public.collect_due_payment(UUID, TEXT, INTEGER) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.collect_due_payment(UUID, TEXT, INTEGER) TO authenticated;
 REVOKE ALL ON FUNCTION public.reject_member_renewal_request(UUID, TEXT)             FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.reject_member_renewal_request(UUID, TEXT)          TO authenticated;
 
@@ -7708,6 +7802,9 @@ REVOKE ALL ON FUNCTION public.members_streak_at_risk(UUID) FROM PUBLIC, anon, au
 GRANT EXECUTE ON FUNCTION public.members_streak_at_risk(UUID) TO service_role;
 
 -- Member app gate: called by the member policies and RPCs as the member.
+-- Owner write gate: called by owner write policies and RPCs as the owner.
+REVOKE ALL ON FUNCTION public.owner_gym_writable(UUID)    FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.owner_gym_writable(UUID) TO authenticated;
 REVOKE ALL ON FUNCTION public.member_app_allowed()    FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.member_app_allowed() TO authenticated;
 -- The Free / trial member limit; a constant, harmless to call.

@@ -6,12 +6,6 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-// The recipient-window RPC needs a database; these tests are about the send path, so slots are always granted.
-vi.mock('@/lib/whatsapp/recipientLimit', async (orig) => ({
-  ...(await orig<typeof import('@/lib/whatsapp/recipientLimit')>()),
-  reserveRecipient: async () => ({ allowed: true, isNew: true }),
-  releaseRecipient: async () => {},
-}))
 
 const h = vi.hoisted(() => ({
   fetchJson: vi.fn(),
@@ -183,10 +177,11 @@ describe('sendTemplate honours the gym switch', () => {
     process.env.WHATSAPP_ACCESS_TOKEN = 'token'
   })
 
-  it('calls Meta for a send with no gym id, exactly as before', async () => {
+  it('fails closed for a send with no gym id: does not call Meta', async () => {
     const r = await sendTemplate('_gymflow_welcome_member', ctx)
-    expect(r.success).toBe(true)
-    expect(h.fetchJson).toHaveBeenCalledTimes(1)
+    expect(r.success).toBe(false)
+    expect(r.skipped).toBe(true)
+    expect(h.fetchJson).not.toHaveBeenCalled()
   })
 
   describe('with a gym id', () => {

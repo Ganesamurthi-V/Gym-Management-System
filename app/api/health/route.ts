@@ -1,5 +1,6 @@
 import { after, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { logger } from '@/lib/logger'
 import { emitPostHogHealthLog, flushPostHogLogs } from '@/lib/posthog-logs'
 
 export const dynamic = 'force-dynamic'
@@ -66,11 +67,11 @@ export async function GET() {
       }, { status: 503 })
     }
   } catch (err: unknown) {
-    console.error('Fatal health check error:', err)
+    logger.error('Fatal health check error', err)
     emitAndFlushPostHogLog('unhealthy', 'error')
-    return NextResponse.json({ 
+    return NextResponse.json({
       status: 'unhealthy',
-      error: (err instanceof Error ? err.message : String(err)),
+      error: 'HEALTH_CHECK_FAILED',  // constant: raw error text can leak internals
       timestamp: new Date().toISOString()
     }, { status: 500 })
   }

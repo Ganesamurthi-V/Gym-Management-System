@@ -68,15 +68,16 @@ function hashesEqual(a: string, b: string): boolean {
 /**
  * Generate a fresh 6-digit code, store its hash for `userId`, and return the
  * plaintext code so the caller can email it. Overwrites any existing code
- * (so "Resend" always issues a NEW code, never re-sends the old one) and resets
- * the attempt counter.
+ * (so "Resend" always issues a NEW code, never re-sends the old one). The attempt
+ * counter is kept.
  */
 export async function issueDeleteOtp(userId: string, purpose: DeleteOtpPurpose = 'delete-gym'): Promise<string> {
   // randomInt is uniform and crypto-strong; pad so codes like "004821" keep 6 digits.
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
 
   await redis.set(codeKey(purpose, userId), hashCode(code), { ex: DELETE_OTP_TTL_SECONDS })
-  await redis.del(attemptsKey(purpose, userId))
+  // The attempts counter is deliberately NOT reset here: re-issuing would otherwise give an
+  // attacker unlimited guesses. It expires on its own TTL and a successful verify clears it.
 
   return code
 }
@@ -103,6 +104,17 @@ export async function verifyDeleteOtp(
   const stored = await redis.get<string>(codeKey(purpose, userId))
   if (!stored) return { ok: false, reason: 'expired' }
 
+  // Count the attempt BEFORE comparing: an atomic INCR means parallel guesses cannot all be
+  // evaluated against a stale counter, so the cap holds under concurrency.
+  const attempts = await redis.incr(attemptsKey(purpose, userId))
+  if (attempts === 1) {
+    await redis.expire(attemptsKey(purpose, userId), DELETE_OTP_TTL_SECONDS)
+  }
+  if (attempts > MAX_ATTEMPTS) {
+    await redis.del(codeKey(purpose, userId))
+    return { ok: false, reason: 'too_many_attempts' }
+  }
+
   if (hashesEqual(stored, hashCode(code))) {
     // Consume on success so the same code cannot be replayed.
     await redis.del(codeKey(purpose, userId))
@@ -110,11 +122,6 @@ export async function verifyDeleteOtp(
     return { ok: true }
   }
 
-  // Wrong code: count the attempt against the code's remaining lifetime.
-  const attempts = await redis.incr(attemptsKey(purpose, userId))
-  if (attempts === 1) {
-    await redis.expire(attemptsKey(purpose, userId), DELETE_OTP_TTL_SECONDS)
-  }
   if (attempts >= MAX_ATTEMPTS) {
     await redis.del(codeKey(purpose, userId))
     return { ok: false, reason: 'too_many_attempts' }

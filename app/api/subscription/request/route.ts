@@ -186,8 +186,12 @@ export async function POST(req: NextRequest) {
     })
 
   if (insertError) {
-    logger.error('subscription_request_insert_failed', { error: insertError.message })
-    reportAlertInBackground({ key: 'sub:request_insert_failed', severity: 'critical', title: 'Subscription request insert failed', body: `gymId=${gym.id} error=${insertError.message.slice(0, 300)}`, gymId: gym.id })
+    // Unique index allows one pending request per gym; a racing request lost the check-then-insert.
+    const isPendingDuplicate = insertError.code === '23505'
+    if (!isPendingDuplicate) {
+      logger.error('subscription_request_insert_failed', { error: insertError.message })
+      reportAlertInBackground({ key: 'sub:request_insert_failed', severity: 'critical', title: 'Subscription request insert failed', body: `gymId=${gym.id} error=${insertError.message.slice(0, 300)}`, gymId: gym.id })
+    }
     // The proof was uploaded but no row references it; remove it so files are not leaked (best effort).
     // Service role is required: Payments_proof only has INSERT/SELECT policies for users, so a
     // user-scoped remove() silently deletes nothing. Safe because the path is the object THIS request
@@ -202,6 +206,12 @@ export async function POST(req: NextRequest) {
       } else if (!removed || removed.length === 0) {
         logger.warn('subscription_proof_cleanup_failed', { error: 'orphan not removed (no object returned)' })
       }
+    }
+    if (isPendingDuplicate) {
+      return NextResponse.json(
+        { error: 'A request is already pending review. Please wait for admin to process it.' },
+        { status: 409 }
+      )
     }
     return NextResponse.json({ error: 'Could not save your request. Please try again.' }, { status: 500 })
   }

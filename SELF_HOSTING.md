@@ -221,6 +221,18 @@ The hosted version runs on AWS: SST v4 + OpenNext, CloudFront to Lambda, in `ap-
 `infra/sst.config.ts` and the guide is [infra/README.md](infra/README.md). You do not need it to
 self-host.
 
+**Client IP behind a proxy.** Rate limits key on the client IP. By default the app uses the first
+`x-forwarded-for` entry, which a client can forge unless your proxy strips or overwrites it. If you run a proxy
+that overwrites a header of your choice with the real client IP on every request, set
+`TRUSTED_CLIENT_IP_HEADER` to that header's name. Never set it without such a proxy, or anyone can spoof their IP.
+
+`ORIGIN_VERIFY_SECRET` is optional. Set it only if a proxy you control adds `x-gf-origin-verify: <that value>` to
+every request and the app server is also reachable directly; requests without the header then get a 403. Left empty,
+nothing is checked.
+
+**Serve production over HTTPS.** In a production build the session cookies are `Secure`, so browsers will not
+send them over plain HTTP and sign-in will not stick.
+
 Use different secrets for development and production. Never reuse `ADMIN_PASSWORD` as
 `ADMIN_PANEL_SECRET`.
 

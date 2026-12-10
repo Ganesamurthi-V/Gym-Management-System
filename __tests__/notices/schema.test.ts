@@ -26,13 +26,14 @@ describe.each([['schema', schema], ['migration', migration]])('gym_notices (%s)'
   it('has four owner policies scoped to gym ownership', () => {
     const owner = ps.filter(p => /Owner can/i.test(p))
     expect(owner).toHaveLength(4)
-    for (const p of owner) expect(p).toMatch(/owner_id = \(SELECT auth\.uid\(\)\)/i)
+    // Write policies use owner_gym_writable() (ownership plus the paywall rule) since 20261209140000.
+    for (const p of owner) expect(p).toMatch(/owner_id = \(SELECT auth\.uid\(\)\)|owner_gym_writable\(gym_notices\.gym_id\)/i)
   })
 
   it('owner INSERT and UPDATE use WITH CHECK on ownership', () => {
     for (const verb of ['INSERT', 'UPDATE']) {
       const p = ps.find(x => new RegExp(`FOR ${verb}`, 'i').test(x))!
-      expect(p).toMatch(/WITH CHECK\s*\(EXISTS \(SELECT 1 FROM gyms WHERE id = gym_notices\.gym_id/i)
+      expect(p).toMatch(/WITH CHECK\s*\((?:EXISTS \(SELECT 1 FROM gyms WHERE id = gym_notices\.gym_id|public\.owner_gym_writable\(gym_notices\.gym_id)/i)
     }
   })
 

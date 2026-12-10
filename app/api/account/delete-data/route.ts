@@ -26,7 +26,7 @@ export const dynamic = 'force-dynamic'
  * supplies the CSRF guard this destructive endpoint previously lacked.
  */
 export const POST = withAuth('ACCOUNT_DELETE_DATA', async (req: NextRequest, ctx) => {
-  const { supabase, user, gym, log } = ctx
+  const { user, gym, log } = ctx
 
   let requestedGymId: string | undefined
   let otpToken: string | undefined
@@ -68,7 +68,7 @@ export const POST = withAuth('ACCOUNT_DELETE_DATA', async (req: NextRequest, ctx
     // Saying so tells the owner to use the newest email instead of retyping a dead code.
     const message =
       otpResult.reason === 'too_many_attempts'
-        ? 'Too many incorrect attempts. Request a new code and try again.'
+        ? 'Too many incorrect attempts. Wait 5 minutes, then request a new code.'
         : otpResult.reason === 'expired'
           ? 'No active code found. It may have expired, or a newer code was sent. Use the code from your latest email, or request a new one.'
           : 'That code does not match. Check the latest email and try again.'
@@ -101,8 +101,11 @@ export const POST = withAuth('ACCOUNT_DELETE_DATA', async (req: NextRequest, ctx
     ),
   ]
 
-  // Memberships, attendance and payments cascade from members.
-  const { error: membersError } = await supabase
+  // Memberships, attendance and payments cascade from members. Admin client, scoped by the
+  // server-resolved gym.id: this route stays open to a lapsed gym (allowWhenExpired), and the
+  // members DELETE policy is closed to lapsed owners (owner_gym_writable), so the user token
+  // would delete nothing for them.
+  const { error: membersError } = await admin
     .from('members')
     .delete()
     .eq('gym_id', gym.id)

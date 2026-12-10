@@ -47,9 +47,12 @@ const serwist = new Serwist({
       }),
     },
     {
-      matcher: ({ request, sameOrigin }) => sameOrigin && request.destination === 'image',
+      // /api images (e.g. payment proof files) are authenticated; the Cache API ignores
+      // no-store, so they must never be cached. Cache name bumped to drop old entries.
+      matcher: ({ request, sameOrigin, url }) =>
+        sameOrigin && request.destination === 'image' && !url.pathname.startsWith('/api/'),
       handler: new CacheFirst({
-        cacheName: 'gymflow-images-v1',
+        cacheName: 'gymflow-images-v2',
         plugins: [new ExpirationPlugin({ maxEntries: 100, maxAgeSeconds: 7 * 24 * 60 * 60 })],
       }),
     },
@@ -87,6 +90,11 @@ self.addEventListener('message', (event) => {
   event.waitUntil(
     caches.keys().then((names) => Promise.all(names.map((name) => caches.delete(name)))),
   )
+})
+
+// Drop the v1 image cache, which may hold authenticated /api proof images.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.delete('gymflow-images-v1'))
 })
 
 /**

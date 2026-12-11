@@ -15,26 +15,18 @@ export default async function IntegrationsPage() {
 
   const supabase = await createClient()
 
-  const [upiRes, razorpayStatus, aiFlagRes, aiAuditRes] = await Promise.all([
+  const [upiRes, razorpayStatus, aiFlagRes] = await Promise.all([
     timed('upi config', () =>
       supabase.from('gym_upi_config').select('*').eq('gym_id', gym.id).maybeSingle()),
     timed('razorpay status', () => getRazorpayStatus()),
     // Read fresh, never cached: the MCP endpoint checks this flag on every request.
     timed('ai connector flag', () =>
       supabase.from('gyms').select('ai_connector_enabled').eq('id', gym.id).single()),
-    timed('ai connector audit', () =>
-      supabase
-        .from('ai_connector_audit')
-        .select('id, tool, ok, created_at')
-        .eq('gym_id', gym.id)
-        .order('created_at', { ascending: false })
-        .limit(20)),
   ])
 
-  // Not fatal for the rest of the page, but never render a failed read as "off / no activity".
+  // Not fatal for the rest of the page, but never render a failed read as "off".
   if (upiRes.error) apiLogger('account/integrations').error('upi config read failed', upiRes.error)
   if (aiFlagRes.error) apiLogger('account/ai-connector').error('flag read failed', aiFlagRes.error)
-  if (aiAuditRes.error) apiLogger('account/ai-connector').error('audit read failed', aiAuditRes.error)
 
   done()
 
@@ -43,12 +35,11 @@ export default async function IntegrationsPage() {
       upiConfig={upiRes.data ?? null}
       razorpayStatus={razorpayStatus}
       aiConnector={
-        aiFlagRes.error || aiAuditRes.error
+        aiFlagRes.error
           ? null
           : {
               enabled: aiFlagRes.data?.ai_connector_enabled === true,
               mcpUrl: mcpResourceUrl(),
-              activity: aiAuditRes.data ?? [],
             }
       }
     />

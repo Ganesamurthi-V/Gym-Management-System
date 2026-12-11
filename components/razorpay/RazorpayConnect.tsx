@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle2, AlertCircle, Loader2, Link2, RefreshCw } from 'lucide-react'
+import { CheckCircle2, AlertCircle, Loader2, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { disconnectRazorpay } from '@/app/owner/account/razorpay-actions'
 import type { RazorpayStatus } from '@/types/razorpay'
@@ -70,10 +70,10 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
     }
   }
 
-  const connectLink = (label: string, Icon: typeof Link2) => (
+  const connectLink = (label: string, icon: React.ReactNode) => (
     // A plain link, not fetch: the route redirects the browser to Razorpay's consent page.
     <a href="/api/owner/razorpay/connect" className={cn(buttonBase, 'w-full bg-brand-500 text-white hover:bg-brand-600 sm:w-auto')}>
-      <Icon className="h-4 w-4" aria-hidden="true" />
+      {icon}
       {label}
     </a>
   )
@@ -154,10 +154,11 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
               ? 'Access to your Razorpay account was removed. Members cannot pay online until you reconnect.'
               : 'Razorpay needs you to sign in again. Members cannot pay online until you reconnect.'}
           </p>
-          {connectLink('Reconnect Razorpay', RefreshCw)}
+          {connectLink('Reconnect Razorpay', <RefreshCw className="h-4 w-4" aria-hidden="true" />)}
         </div>
       ) : (
-        connectLink('Connect with Razorpay', Link2)
+        // The logo is Razorpay blue; the filter turns it white so it shows on the blue button.
+        connectLink('Connect with Razorpay', <img src="/logos/razorpay.svg" alt="" className="h-4 w-4 brightness-0 invert" />)
       )}
 
       <p className="text-xs text-slate-500">

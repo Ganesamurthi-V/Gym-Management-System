@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { getAnnouncement, saveAnnouncement, type SiteAnnouncement } from '@/lib/api';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,9 @@ export default function AnnouncementScreen() {
   const { colors } = useAppTheme();
   const [current, setCurrent] = useState<SiteAnnouncement | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  // Set once the announcement has loaded, so later reloads never blank the form.
+  const loadedRef = useRef(false);
   const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState('');
   const [level, setLevel] = useState<SiteAnnouncement['level']>('info');
@@ -43,19 +46,33 @@ export default function AnnouncementScreen() {
     setMessageAfter(a.message_after ?? '');
   }, []);
 
+  // Only a cold load (nothing to show yet) blocks with a spinner or an error screen;
+  // reloads behind the form (pull-to-refresh, conflict) keep it mounted and only toast on failure.
   const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError('');
+    const cold = !loadedRef.current;
+    if (cold) { setLoading(true); setLoadError(''); }
     try {
       apply(await getAnnouncement());
+      loadedRef.current = true;
+      setLoadError('');
     } catch (e) {
-      setLoadError(errMsg(e, 'Failed to load'));
+      if (cold) setLoadError(errMsg(e, 'Failed to load'));
+      else toast.show(errMsg(e, 'Failed to refresh'), 'error');
     } finally {
-      setLoading(false);
+      if (cold) setLoading(false);
     }
   }, [apply]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Pull-to-refresh re-reads the live announcement; it replaces the form with the server state.
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await load(); } finally { setRefreshing(false); }
+  }, [load]);
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
 
   const url = linkUrl.trim();
   const linkInvalid = url.length > 0 && !url.startsWith('https://');
@@ -92,10 +109,13 @@ export default function AnnouncementScreen() {
   }
   if (loadError) {
     return (
-      <View className="bg-background flex-1 items-center justify-center gap-4 p-8">
+      <ScrollView
+        className="bg-background flex-1"
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 32 }}
+        refreshControl={refreshControl}>
         <Text className="text-destructive text-center text-sm">{loadError}</Text>
         <Button onPress={load}><Text>Retry</Text></Button>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -106,6 +126,7 @@ export default function AnnouncementScreen() {
       <ScrollView
         className="bg-background flex-1"
         contentContainerClassName="gap-4 p-4 pb-10"
+        refreshControl={refreshControl}
         keyboardShouldPersistTaps="handled">
         <SectionCard
           title="Site announcement"

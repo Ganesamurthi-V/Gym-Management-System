@@ -7,13 +7,13 @@ import RazorpayConnect from '@/components/razorpay/RazorpayConnect'
 import type { RazorpayStatus } from '@/types/razorpay'
 import type { UPIConfig } from '../upi-actions'
 import { tourAttr } from '@/lib/tours/anchors'
-import AiConnectorCard, { type AiActivityRow } from '../AiConnectorCard'
+import AiConnectorCard from '../AiConnectorCard'
 
 interface Props {
   upiConfig: UPIConfig | null
   razorpayStatus: RazorpayStatus
   /** null when the flag or audit read failed: the card is hidden rather than shown with wrong data. */
-  aiConnector: { enabled: boolean; mcpUrl: string; activity: AiActivityRow[] } | null
+  aiConnector: { enabled: boolean; mcpUrl: string } | null
 }
 
 export function IntegrationsClient({ upiConfig: initialUpiConfig, razorpayStatus, aiConnector }: Props) {
@@ -22,8 +22,8 @@ export function IntegrationsClient({ upiConfig: initialUpiConfig, razorpayStatus
       {/* Header */}
       <div className="flex items-center gap-3" {...tourAttr('integrationsHeader')}>
         <Link
-          href="/owner/account"
-          aria-label="Back to Account Settings"
+          href="/owner/dashboard"
+          aria-label="Back to Dashboard"
           className="w-9 h-9 flex items-center justify-center rounded-xl bg-surface border border-slate-200 text-slate-500 hover:bg-slate-50 transition-all"
         >
           <ChevronLeft className="w-5 h-5" />

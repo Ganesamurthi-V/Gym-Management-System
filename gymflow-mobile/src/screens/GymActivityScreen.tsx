@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, SectionList, RefreshControl, ActivityIndicator } from 'react-native';
+import { View, SectionList, ScrollView, RefreshControl, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
@@ -105,6 +105,10 @@ export default function GymActivityScreen({ route, navigation }: Props) {
 
   const sections = groupByDay(events);
 
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
+
   const footer = (
     <View className="items-center gap-3 p-6">
       {loadingMore && <ActivityIndicator color={colors.mutedForeground} />}
@@ -131,7 +135,10 @@ export default function GymActivityScreen({ route, navigation }: Props) {
           <ActivityIndicator color={colors.mutedForeground} size="large" />
         </View>
       ) : error && events.length === 0 ? (
-        <View className="flex-1 items-center justify-center gap-3 p-12">
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 48 }}
+          refreshControl={refreshControl}>
           <Icon name="alert-circle" size={32} className="text-destructive" />
           <Text className="text-muted-foreground text-center text-sm">{error}</Text>
           <Button
@@ -140,16 +147,14 @@ export default function GymActivityScreen({ route, navigation }: Props) {
           >
             <Text>Retry</Text>
           </Button>
-        </View>
+        </ScrollView>
       ) : (
         <SectionList
           sections={sections}
           keyExtractor={e => e.id}
           stickySectionHeadersEnabled
-          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
-          }
+          contentContainerStyle={{ paddingBottom: insets.bottom }}
+          refreshControl={refreshControl}
           onEndReached={loadMore}
           onEndReachedThreshold={0.4}
           renderSectionHeader={({ section }) => (

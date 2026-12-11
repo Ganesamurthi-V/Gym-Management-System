@@ -2,40 +2,17 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Bot, Check, ChevronLeft, ChevronRight, Copy, Loader2 } from 'lucide-react'
+import { Bot, Check, Copy, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { setAiConnectorEnabled } from './ai-connector-actions'
 import { tourAttr } from '@/lib/tours/anchors'
 
-export interface AiActivityRow {
-  id: string
-  tool: string
-  ok: boolean
-  created_at: string
-}
-
-const istFormat = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata',
-  day: 'numeric',
-  month: 'short',
-  hour: 'numeric',
-  minute: '2-digit',
-})
-
-function readableTool(tool: string) {
-  return tool.replace(/_/g, ' ')
-}
-
-const ACTIVITY_PAGE_SIZE = 5
-
 export default function AiConnectorCard({
   enabled: serverEnabled,
   mcpUrl,
-  activity,
 }: {
   enabled: boolean
   mcpUrl: string
-  activity: AiActivityRow[]
 }) {
   const router = useRouter()
   const [enabled, setEnabled] = useState(serverEnabled)
@@ -43,14 +20,6 @@ export default function AiConnectorCard({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  const [activityPage, setActivityPage] = useState(0)
-
-  // Clamped at render so a refresh that returns fewer rows never leaves the list on a page that no longer exists.
-  const pageCount = Math.max(1, Math.ceil(activity.length / ACTIVITY_PAGE_SIZE))
-  const currentPage = Math.min(activityPage, pageCount - 1)
-  const pageStart = currentPage * ACTIVITY_PAGE_SIZE
-  const pageRows = activity.slice(pageStart, pageStart + ACTIVITY_PAGE_SIZE)
-
   // Resync when router.refresh() brings a new server value (a copied prop would otherwise go stale).
   if (serverEnabled !== prevServerEnabled) {
     setPrevServerEnabled(serverEnabled)
@@ -94,7 +63,12 @@ export default function AiConnectorCard({
             <Bot className="w-4 h-4 text-brand-600" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-bold text-brand-600 uppercase tracking-widest">AI assistant (Claude / ChatGPT)</p>
+            <p className="text-xs font-bold text-brand-600 uppercase tracking-widest">
+              AI assistant ({' '}
+              <img src="/logos/claude.svg" alt="" className="inline-block h-3.5 w-3.5 align-[-2px]" /> Claude /{' '}
+              {/* The file is black; invert keeps it visible on the dark card. */}
+              <img src="/logos/openai.svg" alt="" className="inline-block h-3.5 w-3.5 align-[-2px] dark:invert" /> ChatGPT)
+            </p>
             <p className="text-xs text-slate-400 mt-0.5">Ask questions about your gym in plain words</p>
           </div>
         </div>
@@ -160,10 +134,14 @@ export default function AiConnectorCard({
         </div>
         <div>
           <p className="text-xs font-bold text-slate-700">ChatGPT</p>
-          <p className="mt-1 text-xs text-slate-600">
-            Needs a ChatGPT plan that allows custom connectors (Business or Enterprise, with developer mode on). Add a
-            new connector with the same address, then sign in and approve.
-          </p>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs text-slate-600">
+            <li>Open ChatGPT and go to Plugins.</li>
+            <li>Tap Add, then Add custom MCP server.</li>
+            <li>Name it GymFlow, paste the address above and leave Authentication on OAuth.</li>
+            <li>Tick I understand and want to continue, then tap Create as a plugin.</li>
+            <li>Tap Continue to GymFlow, sign in, then tap Approve.</li>
+            <li>Start a chat with $gymflow followed by your question.</li>
+          </ol>
         </div>
       </div>
 
@@ -175,78 +153,6 @@ export default function AiConnectorCard({
       >
         Read the full guide
       </a>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-          <p className="text-xs font-bold text-emerald-800">What it can do</p>
-          <p className="mt-1 text-xs text-emerald-800">
-            Answer questions about members, renewals, dues, attendance and revenue. It can prepare reminders, check-ins
-            and due payments, but they happen only after you confirm.
-          </p>
-        </div>
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-          <p className="text-xs font-bold text-amber-800">What it never does</p>
-          <p className="mt-1 text-xs text-amber-800">
-            It never deletes anything, gives refunds or changes your settings. Member phone numbers are not shared with
-            it.
-          </p>
-        </div>
-      </div>
-
-      <div>
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Recent activity</p>
-        {activity.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">Nothing yet. Activity shows here once an assistant uses your gym data.</p>
-        ) : (
-          <>
-          <ul className="mt-2 divide-y divide-surface-border rounded-xl border border-surface-border">
-            {pageRows.map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-slate-800 capitalize">{readableTool(row.tool)}</p>
-                  <p className="text-[11px] text-slate-400">{istFormat.format(new Date(row.created_at))} IST</p>
-                </div>
-                <span
-                  className={cn(
-                    'flex-shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold',
-                    row.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700',
-                  )}
-                >
-                  {row.ok ? 'OK' : 'Failed'}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {pageCount > 1 && (
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setActivityPage(currentPage - 1)}
-                disabled={currentPage === 0}
-                aria-label="Newer activity"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-surface-border bg-surface-card px-3 text-xs font-semibold text-slate-700 hover:bg-surface-secondary disabled:opacity-40"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                Newer
-              </button>
-              <p className="text-xs text-slate-500" aria-live="polite">
-                {pageStart + 1}-{pageStart + pageRows.length} of {activity.length}
-              </p>
-              <button
-                type="button"
-                onClick={() => setActivityPage(currentPage + 1)}
-                disabled={currentPage >= pageCount - 1}
-                aria-label="Older activity"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-surface-border bg-surface-card px-3 text-xs font-semibold text-slate-700 hover:bg-surface-secondary disabled:opacity-40"
-              >
-                Older
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          )}
-          </>
-        )}
-      </div>
     </div>
   )
 }

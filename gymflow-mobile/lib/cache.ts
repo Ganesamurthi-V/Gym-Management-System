@@ -117,22 +117,28 @@ export async function hydrate(key: string): Promise<boolean> {
  * value in place — a failed refresh must not blank a screen that already has
  * data on it.
  */
-export function revalidate<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+export function revalidate<T>(key: string, fetcher: () => Promise<T>, force = false): Promise<T> {
   const existing = inflight.get(key) as Promise<T> | undefined;
-  if (existing) return existing;
+  if (existing && !force) return existing;
 
-  const promise = (async () => {
+  // `force` is pull-to-refresh: a request that started before the user pulled may
+  // have read the server before the change they are looking for, so wait for it
+  // to land and then fetch again instead of handing back its (possibly stale) result.
+  const self: { promise?: Promise<T> } = {};
+  self.promise = (async () => {
     try {
+      if (existing) await existing.catch(() => {});
       const data = await fetcher();
       write(key, data);
       return data;
     } finally {
-      inflight.delete(key);
+      // Only clear our own slot; the request we waited on clears its own in its finally.
+      if (inflight.get(key) === self.promise) inflight.delete(key);
     }
   })();
 
-  inflight.set(key, promise);
-  return promise;
+  inflight.set(key, self.promise);
+  return self.promise;
 }
 
 export function isFresh(key: string, ttlMs: number): boolean {

@@ -358,7 +358,7 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
       </ScrollView>
 
       {/* Formatting bar: stays above the keyboard */}
-      <View className="flex-row items-center gap-0.5 border-t border-border bg-card px-2 py-1.5">
+      <View className="flex-row items-center gap-0.5 border-t border-border bg-card py-1.5 pl-2 pr-4">
         <ToolButton icon="bold" label="Bold" disabled={preview} onPress={() => apply(toggleWrap(body, sel, '**'))} />
         <ToolButton icon="italic" label="Italic" disabled={preview} onPress={() => apply(toggleWrap(body, sel, '_'))} />
         <ToolButton icon="underline" label="Underline" disabled={preview} onPress={() => apply(toggleWrap(body, sel, '++'))} />

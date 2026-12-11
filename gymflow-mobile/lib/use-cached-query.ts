@@ -64,7 +64,7 @@ export function useCachedQuery<T>({ key, fetcher, ttlMs = 30_000, enabled = true
     if (!force && isFresh(key, ttlMs)) return;
     setValidating(true);
     try {
-      await revalidate(key, () => fetcherRef.current());
+      await revalidate(key, () => fetcherRef.current(), force);
       setError(null);
     } catch (e: any) {
       // Keep whatever is displayed. A failed background refresh should surface as

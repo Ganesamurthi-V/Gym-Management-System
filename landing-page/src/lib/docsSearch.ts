@@ -28,6 +28,8 @@ function blockText(block: FeatureBlock): string {
     case 'ul':
     case 'ol':
       return block.items.map(plain).join(' ');
+    case 'video':
+      return block.title;
     case 'features':
       return FEATURE_CARDS.map(card => `${card.cardTitle} ${card.cardText}`).join(' ');
   }

@@ -30,7 +30,7 @@ function MetricCard({ item }: { item: MetricCardItem }) {
   const { icon, label, value, badge, footnote, progress, tone = 'neutral', valueTone = 'neutral' } = item;
   const { colors } = useAppTheme();
   const card = (
-    <Card className="gap-3 py-4">
+    <Card className="grow gap-3 py-4">
       <CardHeader className="gap-2 px-4">
         <View className={cn('size-7 items-center justify-center rounded-lg border', TONE_TILE[tone])}>
           <Icon name={icon} size={16} color={toneColor(tone, colors)} />
@@ -59,7 +59,7 @@ function MetricCard({ item }: { item: MetricCardItem }) {
       onPress={item.onPress}
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value}`}
-      className="active:opacity-80">
+      className="grow active:opacity-80">
       {card}
     </Pressable>
   );
@@ -73,8 +73,9 @@ function MetricCard({ item }: { item: MetricCardItem }) {
 export function MetricCards({ items }: { items: MetricCardItem[] }) {
   return (
     <View className="flex-row flex-wrap justify-between" style={{ rowGap: GAP }}>
-      {items.map(item => (
-        <View key={item.label} style={{ width: '48%' }}>
+      {items.map((item, i) => (
+        // Stretch so tiles in one row share a height (the card grows to fill); a lone last tile goes full width.
+        <View key={item.label} style={{ width: items.length % 2 === 1 && i === items.length - 1 ? '100%' : '48%', alignSelf: 'stretch' }}>
           <MetricCard item={item} />
         </View>
       ))}

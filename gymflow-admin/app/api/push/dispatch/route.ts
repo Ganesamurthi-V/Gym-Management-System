@@ -8,6 +8,8 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
+const RETRY_WINDOW_MS = 24 * 60 * 60 * 1000
+
 /**
  * POST /api/push/dispatch
  *
@@ -124,6 +126,9 @@ export async function POST(req: NextRequest) {
     let sent = 0
     let failed = 0
 
+    // Rows no device received for a fixable reason (bad credentials, FCM outage).
+    const undelivered: string[] = []
+
     // 3. Send each notification to all devices.
     for (const n of batch) {
       const res = await fcm.sendEachForMulticast({
@@ -142,6 +147,7 @@ export async function POST(req: NextRequest) {
 
       sent += res.successCount
       failed += res.failureCount
+      let retryable = false
 
       res.responses.forEach((r, i) => {
         if (!r.success) {
@@ -160,9 +166,24 @@ export async function POST(req: NextRequest) {
             code === 'messaging/invalid-argument'
           ) {
             invalidTokens.add(tokens[i])
+          } else {
+            retryable = true
           }
         }
       })
+
+      // Older than a day is left claimed: it is in the in-app feed, and a long outage must not end in a flood.
+      const fresh = Date.now() - new Date(n.created_at as string).getTime() < RETRY_WINDOW_MS
+      if (res.successCount === 0 && retryable && fresh) undelivered.push(n.id as string)
+    }
+
+    // Unclaim what reached no device, so the next dispatch retries it instead of losing it.
+    if (undelivered.length > 0) {
+      const { error: retryErr } = await supabase
+        .from('notifications')
+        .update({ pushed_at: null })
+        .in('id', undelivered)
+      if (retryErr) console.error('[PUSH_DISPATCH] unclaim failed:', retryErr.message)
     }
 
     // 4. Prune dead device tokens.

@@ -270,6 +270,27 @@ function Callout({ text }: { text: string }) {
   );
 }
 
+/** A recording inside a section: the same native player as the tutorial, no autoplay, sized so nothing shifts. */
+function InlineVideo({ block }: { block: Extract<FeatureBlock, { type: 'video' }> }) {
+  return (
+    <figure className="mt-6">
+      <video
+        controls
+        playsInline
+        preload="none"
+        poster={block.poster}
+        width={block.width}
+        height={block.height}
+        aria-label={block.title}
+        className="block h-auto w-full overflow-hidden rounded-lg border border-border-subtle bg-frame"
+      >
+        <source src={block.src} type="video/mp4" />
+      </video>
+      <figcaption className="mt-3 text-[16px] text-muted-foreground">{block.title}</figcaption>
+    </figure>
+  );
+}
+
 function BlockView({ block }: { block: FeatureBlock }) {
   switch (block.type) {
     case 'p':
@@ -282,6 +303,8 @@ function BlockView({ block }: { block: FeatureBlock }) {
       return <Bullets items={block.items} />;
     case 'ol':
       return <Steps items={block.items} />;
+    case 'video':
+      return <InlineVideo block={block} />;
     // The hub's index is drawn by FeaturesHub, never inside an article.
     case 'features':
       return null;

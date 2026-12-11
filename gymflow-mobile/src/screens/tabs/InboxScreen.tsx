@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, FlatList, RefreshControl, ActivityIndicator } from 'react-native';
 
 import { CacheKeys, invalidate, peek, write } from '@/lib/cache';
@@ -50,10 +50,16 @@ export default function InboxScreen({ navigation }: Props) {
   const [extra, setExtra] = useState<EmailThread[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Keyed on what the first page contains, not on the data object: every silent refresh
+  // (focus, realtime hint) writes a new object, and resetting on that threw away the older
+  // pages the admin had scrolled to even when nothing had changed.
+  const firstKey = `${status}|${current.data?.nextCursor ?? ''}|${first.map(t => `${t.id}:${t.last_message_at}`).join(',')}`;
+  const dataRef = useRef(current.data);
+  dataRef.current = current.data;
   useEffect(() => {
     setExtra([]);
-    setCursor(current.data?.nextCursor ?? null);
-  }, [current.data, status]);
+    setCursor(dataRef.current?.nextCursor ?? null);
+  }, [firstKey]);
 
   const loadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
@@ -164,7 +170,7 @@ export default function InboxScreen({ navigation }: Props) {
           <Text className="flex-1 text-xs text-muted-foreground">
             Swipe right to delete · left to {status === 'open' ? 'archive' : 'restore'}
           </Text>
-          <Button variant="ghost" size="sm" onPress={onDeleteAll} accessibilityRole="button">
+          <Button variant="ghost" size="sm" className="-mr-3" onPress={onDeleteAll} accessibilityRole="button">
             <Icon name="trash-2" size={13} className="text-destructive" />
             <Text className="text-destructive">Delete all</Text>
           </Button>

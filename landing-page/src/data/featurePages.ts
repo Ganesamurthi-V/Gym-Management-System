@@ -1708,7 +1708,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
             type: 'ol',
             items: [
               '**Switch it on in GymFlow.** Open the account menu at the top right, tap **Integrations**, find the card **AI assistant (Claude / ChatGPT)** and switch it on.',
-              '**Add a custom connector.** In Claude, open the connectors settings and add a custom connector. In ChatGPT, add a custom connector in its settings. Use this address: **https://app.thegymflow.in/api/mcp**',
+              '**Add GymFlow to your assistant.** In Claude, open **Plugins**, search for GymFlow and tap **Connect**. In ChatGPT, find GymFlow in its apps and connect it. If it is not listed, add a custom connector with this address: **https://app.thegymflow.in/api/mcp**',
               '**Sign in to GymFlow** when the page opens, using the same login you use for your gym.',
               '**Approve.** Check the app name, tap approve, and you are back in the chat. Try "who is expiring this week?"',
             ],
@@ -1773,8 +1773,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
             type: 'ul',
             items: [
               'A GymFlow account with an active plan.',
-              'A Claude account. Any Claude plan works, including the free one, which allows one custom connector.',
-              'Or a ChatGPT plan that supports custom connectors. That means Business or Enterprise.',
+              'A Claude or ChatGPT account. The free plans work too.',
             ],
           },
           { type: 'p', text: 'The AI assistant is free during launch. Your Claude or ChatGPT plan is separate and is billed by them. It is off until you switch it on in GymFlow.' },
@@ -1810,7 +1809,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
           },
           { type: 'p', text: 'If GymFlow does not show up in Plugins, add it by hand: go to **Settings**, then **Connectors**, choose **Add custom connector**, name it **GymFlow** and paste the address you copied.' },
           { type: 'h3', text: 'Step 2 for ChatGPT' },
-          { type: 'p', text: 'ChatGPT needs a plan that allows custom connectors: Business or Enterprise. Add a new connector in its settings with the same address, sign in to GymFlow, check the app name and approve.' },
+          { type: 'p', text: 'ChatGPT works too, including the free plan. Find GymFlow in its apps and connect it, sign in to GymFlow, check the app name and approve. If it is not listed, add a custom connector in its settings with the address you copied.' },
           { type: 'note', text: 'Screen names in Claude and ChatGPT can change. If a button has moved, look for "connectors" or "apps" in the settings.' },
         ],
       },

@@ -37,6 +37,8 @@ export type FeatureBlock =
   | { type: 'note'; text: string }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
+  /** A short screen recording inside a section, e.g. one per app on a how-to-connect page. Files under public/. */
+  | { type: 'video'; src: string; poster: string; width: number; height: number; title: string }
   /** The hub only: the grid of one card per feature page. */
   | { type: 'features' }
 
@@ -1708,7 +1710,7 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
             type: 'ol',
             items: [
               '**Switch it on in GymFlow.** Open the account menu at the top right, tap **Integrations**, find the card **AI assistant (Claude / ChatGPT)** and switch it on.',
-              '**Add GymFlow to your assistant.** In Claude, open **Plugins**, search for GymFlow and tap **Connect**. In ChatGPT, find GymFlow in its apps and connect it. If it is not listed, add a custom connector with this address: **https://app.thegymflow.in/api/mcp**',
+              '**Add GymFlow to your assistant.** In Claude, open **Plugins**, search for GymFlow and tap **Connect**. In ChatGPT, open **Plugins**, tap **Add**, then **Add custom MCP server**, and use this address: **https://app.thegymflow.in/api/mcp**',
               '**Sign in to GymFlow** when the page opens, using the same login you use for your gym.',
               '**Approve.** Check the app name, tap approve, and you are back in the chat. Try "who is expiring this week?"',
             ],
@@ -1809,7 +1811,19 @@ export const FEATURE_PAGES: readonly FeaturePage[] = [
           },
           { type: 'p', text: 'If GymFlow does not show up in Plugins, add it by hand: go to **Settings**, then **Connectors**, choose **Add custom connector**, name it **GymFlow** and paste the address you copied.' },
           { type: 'h3', text: 'Step 2 for ChatGPT' },
-          { type: 'p', text: 'ChatGPT works too, including the free plan. Find GymFlow in its apps and connect it, sign in to GymFlow, check the app name and approve. If it is not listed, add a custom connector in its settings with the address you copied.' },
+                    { type: 'p', text: 'ChatGPT works too, including the free plan. You add GymFlow there yourself, as a custom MCP server.' },
+          {
+            type: 'ol',
+            items: [
+              'Open ChatGPT and go to **Plugins**.',
+              'Tap **Add**, then **Add custom MCP server**.',
+              'Type the name **GymFlow** and paste the address you copied. Leave **Authentication** on **OAuth**.',
+              'Tick **I understand and want to continue**, then tap **Create as a plugin**.',
+              'Tap **Continue to GymFlow**, check what it can do, then tap **Approve**.',
+              'Start a chat with **$gymflow** followed by your question.',
+            ],
+          },
+          { type: 'video', src: '/features/ai-assistant-guide/chatgpt.mp4', poster: '/features/ai-assistant-guide/chatgpt-poster.webp', width: 1596, height: 900, title: 'How to connect GymFlow to ChatGPT' },
           { type: 'note', text: 'Screen names in Claude and ChatGPT can change. If a button has moved, look for "connectors" or "apps" in the settings.' },
         ],
       },

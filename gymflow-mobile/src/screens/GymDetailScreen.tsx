@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, ScrollView, ActivityIndicator, Pressable } from 'react-native';
+import { View, ScrollView, ActivityIndicator, Pressable, RefreshControl } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { fetchGymDetail, fetchGymActivity, toggleGymStatus, resetGymPassword } from '@/lib/api';
 import { formatDateTime } from '@/lib/activity-format';
@@ -39,13 +39,13 @@ export default function GymDetailScreen({ route, navigation }: Props) {
     the most visible instance of the 3-4s transition. Coming back to a gym you just
     looked at now paints immediately from cache while it revalidates.
   */
-  const { data: detail, loading, refresh: loadDetail } = useCachedQuery<GymDetail>({
+  const { data: detail, loading, error: detailError, refresh: loadDetail } = useCachedQuery<GymDetail>({
     key: CacheKeys.gymDetail(gymId),
     fetcher: () => fetchGymDetail(gymId),
   });
 
   // Separate query so a failing activity endpoint never blanks the rest of the screen.
-  const { data: activity, error: activityError } = useCachedQuery({
+  const { data: activity, error: activityError, refresh: loadActivity } = useCachedQuery({
     key: `gym-activity:${gymId}`,
     fetcher: () => fetchGymActivity(gymId, { kind: 'app_open', limit: 3 }),
   });
@@ -55,6 +55,17 @@ export default function GymDetailScreen({ route, navigation }: Props) {
     onInvalidate: loadDetail,
     refetchOnSubscribe: false,
   });
+
+  // Pull-to-refresh: both queries this screen shows. The hook's refresh never throws,
+  // so the spinner always stops.
+  const [refreshing, setRefreshing] = useState(false);
+  async function onRefresh() {
+    setRefreshing(true);
+    try { await Promise.all([loadDetail(), loadActivity()]); } finally { setRefreshing(false); }
+  }
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
 
   /*
     The switch is optimistic, so it needs its own state, but it must track the
@@ -126,13 +137,16 @@ export default function GymDetailScreen({ route, navigation }: Props) {
 
   if (!detail) {
     return (
-      <View className="bg-background flex-1 items-center justify-center gap-3">
+      <ScrollView
+        className="bg-background flex-1"
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12 }}
+        refreshControl={refreshControl}>
         <Icon name="alert-circle" size={32} className="text-destructive" />
-        <Text className="text-muted-foreground text-sm">Gym not found</Text>
+        <Text className="text-muted-foreground text-sm">{detailError ?? 'Gym not found'}</Text>
         <Button variant="outline" onPress={() => navigation.goBack()}>
           <Text>Go back</Text>
         </Button>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -148,6 +162,7 @@ export default function GymDetailScreen({ route, navigation }: Props) {
         className="bg-background flex-1"
         contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
         keyboardShouldPersistTaps="handled"
+        refreshControl={refreshControl}
       >
         {/* Gym Header */}
         <View className="flex-row items-center gap-3">

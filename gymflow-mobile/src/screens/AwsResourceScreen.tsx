@@ -95,14 +95,6 @@ export default function AwsResourceScreen({ route }: RootStackScreenProps<'AwsRe
     try { await refresh(); } finally { setRefreshing(false); }
   }, [refresh]);
 
-  if (loading) {
-    return (
-      <View className="bg-background flex-1 items-center justify-center">
-        <ActivityIndicator color={colors.primary} size="large" />
-      </View>
-    );
-  }
-
   const notFound = !data && !!error && /not found|404|no longer exist/i.test(error);
   const updated = data
     ? new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
@@ -123,6 +115,9 @@ export default function AwsResourceScreen({ route }: RootStackScreenProps<'AwsRe
       <RangeBar range={range} onChange={setRange} updated={updated} />
 
       {error ? <ErrorCard message={notFound ? 'This resource no longer exists' : error} /> : null}
+
+      {/* Cold load only (nothing cached for this range yet); keeps the range bar usable meanwhile. */}
+      {loading ? <ActivityIndicator className="py-16" color={colors.primary} size="large" /> : null}
 
       {data ? (
         <>

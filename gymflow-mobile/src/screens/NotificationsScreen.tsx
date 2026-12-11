@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, RefreshControl, View } from 'react-native';
+import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import { useAppTheme } from '@/lib/theme';
@@ -58,7 +58,7 @@ export default function NotificationsScreen({ navigation }: Props) {
   const { colors } = useAppTheme();
   const confirm = useConfirm();
 
-  const { data, loading, refresh } = useCachedQuery<NotificationsResponse>({
+  const { data, loading, error, refresh } = useCachedQuery<NotificationsResponse>({
     key: CacheKeys.notifications,
     fetcher: fetchNotifications,
   });
@@ -137,7 +137,7 @@ export default function NotificationsScreen({ navigation }: Props) {
                 <Text>Mark all read</Text>
               </Button>
             )}
-            <Button variant="ghost" size="sm" onPress={onDeleteAll} accessibilityRole="button">
+            <Button variant="ghost" size="sm" className="-mr-3" onPress={onDeleteAll} accessibilityRole="button">
               <Icon name="trash-2" size={13} className="text-destructive" />
               <Text className="text-destructive">Delete all</Text>
             </Button>
@@ -179,7 +179,17 @@ export default function NotificationsScreen({ navigation }: Props) {
           </SwipeToDelete>
         )}
         ListEmptyComponent={
-          loading ? undefined : (
+          loading ? (
+            <View className="items-center justify-center py-16">
+              <ActivityIndicator color={colors.mutedForeground} />
+            </View>
+          ) : error ? (
+            <View className="items-center justify-center gap-3 px-4 py-16">
+              <Icon name="alert-circle" size={36} className="text-destructive" />
+              <Text className="text-muted-foreground text-center text-sm">{error}</Text>
+              <Text className="text-muted-foreground text-xs">Pull down to retry</Text>
+            </View>
+          ) : (
             <View className="items-center justify-center gap-3 py-16">
               <Icon name="bell-off" size={36} className="text-muted-foreground" />
               <Text className="text-muted-foreground text-sm">No notifications yet.</Text>

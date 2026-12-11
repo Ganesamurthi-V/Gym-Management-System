@@ -63,10 +63,15 @@ function SendMessageTab() {
     was the third independent caller of /api/gyms — each with its own state and its
     own focus fetch — and they now converge on one value.
   */
-  const { data: gymData, loading: loadingGyms } = useCachedQuery<Gym[]>({
+  const { data: gymData, loading: loadingGyms, refresh: refreshGyms } = useCachedQuery<Gym[]>({
     key: CacheKeys.gyms,
     fetcher: fetchGyms,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await refreshGyms(); } finally { setRefreshing(false); }
+  }, [refreshGyms]);
   const gyms = gymData ?? [];
   const allSelected = gyms.length > 0 && selectedGymIds.length === gyms.length;
 
@@ -99,8 +104,11 @@ function SendMessageTab() {
     <KeyboardSafeView>
       <ScrollView
         className="flex-1"
-        contentContainerClassName="gap-4 p-4 pb-8"
+        contentContainerClassName="gap-4 p-4"
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+        }
       >
         <SectionCard
           title="New Message"
@@ -285,11 +293,19 @@ function TicketsTab() {
 
   const hasResolved = allTickets.some(t => t.status === 'resolved');
 
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
+
+  // A ScrollView, not a plain View, so a cold load can still be pulled to refresh.
   if (loading) {
     return (
-      <View className="flex-1 items-center justify-center p-8">
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}
+        refreshControl={refreshControl}
+      >
         <ActivityIndicator color={colors.mutedForeground} />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -298,7 +314,7 @@ function TicketsTab() {
       <Tabs
         value={view}
         onValueChange={v => setView(v === 'feedback' ? 'feedback' : 'issues')}
-        className="px-4 pt-4"
+        className="px-4 pt-3"
       >
         <TabsList className="w-full">
           <TabsTrigger value="issues" className="flex-1">
@@ -323,10 +339,8 @@ function TicketsTab() {
         renderItem={({ item }) => (
           <TicketCard ticket={item} onResolve={() => openResolve(item)} />
         )}
-        contentContainerClassName="gap-3 p-4 pb-8"
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
-        }
+        contentContainerClassName="gap-3 p-4"
+        refreshControl={refreshControl}
         ListEmptyComponent={
           <View className="items-center justify-center gap-3 p-16">
             <Icon name="inbox" size={36} className="text-muted-foreground" />
@@ -402,11 +416,11 @@ export default function SupportScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   return (
     <View className="flex-1 bg-background">
-      <Pressable onPress={() => navigation.navigate('Announcements')} className="m-4 mb-0">
-        <Card className="flex-row items-center gap-3 px-4 py-3">
+      <Pressable onPress={() => navigation.navigate('Announcements')} className="mx-4 mt-3">
+        <Card className="flex-row items-center gap-3 px-4 py-2.5">
           <View className="flex-1 gap-0.5">
             <Text className="text-sm font-medium">Site-wide banner</Text>
-            <Text className="text-xs text-muted-foreground">Show a message at the top of every owner app</Text>
+            <Text className="text-xs text-muted-foreground" numberOfLines={1}>Show a message at the top of every owner app</Text>
           </View>
           <Icon name="chevron-right" size={18} className="text-muted-foreground" />
         </Card>
@@ -416,7 +430,7 @@ export default function SupportScreen() {
         onValueChange={v => setActiveTab(v === 'tickets' ? 'tickets' : 'send')}
         className="flex-1 gap-0"
       >
-        <View className="px-4 pt-4">
+        <View className="px-4 pt-3">
           <TabsList className="w-full">
             <TabsTrigger value="send" className="flex-1">
               <Text>Send Message</Text>

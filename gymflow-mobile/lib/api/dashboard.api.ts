@@ -18,7 +18,7 @@ export type DashboardStats = {
     id: string;
     title: string;
     culprit: string;
-    count: number;
+    count: number | string; // Sentry sends issue counts as strings ("1"), so compare with Number().
     lastSeen: string;
   }>;
 };

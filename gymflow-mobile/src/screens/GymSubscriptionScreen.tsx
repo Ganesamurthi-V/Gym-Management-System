@@ -91,8 +91,14 @@ const FLAG_ROWS = [
   { key: 'lifetime_offer', label: 'Lifetime Offer Available', icon: 'gift' },
 ] as const;
 
-// Scroll area: bottom padding leaves room for the unsaved-changes bar.
-const SCROLL_CONTENT = 'gap-3.5 p-3.5 pb-40';
+// Scroll area (app standard: 16 padding, 16 gap). The big bottom padding only exists
+// to clear the absolutely-positioned unsaved-changes bar, so it applies while that bar shows.
+const SCROLL_CONTENT = 'gap-4 p-4';
+const SCROLL_CONTENT_WITH_BAR = 'gap-4 p-4 pb-28';
+
+// initial: first load, may block with a spinner. manual: user/action driven, reports errors.
+// silent: realtime / app-resume reload behind data already on screen, never visible.
+type LoadMode = 'initial' | 'manual' | 'silent';
 
 // ─── MAIN SCREEN ──────────────────────────────────────────────────────────────
 
@@ -140,15 +146,14 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   const [activityLogs, setActivityLogs] = useState<GymActivityEvent[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
-  const [logsRefreshing, setLogsRefreshing] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
 
   // Gym-wise owner feedback (support_tickets, type='feedback', with a star rating).
   const [feedback, setFeedback] = useState<SupportTicket[]>([]);
   const [feedbackLoading, setFeedbackLoading] = useState(true);
 
+  // feedbackLoading starts true, so only the first load shows the spinner; refreshes are silent.
   const loadFeedback = useCallback(async () => {
-    setFeedbackLoading(true);
     try {
       const rows = await fetchGymFeedback(gymId);
       setFeedback(rows);
@@ -161,64 +166,97 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   useEffect(() => { loadFeedback(); }, [loadFeedback]);
 
-  const loadActivityLogs = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setLogsRefreshing(true); else setLogsLoading(true);
-    setLogsError(null);
+  // Silent: a reload behind data already shown must not flash the spinner or swallow an error banner.
+  // Refresh (pull): no spinner of its own (RefreshControl shows it) but errors are reported.
+  const loadActivityLogs = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
+    if (mode === 'initial') setLogsLoading(true);
+    if (mode !== 'silent') setLogsError(null);
     try {
       const res = await fetchGymActivityLogs(gymId, 60);
       setActivityLogs(res.events);
+      setLogsError(null);
     } catch (e) {
-      setLogsError(errMsg(e, 'Failed to load activity logs'));
+      if (mode !== 'silent') setLogsError(errMsg(e, 'Failed to load activity logs'));
     } finally {
       setLogsLoading(false);
-      setLogsRefreshing(false);
     }
   }, [gymId]);
 
   const logsLoadedRef = useRef(false);
 
-  const loadData = useCallback(async (isRefresh = false) => {
+  // Mirrors of the edit flags so a background reload (stable callback) can see them.
+  const dirtyRef = useRef(false);
+  const datesChangedRef = useRef(false);
+  dirtyRef.current = dirty;
+  datesChangedRef.current = datesChanged;
+
+  const loadData = useCallback(async (mode: LoadMode = 'manual') => {
     try {
-      if (isRefresh) setRefreshing(true); else setLoading(true);
+      if (mode === 'initial') setLoading(true);
       const result = await fetchSubscriptionDetail(gymId);
       setData(result);
       const gym = result.gym;
-      setAdminNotes(gym.admin_notes || '');
-      setFlags({
-        is_vip: gym.is_vip,
-        is_payment_verified: gym.is_payment_verified,
-        whatsapp_enabled: gym.whatsapp_enabled,
-        priority_support: gym.priority_support,
-        auto_renewal_eligible: gym.auto_renewal_eligible,
-        lifetime_offer: gym.lifetime_offer,
-      });
-      setSubStartDate(gym.subscription_started_at ? new Date(gym.subscription_started_at) : null);
-      setSubEndDate(gym.subscription_ends_at ? new Date(gym.subscription_ends_at) : null);
-      setTrialStartDate(gym.trial_started_at ? new Date(gym.trial_started_at) : null);
-      setTrialEndDate(gym.trial_ends_at ? new Date(gym.trial_ends_at) : null);
-      setDirty(false);
-      setDatesChanged(false);
+      // Never overwrite what the admin is typing: the read-only `data` above is always
+      // refreshed, but edited form fields keep the user's values until saved or discarded.
+      if (!dirtyRef.current) {
+        setAdminNotes(gym.admin_notes || '');
+        setFlags({
+          is_vip: gym.is_vip,
+          is_payment_verified: gym.is_payment_verified,
+          whatsapp_enabled: gym.whatsapp_enabled,
+          priority_support: gym.priority_support,
+          auto_renewal_eligible: gym.auto_renewal_eligible,
+          lifetime_offer: gym.lifetime_offer,
+        });
+      }
+      if (!datesChangedRef.current) {
+        setSubStartDate(gym.subscription_started_at ? new Date(gym.subscription_started_at) : null);
+        setSubEndDate(gym.subscription_ends_at ? new Date(gym.subscription_ends_at) : null);
+        setTrialStartDate(gym.trial_started_at ? new Date(gym.trial_started_at) : null);
+        setTrialEndDate(gym.trial_ends_at ? new Date(gym.trial_ends_at) : null);
+      }
     } catch (e) {
-      toast.show(errMsg(e, 'Failed to load subscription details'), 'error');
-      navigation.goBack();
+      if (mode === 'initial') {
+        toast.show(errMsg(e, 'Failed to load subscription details'), 'error');
+        navigation.goBack();
+      } else if (mode === 'manual') {
+        toast.show(errMsg(e, 'Failed to refresh subscription details'), 'error');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode === 'initial') setLoading(false);
     }
   }, [gymId, navigation]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { loadData('initial'); }, [loadData]);
 
+  // Pull-to-refresh: everything this screen shows, whichever tab is open.
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadData('manual'),
+        loadFeedback(),
+        logsLoadedRef.current ? loadActivityLogs('refresh') : Promise.resolve(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadData, loadFeedback, loadActivityLogs]);
+
+  // The screen already loads on mount, so subscribing must not reload again; every
+  // realtime/app-resume reload is silent (no spinner, no goBack, no overwritten edits).
   useRealtimeInvalidation({
     channelName: 'admin:gyms',
-    onInvalidate: loadData,
+    onInvalidate: () => loadData('silent'),
+    refetchOnSubscribe: false,
   });
   useRealtimeInvalidation({
     channelName: 'admin:activity',
     onInvalidate: async () => {
-      await loadData();
-      if (logsLoadedRef.current) await loadActivityLogs();
+      await loadData('silent');
+      if (logsLoadedRef.current) await loadActivityLogs('silent');
     },
+    refetchOnSubscribe: false,
   });
 
   const autoRefreshFiredRef = React.useRef(false);
@@ -240,10 +278,13 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
         }));
       }
       await Promise.all(promises);
+      // Refs too: loadData reads them before the next render would update them.
+      dirtyRef.current = false;
+      datesChangedRef.current = false;
       setDirty(false);
       setDatesChanged(false);
       toast.show('Changes saved successfully', 'success');
-      await loadData(true);
+      await loadData('manual');
     } catch (e) {
       toast.show(errMsg(e, 'Failed to save changes'), 'error');
     } finally {
@@ -305,7 +346,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
     closeDialog();
     try {
       await fn();
-      await loadData(true);
+      await loadData('manual');
     } catch (e) {
       toast.show(errMsg(e, 'Action failed'), 'error');
     } finally {
@@ -358,7 +399,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   if (isExpired && gym.subscription_status !== 'expired' && !autoRefreshFiredRef.current) {
     autoRefreshFiredRef.current = true;
-    setTimeout(() => loadData(true), 0);
+    setTimeout(() => loadData('silent'), 0);
   }
 
   // Compute trial duration for progress bar (14 days default)
@@ -478,8 +519,9 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
   ];
 
   const refresh = (
-    <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor={colors.mutedForeground} />
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
   );
+  const scrollContent = dirty ? SCROLL_CONTENT_WITH_BAR : SCROLL_CONTENT;
 
   const paymentStatus = gym.last_payment_status === 'paid' ? 'Paid'
     : gym.last_payment_status === 'pending' ? 'Pending'
@@ -491,7 +533,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       {statusBar}
 
       {/* ─── TAB BAR ─────────────────────────────────────────────────── */}
-      <View className="bg-card border-border border-b px-3.5 py-2">
+      <View className="bg-card border-border border-b px-4 py-2">
         <Tabs
           value={activeTab}
           onValueChange={v => {
@@ -499,7 +541,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
             setActiveTab(key);
             if (key === 'logs' && !logsLoadedRef.current) {
               logsLoadedRef.current = true;
-              loadActivityLogs();
+              loadActivityLogs('initial');
             }
           }}>
           <TabsList className="w-full">
@@ -514,7 +556,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
       {/* ─── OVERVIEW TAB ─────────────────────────────────────────── */}
       {activeTab === 'overview' && (
-        <ScrollView className="flex-1" contentContainerClassName={SCROLL_CONTENT} refreshControl={refresh}>
+        <ScrollView className="flex-1" contentContainerClassName={scrollContent} refreshControl={refresh}>
           <SectionCard
             title={gym.name}
             description={gym.city || undefined}
@@ -543,18 +585,18 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                 <Text className="text-muted-foreground text-xs">Processing...</Text>
               </View>
             )}
-            <View className="flex-row flex-wrap gap-2">
-              <Button variant="outline" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+            <View className="flex-row flex-wrap justify-between gap-y-3">
+              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                 onPress={() => confirmAction({ title: 'Activate Monthly Subscription?', message: 'This will activate the Monthly plan for 30 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'monthly')) })}>
                 <Icon name="award" size={16} />
                 <Text>Activate Monthly</Text>
               </Button>
-              <Button variant="outline" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                 onPress={() => confirmAction({ title: 'Activate Yearly Subscription?', message: 'This will activate the Yearly plan for 365 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'yearly')) })}>
                 <Icon name="calendar" size={16} />
                 <Text>Activate Yearly</Text>
               </Button>
-              <Button variant="outline" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                 onPress={() => confirmAction({ title: 'Activate Lifetime Subscription?', message: 'This will grant permanent lifetime access. This cannot be automatically reversed.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'lifetime')) })}>
                 <Icon name="hexagon" size={16} />
                 <Text>Activate Lifetime</Text>
@@ -562,19 +604,19 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
               {/* Trial actions: hidden on paid plans (the server refuses them; they would downgrade the gym). */}
               {!isPaidPlan(gym.plan_type) && (
                 <>
-                  <Button variant="outline" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                     onPress={() => confirmAction({ title: 'Extend Trial by 7 Days?', message: 'This will add 7 more days to the current trial expiry.', confirmLabel: 'Extend', onConfirm: () => doAction(() => extendTrial(gymId, 'extend', 7)) })}>
                     <Icon name="clock" size={16} />
                     <Text>Extend Trial</Text>
                   </Button>
-                  <Button variant="outline" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                     onPress={() => confirmAction({ title: 'Reset Trial?', message: 'This will reset the trial to a fresh 14-day trial starting today.', confirmLabel: 'Reset', onConfirm: () => doAction(() => extendTrial(gymId, 'reset')) })}>
                     <Icon name="refresh-cw" size={16} />
                     <Text>Reset Trial</Text>
                   </Button>
                 </>
               )}
-              <Button variant="destructive" className="h-auto min-h-9 w-[48.5%] py-2" disabled={actionLoading}
+              <Button variant="destructive" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                 onPress={() => confirmAction({ title: 'Expire Subscription Now?', message: 'This will immediately mark the subscription as expired. The gym owner will lose access.', confirmLabel: 'Expire Now', destructive: true, onConfirm: () => doAction(() => expireSubscription(gymId, 'Admin forced expiry')) })}>
                 <Icon name="x-circle" size={16} />
                 <Text>Expire Now</Text>
@@ -584,12 +626,12 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
           {/* Contact shortcuts (were FAB speed-dial actions). */}
           <SectionCard title="Contact">
-            <View className="flex-row gap-2">
-              <Button variant="outline" className="flex-1" onPress={handleCall}>
+            <View className="flex-row justify-between">
+              <Button variant="outline" className="w-[48%]" onPress={handleCall}>
                 <Icon name="phone" size={16} />
                 <Text>Call Customer</Text>
               </Button>
-              <Button variant="outline" className="flex-1" onPress={handleWhatsApp}>
+              <Button variant="outline" className="w-[48%]" onPress={handleWhatsApp}>
                 <Icon name="message-circle" size={16} />
                 <Text>WhatsApp</Text>
               </Button>
@@ -616,12 +658,12 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                     <StatusBadge tone="success">WhatsApp add-on (30 days)</StatusBadge>
                   </View>
                 )}
-                {pendingRequest.notes && (
+                {!!pendingRequest.notes && (
                   <View className="bg-muted rounded-md p-3">
                     <Text className="text-muted-foreground text-xs">{pendingRequest.notes}</Text>
                   </View>
                 )}
-                {pendingRequest.uploaded_file_url && (
+                {!!pendingRequest.uploaded_file_url && (
                   <View className="flex-row">
                     <Button variant="outline" size="sm" onPress={() => openHttpsUrl(pendingRequest.uploaded_file_url)}>
                       <Icon name="image" size={14} />
@@ -689,7 +731,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
       {/* ─── BILLING TAB ────────────────────────────────────────────── */}
       {activeTab === 'billing' && (
-        <ScrollView className="flex-1" contentContainerClassName={SCROLL_CONTENT} refreshControl={refresh}>
+        <ScrollView className="flex-1" contentContainerClassName={scrollContent} refreshControl={refresh}>
           <SectionCard title="Payment Information">
             <DetailList
               items={[
@@ -729,10 +771,10 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                   {[3, 7, 14].map(d => (
                     <Button key={d} variant="outline" size="sm" className="flex-1" disabled={actionLoading}
                       onPress={() => confirmAction({ title: `Extend Trial by ${d} Days?`, message: `This will add ${d} days to the current trial expiry date.`, confirmLabel: `+${d} Days`, onConfirm: () => doAction(() => extendTrial(gymId, 'extend', d)) })}>
-                      <Text>+{d} Days</Text>
+                      <Text>+{d}d</Text>
                     </Button>
                   ))}
-                  <Button variant="secondary" size="sm" className="flex-1" disabled={actionLoading}
+                  <Button variant="outline" size="sm" className="flex-1" disabled={actionLoading}
                     onPress={() => confirmAction({ title: 'Extend Trial by Custom Days?', message: 'Enter number of days to extend the trial.', confirmLabel: 'Extend', inputPlaceholder: 'Number of days (e.g. 10)', inputValue: '', inputKeyboardType: 'number-pad', onConfirm: () => { const d = parseInt(dialogInputRef.current, 10); if (!Number.isFinite(d) || d <= 0 || d > 365) { toast.show('Enter a number of days between 1 and 365', 'error'); return; } doAction(() => extendTrial(gymId, 'custom', d)); } })}>
                     <Text>Custom</Text>
                   </Button>
@@ -745,7 +787,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
       {/* ─── HISTORY TAB ────────────────────────────────────────────── */}
       {activeTab === 'history' && (
-        <ScrollView className="flex-1" contentContainerClassName={SCROLL_CONTENT} refreshControl={refresh}>
+        <ScrollView className="flex-1" contentContainerClassName={scrollContent} refreshControl={refresh}>
           <SectionCard title="Renewal History">
             {renewalHistory.length === 0 ? (
               <Text className="text-muted-foreground py-2 text-center text-sm">No renewal history yet.</Text>
@@ -785,15 +827,15 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       {activeTab === 'logs' && (
         <ScrollView
           className="flex-1"
-          contentContainerClassName={SCROLL_CONTENT}
-          refreshControl={<RefreshControl refreshing={logsRefreshing} onRefresh={() => loadActivityLogs(true)} tintColor={colors.mutedForeground} />}>
-          <ActivityLogs events={activityLogs} loading={logsLoading} error={logsError} onRetry={() => loadActivityLogs()} />
+          contentContainerClassName={scrollContent}
+          refreshControl={refresh}>
+          <ActivityLogs events={activityLogs} loading={logsLoading} error={logsError} onRetry={() => loadActivityLogs('initial')} />
         </ScrollView>
       )}
 
       {/* ─── SETTINGS TAB ────────────────────────────────────────────── */}
       {activeTab === 'settings' && (
-        <ScrollView className="flex-1" contentContainerClassName={SCROLL_CONTENT} refreshControl={refresh}>
+        <ScrollView className="flex-1" contentContainerClassName={scrollContent} refreshControl={refresh}>
           <SectionCard title="Admin Notes">
             {editingNotes ? (
               <View className="gap-3">

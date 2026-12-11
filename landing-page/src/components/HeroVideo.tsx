@@ -140,7 +140,7 @@ export function HeroVideo() {
 
   return (
     <figure
-      className={`w-full ${wide ? '' : 'max-w-[min(100%,calc((100svh-200px)*9/16))]'}`}
+      className={`mx-auto w-full ${wide ? '' :'max-w-[min(100%,calc((100svh-200px)*9/16))]'}`}
     >
       <div
         className="film-frame relative"

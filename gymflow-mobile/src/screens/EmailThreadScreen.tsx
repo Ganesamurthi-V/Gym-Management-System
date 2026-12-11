@@ -4,6 +4,8 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  RefreshControl,
+  ScrollView,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -193,6 +195,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [drafting, setDrafting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const { data, loading, error, refresh } = useCachedQuery<EmailThreadDetail>({
     key: CacheKeys.emailThread(threadId),
@@ -346,23 +349,40 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
     }
   }, []);
 
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try { await refresh(); } finally { setRefreshing(false); }
+  }, [refresh]);
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
+
+  // ScrollViews, not plain Views, so the loading and error states can be pulled to refresh too.
   if (loading && !data) {
     return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-8">
+      <ScrollView
+        className="flex-1 bg-background"
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}
+        refreshControl={refreshControl}
+      >
         <ActivityIndicator color={colors.mutedForeground} />
-      </View>
+      </ScrollView>
     );
   }
 
   if (!data) {
     return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background p-8">
+      <ScrollView
+        className="flex-1 bg-background"
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}
+        refreshControl={refreshControl}
+      >
         <Icon name="mail" size={32} className="text-muted-foreground" />
         <Text className="text-center text-[13px] text-muted-foreground">{error ?? 'This conversation could not be loaded.'}</Text>
         <Button variant="outline" size="sm" onPress={() => { refresh(); }}>
           <Text>Try again</Text>
         </Button>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -372,6 +392,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
         data={messages}
         keyExtractor={m => m.id}
         contentContainerClassName="pb-5"
+        refreshControl={refreshControl}
         ListHeaderComponent={
           <View className="gap-2 px-4 pb-4 pt-2">
             <Text className="text-[21px] font-bold leading-7">{thread?.subject}</Text>
@@ -415,7 +436,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
       {/* The AI draft. Only ever a suggestion: Use draft opens it in the editor for review,
           and nothing is sent until Send is pressed there. */}
       {thread && thread.ai_draft && (
-        <Card className="mx-3 mt-2 gap-2 px-3 py-3">
+        <Card className="mx-4 mt-2 gap-2 px-3 py-3">
           <View className="flex-row items-center gap-1.5">
             <Icon name={thread.ai_needs_human ? 'user' : 'cpu'} size={13} className="text-muted-foreground" />
             {thread.ai_needs_human && <View className="size-1.5 rounded-full bg-warning" />}
@@ -443,13 +464,13 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
         </Card>
       )}
       {thread && !thread.ai_draft && thread.ai_draft_status === 'queued' && (
-        <View className="mx-3 mt-2 flex-row items-center gap-2 py-1.5">
+        <View className="mx-4 mt-2 flex-row items-center gap-2 py-1.5">
           <ActivityIndicator size="small" color={colors.mutedForeground} />
           <Text className="flex-1 text-[11px] text-muted-foreground">Preparing a draft. The AI is busy, so it will appear here in a moment.</Text>
         </View>
       )}
       {thread && !thread.ai_draft && (thread.ai_draft_status === 'failed' || thread.ai_draft_status === 'skipped') && (
-        <Pressable className="mx-3 mt-2 flex-row items-center gap-2 py-1.5" onPress={() => { regenerate(); }} disabled={drafting}>
+        <Pressable className="mx-4 mt-2 flex-row items-center gap-2 py-1.5" onPress={() => { regenerate(); }} disabled={drafting}>
           <Icon name="cpu" size={13} className="text-muted-foreground" />
           <Text className="flex-1 text-[11px] text-muted-foreground">
             {thread.ai_draft_status === 'skipped' ? "Today's AI draft limit was reached. Tap to try again." : 'No draft could be written. Tap to try again.'}

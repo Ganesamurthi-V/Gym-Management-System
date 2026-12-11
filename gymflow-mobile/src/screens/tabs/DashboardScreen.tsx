@@ -52,14 +52,22 @@ export default function DashboardScreen() {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
   });
 
+  const refreshControl = (
+    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+  );
+
   // Only a true cold miss blocks. With anything cached the screen renders its real
   // content immediately and the refresh happens behind it, so returning to this tab
-  // no longer costs a spinner.
+  // no longer costs a spinner. A ScrollView, not a plain View, so it can still be pulled.
   if (loading) {
     return (
-      <View className="bg-background flex-1 items-center justify-center">
+      <ScrollView
+        className="bg-background flex-1"
+        contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center' }}
+        refreshControl={refreshControl}
+      >
         <ActivityIndicator color={colors.mutedForeground} size="large" />
-      </View>
+      </ScrollView>
     );
   }
 
@@ -71,10 +79,8 @@ export default function DashboardScreen() {
   return (
     <ScrollView
       className="bg-background flex-1"
-      contentContainerStyle={{ padding: 16, gap: 16, paddingBottom: 32 }}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
-      }
+      contentContainerStyle={{ padding: 16, gap: 16 }}
+      refreshControl={refreshControl}
     >
       <View className="flex-row items-center justify-between gap-3">
         <Text className="text-muted-foreground flex-1 text-xs">{today}</Text>
@@ -124,7 +130,7 @@ export default function DashboardScreen() {
               last={i === recentErrors.length - 1}
               title={e.title}
               subtitle={`${e.culprit}\n${new Date(e.lastSeen).toLocaleString('en-IN')}`}
-              right={<StatusBadge tone="error">{`${e.count} events`}</StatusBadge>}
+              right={<StatusBadge tone="error">{`${e.count} ${Number(e.count) === 1 ? 'event' : 'events'}`}</StatusBadge>}
             />
           ))
         )}

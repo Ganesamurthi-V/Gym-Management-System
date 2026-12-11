@@ -110,14 +110,6 @@ export default function AwsMonitorScreen() {
     try { await refresh(); } finally { setRefreshing(false); }
   }, [refresh]);
 
-  if (loading) {
-    return (
-      <View className="bg-background flex-1 items-center justify-center">
-        <ActivityIndicator color={colors.primary} size="large" />
-      </View>
-    );
-  }
-
   const updated = data
     ? new Date(data.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
     : null;
@@ -172,6 +164,9 @@ export default function AwsMonitorScreen() {
       <RangeBar range={range} onChange={setRange} updated={updated} />
 
       {error ? <ErrorCard message={error} /> : null}
+
+      {/* Cold load only (nothing cached for this range yet); keeps the range bar usable meanwhile. */}
+      {loading ? <ActivityIndicator className="py-16" color={colors.primary} size="large" /> : null}
 
       {data ? (
         <>

@@ -212,6 +212,8 @@ function blockHtml(block: FeatureBlock): string {
     case 'ul':
     case 'ol':
       return `<${block.type}>\n${block.items.map(item => `<li>${inlineHtml(item)}</li>`).join('\n')}\n</${block.type}>`
+    case 'video':
+      return `<p><a href="${esc(block.src)}">${esc(block.title)}</a></p>`
     case 'features':
       return FEATURE_CARDS.map(
         card => `<h3><a href="/${card.slug}">${esc(card.cardTitle ?? '')}</a></h3>\n<p>${esc(card.cardText ?? '')}</p>`,

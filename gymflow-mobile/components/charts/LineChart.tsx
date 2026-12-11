@@ -30,7 +30,7 @@ export function LineChart({ series, height, filled = false, formatY = v => Strin
 
   if (!hasData) {
     return (
-      <View style={[styles.empty, { height }]}>
+      <View style={[styles.empty, { height: Math.min(height, 80) }]}>
         <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>No data</Text>
       </View>
     );

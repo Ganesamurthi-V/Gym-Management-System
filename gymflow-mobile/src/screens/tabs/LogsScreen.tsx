@@ -38,18 +38,10 @@ export default function LogsScreen() {
     try { await refresh(); } finally { setRefreshing(false); }
   }, [refresh]);
 
-  if (loading) {
-    return (
-      <View className="bg-background flex-1 items-center justify-center">
-        <ActivityIndicator color={colors.mutedForeground} size="large" />
-      </View>
-    );
-  }
-
   return (
     <View className="bg-background flex-1">
       <View className="px-4 pb-2 pt-4">
-        <Text className="text-muted-foreground text-sm">{events.length} latest events</Text>
+        <Text className="text-muted-foreground text-sm">{loading ? 'Loading events...' : `${events.length} latest events`}</Text>
       </View>
 
       {error && (
@@ -77,7 +69,8 @@ export default function LogsScreen() {
           );
         }}
         className="flex-1"
-        contentContainerStyle={{ paddingBottom: 32 }}
+        // flexGrow so the empty / loading state can centre itself; still pullable when empty.
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 16 }}
         initialNumToRender={12}
         maxToRenderPerBatch={10}
         windowSize={7}
@@ -86,12 +79,18 @@ export default function LogsScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
         }
         ListEmptyComponent={
-          <View className="items-center justify-center gap-3 p-12">
-            <Icon name="file-text" size={36} className="text-muted-foreground" />
-            <Text className="text-muted-foreground text-center text-sm">
-              No events found or check Sentry API config
-            </Text>
-          </View>
+          loading ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator color={colors.mutedForeground} size="large" />
+            </View>
+          ) : (
+            <View className="flex-1 items-center justify-center gap-3 p-12">
+              <Icon name="file-text" size={36} className="text-muted-foreground" />
+              <Text className="text-muted-foreground text-center text-sm">
+                No events found or check Sentry API config
+              </Text>
+            </View>
+          )
         }
       />
     </View>

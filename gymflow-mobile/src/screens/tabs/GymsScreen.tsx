@@ -66,7 +66,7 @@ export default function GymsScreen() {
   return (
     <View className="bg-background flex-1">
       <View className="gap-3 p-4 pb-2">
-        <Text className="text-muted-foreground text-sm">{gyms.length} total gyms</Text>
+        <Text className="text-muted-foreground text-sm">{loading ? 'Loading gyms...' : `${gyms.length} total gyms`}</Text>
         <View className="justify-center">
           <Input
             value={search}
@@ -96,60 +96,61 @@ export default function GymsScreen() {
         </Card>
       )}
 
-      {loading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={colors.mutedForeground} size="large" />
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={item => item.id}
-          renderItem={({ item, index }) => (
-            <View className="px-4">
-              <ListRow
-                last={index === filtered.length - 1}
-                title={item.name}
-                subtitle={`${item.memberCount} members · ${formatJoinDate(item.created_at)}`}
-                left={
-                  <View className="bg-muted border-border size-9 items-center justify-center rounded-lg border">
-                    <Icon name="activity" size={16} className="text-muted-foreground" />
-                  </View>
-                }
-                right={
-                  <View className="flex-row items-center gap-2">
-                    <StatusBadge tone={item.is_active ? 'success' : 'error'}>
-                      {item.is_active ? 'Active' : 'Banned'}
-                    </StatusBadge>
-                    <Icon name="chevron-right" size={16} className="text-muted-foreground" />
-                  </View>
-                }
-                onPress={() => navigation.navigate('GymDetail', { gymId: item.id })}
-              />
+      {/* Always a FlatList, even on a cold load, so the list can still be pulled to refresh. */}
+      <FlatList
+        data={filtered}
+        keyExtractor={item => item.id}
+        renderItem={({ item, index }) => (
+          <View className="px-4">
+            <ListRow
+              last={index === filtered.length - 1}
+              title={item.name}
+              subtitle={`${item.memberCount} ${item.memberCount === 1 ? 'member' : 'members'} · ${formatJoinDate(item.created_at)}`}
+              left={
+                <View className="bg-muted border-border size-9 items-center justify-center rounded-lg border">
+                  <Icon name="activity" size={16} className="text-muted-foreground" />
+                </View>
+              }
+              right={
+                <View className="flex-row items-center gap-2">
+                  <StatusBadge tone={item.is_active ? 'success' : 'error'}>
+                    {item.is_active ? 'Active' : 'Banned'}
+                  </StatusBadge>
+                  <Icon name="chevron-right" size={16} className="text-muted-foreground" />
+                </View>
+              }
+              onPress={() => navigation.navigate('GymDetail', { gymId: item.id })}
+            />
+          </View>
+        )}
+        className="flex-1"
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 16 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        // Windowing limits: the gym list grows with every signup, and the
+        // defaults render far more rows than a phone screen needs.
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
+        }
+        ListEmptyComponent={
+          loading ? (
+            <View className="flex-1 items-center justify-center">
+              <ActivityIndicator color={colors.mutedForeground} size="large" />
             </View>
-          )}
-          className="flex-1"
-          contentContainerStyle={{ paddingBottom: 32 }}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          // Windowing limits: the gym list grows with every signup, and the
-          // defaults render far more rows than a phone screen needs.
-          initialNumToRender={12}
-          maxToRenderPerBatch={10}
-          windowSize={7}
-          removeClippedSubviews
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
-          }
-          ListEmptyComponent={
-            <View className="items-center justify-center gap-3 p-12">
+          ) : (
+            <View className="flex-1 items-center justify-center gap-3 p-12">
               <Icon name="activity" size={36} className="text-muted-foreground" />
               <Text className="text-muted-foreground text-center text-sm">
                 {search ? `No gyms match "${search}"` : 'No gyms registered yet'}
               </Text>
             </View>
-          }
-        />
-      )}
+          )
+        }
+      />
     </View>
   );
 }

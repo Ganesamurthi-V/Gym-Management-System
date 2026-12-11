@@ -10,6 +10,11 @@ export type Gym = {
   owner?: { email: string };
 };
 
+type GymRow = Omit<Gym, 'memberCount'> & {
+  members?: { count: number }[];
+  memberships?: { count: number }[];
+};
+
 export type GymDetail = {
   gym: {
     id: string;
@@ -34,8 +39,9 @@ export type GymDetail = {
 
 export async function fetchGyms(): Promise<Gym[]> {
   try {
-    const { data } = await apiClient.get<Gym[]>('/api/gyms');
-    return data;
+    // The API returns PostgREST count embeds (members: [{ count }]), not a flat memberCount.
+    const { data } = await apiClient.get<GymRow[]>('/api/gyms');
+    return data.map(({ members, memberships: _memberships, ...gym }) => ({ ...gym, memberCount: members?.[0]?.count ?? 0 }));
   } catch (error) {
     throw new Error(parseApiError(error));
   }

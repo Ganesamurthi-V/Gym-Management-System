@@ -446,7 +446,7 @@ function AppContent() {
                   headerShown: true,
                   headerStyle: { backgroundColor: colors.background },
                   headerTintColor: colors.foreground,
-                  headerTitle: route.params.title.length > 28 ? `${route.params.title.slice(0, 27)}…` : route.params.title,
+                  headerTitle: route.params.title.length > 28 ? `${route.params.title.slice(0, 27)}â€¦` : route.params.title,
                   headerBackTitle: 'Back',
                   headerShadowVisible: false,
                 })}

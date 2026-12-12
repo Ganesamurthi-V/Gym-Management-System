@@ -28,7 +28,7 @@ with Postgres Row Level Security (RLS, a database feature that limits each user 
 
 - **Gym owners** who want to track members, payments and dues on a phone.
 - **Members**, who get a digital gym card and see their attendance and rewards.
-- **Developers** who want to run their own copy or contribute.
+- **Developers** who want to run their own copy or contribute..
 
 ## Features
 

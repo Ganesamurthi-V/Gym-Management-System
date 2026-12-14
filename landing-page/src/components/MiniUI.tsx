@@ -3,8 +3,8 @@
    light and dark theme through the site's tokens. */
 
 const MEMBERS = [
-  { name: 'Divya Menon', plan: 'Annual', ends: 'Ends 08 Nov', status: 'Expiring' },
-  { name: 'Prakash Selvam', plan: 'Quarterly', ends: 'Ends 07 Nov', status: 'Expiring' },
+  { name: 'Divya Menon', plan: 'Annual', ends: 'Ends in 3 days', status: 'Expiring' },
+  { name: 'Prakash Selvam', plan: 'Quarterly', ends: 'Ends in 5 days', status: 'Expiring' },
   { name: 'Akhil Babu', plan: 'Annual', ends: 'Ends 04 Mar 2027', status: 'Active' },
   { name: 'Anitha Raj', plan: 'Monthly', ends: 'Ends 28 Jan 2027', status: 'Active' },
 ] as const;
@@ -25,7 +25,7 @@ export function MembersCard() {
       </div>
       <div className="mini__stats" data-replay>
         <div>
-          <b>20</b>
+          <b>64</b>
           <span>Active</span>
         </div>
         <div>
@@ -33,7 +33,7 @@ export function MembersCard() {
           <span>Expiring</span>
         </div>
         <div>
-          <b>177</b>
+          <b>23</b>
           <span>Expired</span>
         </div>
       </div>

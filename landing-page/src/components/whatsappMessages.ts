@@ -43,7 +43,7 @@ Thank you for choosing *Fit zone gym*. We're excited to be part of your fitness 
       footer: 'Powered by GymFlow',
       body: `Hi Ganesh! 👋
 
-Your membership with *Vivi gym* has expired.
+Your membership with *Fit Zone Gym* has expired.
 
  Member ID: *GF001*
 Expired On: *26/07/2026*

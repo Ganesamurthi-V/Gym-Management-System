@@ -118,7 +118,7 @@ const STATS = [
   {
     id: 'attendance',
     label: 'Attendance',
-    value: '0',
+    value: '27',
     icon: CheckSquare,
     card: 'bg-dash-blue-50 dark:bg-dash-surface',
     edge: 'var(--color-dash-blue-500)',
@@ -154,7 +154,7 @@ const STATS = [
   {
     id: 'collection',
     label: "Today's Collection",
-    value: '₹0',
+    value: '₹4,500',
     icon: IndianRupee,
     card: 'bg-dash-cyan-50 dark:bg-dash-surface',
     edge: 'var(--color-dash-cyan-500)',
@@ -188,16 +188,16 @@ const EXPIRING_LABELS: Record<ExpiringRange, string> = {
 
 const EXPIRING: Record<ExpiringRange, { id: string; name: string; phone: string; left: string }[]> = {
   week: [
-    { id: 'vd', name: 'Vignesh Das', phone: '919384886895', left: 'Today' },
-    { id: 'nv', name: 'Naveen Verma', phone: '919384886895', left: '3d left' },
-    { id: 'dn', name: 'Deepa Nair', phone: '919384886895', left: '6d left' },
+    { id: 'vd', name: 'Vignesh Das', phone: '98430 xxx12', left: 'Today' },
+    { id: 'nv', name: 'Naveen Verma', phone: '90036 xxx48', left: '3d left' },
+    { id: 'dn', name: 'Deepa Nair', phone: '97890 xxx05', left: '6d left' },
   ],
   month: [
-    { id: 'vd', name: 'Vignesh Das', phone: '919384886895', left: 'Today' },
-    { id: 'nv', name: 'Naveen Verma', phone: '919384886895', left: '3d left' },
-    { id: 'dn', name: 'Deepa Nair', phone: '919384886895', left: '6d left' },
-    { id: 'ks', name: 'Karthik Subbu', phone: '919384886895', left: '12d left' },
-    { id: 'ar', name: 'Anjali Rao', phone: '919384886895', left: '19d left' },
+    { id: 'vd', name: 'Vignesh Das', phone: '98430 xxx12', left: 'Today' },
+    { id: 'nv', name: 'Naveen Verma', phone: '90036 xxx48', left: '3d left' },
+    { id: 'dn', name: 'Deepa Nair', phone: '97890 xxx05', left: '6d left' },
+    { id: 'ks', name: 'Karthik Subbu', phone: '94431 xxx67', left: '12d left' },
+    { id: 'ar', name: 'Anjali Rao', phone: '99525 xxx30', left: '19d left' },
   ],
 };
 

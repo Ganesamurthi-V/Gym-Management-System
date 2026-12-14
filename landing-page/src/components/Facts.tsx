@@ -3,7 +3,7 @@ import '../styles/home.css';
 const PARTNERS = [
   { kicker: 'Official', name: 'Meta Business Partner', logos: ['meta'] },
   { kicker: 'Official', name: 'Razorpay Tech Partner', logos: ['razorpay'] },
-  { kicker: 'Listed in', name: 'ChatGPT & Claude Plugins', logos: ['openai', 'claude'] },
+  { kicker: 'Works with', name: 'ChatGPT & Claude', logos: ['openai', 'claude'] },
 ] as const;
 
 /** A short strip of partner badges between the hero and the film; its own section, not part of the hero. */

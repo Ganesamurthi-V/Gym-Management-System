@@ -5,7 +5,7 @@ import { FREE_MEMBER_LIMIT, PLANS, WHATSAPP_ADDON_PRICE, formatINR, savingPercen
 
 const [MONTHLY, YEARLY] = PLANS;
 
-const APP_URL = 'https://app.thegymflow.in';
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
 
 /**
@@ -54,7 +54,7 @@ export function FAQ() {
           <p className="lead">Straight answers about pricing, setup, WhatsApp reminders and your data.</p>
         </div>
         <div className="flex flex-wrap justify-center gap-3">
-          <a href={APP_URL} className="btn btn-primary">
+          <a href={SIGNUP_URL} className="btn btn-primary">
             Start free trial
           </a>
           <a href="#support" className="btn btn-outline">

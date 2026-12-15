@@ -1,6 +1,9 @@
 import { DashboardMock } from './dashboard/DashboardMock';
 import { FREE_MEMBER_LIMIT } from '../data/plans';
+import { WHATSAPP_URL } from '../data/support';
 import '../styles/home.css';
+
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
 /**
  * The hero is alone on the first screen: the claim, the trial terms (with the free plan's
@@ -28,8 +31,21 @@ export function Hero() {
           </h1>
 
           <div className="hero__side">
-            <p className="hero__lead">Members, fees, attendance and WhatsApp reminders in one simple app.</p>
+            <p className="hero__lead">
+              Stop chasing fees. GymFlow tracks members, dues and attendance, and sends WhatsApp renewal
+              reminders for you.
+            </p>
           </div>
+        </div>
+
+        {/* The main action sits in the hero itself: below the sm breakpoint the nav hides its trial button. */}
+        <div className="hero__ctas">
+          <a href={SIGNUP_URL} className="btn btn-primary btn-lg">
+            Start free trial
+          </a>
+          <a href={WHATSAPP_URL} className="btn btn-outline btn-lg" target="_blank" rel="noopener noreferrer">
+            Ask on WhatsApp
+          </a>
         </div>
 
         <p className="hero__terms">

@@ -9,7 +9,7 @@ import {
   savingPercent,
 } from '../data/plans';
 
-const APP_URL = 'https://app.thegymflow.in';
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
 const [MONTHLY, YEARLY] = PLANS;
 
@@ -106,7 +106,7 @@ export function Pricing() {
               <small>{card.unit}</small>
             </div>
             <p className="mt-2 min-h-6 text-[16px] text-muted-foreground">{card.note}</p>
-            <a href={APP_URL} className={`btn mt-4 w-full ${card.highlight ? 'btn-primary' : 'btn-outline'}`}>
+            <a href={SIGNUP_URL} className={`btn mt-4 w-full ${card.highlight ? 'btn-primary' : 'btn-outline'}`}>
               {card.cta}
             </a>
             <ul className="plan__list">

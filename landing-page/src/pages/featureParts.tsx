@@ -22,7 +22,7 @@ import { DocsSearch } from './DocsSearch';
 import { DocsToc, TocDisclosure } from './DocsToc';
 import '../styles/feature.css';
 
-const APP_URL = 'https://app.thegymflow.in';
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
 const LINK_CLASS =
   'font-medium text-accent-text underline underline-offset-4 transition-colors hover:text-foreground';
@@ -655,7 +655,7 @@ export function ArticleFooter({ page }: { page: FeaturePage }) {
             </h2>
             <p className="mt-2 text-[16px] text-muted-foreground">{FEATURE_FINEPRINT}</p>
           </div>
-          <a href={APP_URL} className="btn btn-primary btn-lg shrink-0 self-start md:self-center">
+          <a href={SIGNUP_URL} className="btn btn-primary btn-lg shrink-0 self-start md:self-center">
             Start free trial
           </a>
         </section>

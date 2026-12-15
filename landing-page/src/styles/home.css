@@ -665,6 +665,13 @@
   line-height: 1.5;
   color: var(--muted-foreground);
 }
+.hero__ctas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 28px;
+}
 /* The trial terms sit on their own quiet line under the lead. */
 .hero__terms {
   display: flex;

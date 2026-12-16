@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Section } from './layout/Section';
 import { FREE_MEMBER_LIMIT, PLANS, WHATSAPP_ADDON_PRICE, formatINR, savingPercent } from '../data/plans';
+import { WHATSAPP_URL } from '../data/support';
 
 const [MONTHLY, YEARLY] = PLANS;
 
@@ -57,7 +58,8 @@ export function FAQ() {
           <a href={SIGNUP_URL} className="btn btn-primary">
             Start free trial
           </a>
-          <a href="#support" className="btn btn-outline">
+          {/* Straight to the support chat: the footer that holds #support loads lazily, so the anchor could miss. */}
+          <a href={WHATSAPP_URL} className="btn btn-outline" target="_blank" rel="noopener noreferrer">
             Contact support
           </a>
         </div>

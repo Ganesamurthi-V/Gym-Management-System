@@ -245,9 +245,17 @@ export const CHECKS: Record<string, Check> = {
 
 export const CHECK_NAMES = Object.keys(CHECKS)
 
+/** Checks that query Supabase (cron_*_stale use Redis, qstash_budget and redis_down use Redis). */
+export const DB_CHECK_NAMES: readonly string[] = [
+  'queue_backlog', 'queue_stuck_sending', 'queue_failed_high', 'token_expired',
+  'sub_cron_missed', 'sub_requests_waiting', 'webhook_unprocessed', 'db_slow',
+]
+
 export interface WatchdogSummary {
   status: 'ok' | 'alerting'
   checks: Record<string, { ok: boolean; detail?: string }>
+  /** Set when 2+ database checks failed to run: Supabase is not answering. */
+  database?: { unresponsive: true; blind: string[]; error: string }
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -269,9 +277,19 @@ async function runOne(name: string, d: WatchdogDeps): Promise<CheckResult> {
 /** Run every check in parallel, raise an alert for each failure, return a JSON-friendly summary. */
 export async function runWatchdog(d: WatchdogDeps): Promise<WatchdogSummary> {
   const results = await Promise.all(CHECK_NAMES.map((n) => runOne(n, d)))
+  // One Supabase stall (18 Dec 2026: PostgREST and Auth hung 15-20 s) timed out every database check at
+  // once and raised one "failed to run" alert per check. When 2+ of them fail to run, the cause is the
+  // database, so report it in the summary instead: the monitoring worker reads `database` and sends a
+  // single Supabase alert with recovery tracking. Checks that ran and failed normally still alert.
+  const blindResults = results.filter(
+    (r) => !r.ok && DB_CHECK_NAMES.includes(r.name) && r.key === `watchdog:check_error:${r.name}`,
+  )
+  const dbUnresponsive = blindResults.length >= 2
+  const blindNames = new Set(blindResults.map((r) => r.name))
   await Promise.all(
     results.map(async (r) => {
       if (r.ok) return
+      if (dbUnresponsive && blindNames.has(r.name)) return
       try {
         await d.reportAlert({ key: r.key, severity: r.severity, title: r.title, body: r.body })
       } catch {
@@ -281,9 +299,21 @@ export async function runWatchdog(d: WatchdogDeps): Promise<WatchdogSummary> {
   )
   const checks: WatchdogSummary['checks'] = {}
   for (const r of results) {
-    checks[r.name] = r.ok ? { ok: true, ...(r.detail ? { detail: r.detail } : {}) } : { ok: false, detail: r.key }
+    checks[r.name] = r.ok ? { ok: true, ...(r.detail ? { detail: r.detail } : {}) }
+      : { ok: false, detail: dbUnresponsive && blindNames.has(r.name) ? 'db:unresponsive' : r.key }
   }
-  return { status: results.every((r) => r.ok) ? 'ok' : 'alerting', checks }
+  const status = results.every((r) => r.ok) ? 'ok' : 'alerting'
+  if (!dbUnresponsive) return { status, checks }
+  const errors = [...new Set(blindResults.map((r) => (r.ok ? '' : r.body)))]
+  return {
+    status,
+    checks,
+    database: {
+      unresponsive: true,
+      blind: CHECK_NAMES.filter((n) => blindNames.has(n)),
+      error: errors.join(', ').slice(0, 200),
+    },
+  }
 }
 
 const SIMULATED: Record<string, { severity: AlertSeverity; title: string }> = {

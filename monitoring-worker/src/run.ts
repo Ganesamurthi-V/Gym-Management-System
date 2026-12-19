@@ -3,6 +3,7 @@ import { runProbe, realSleep, type FetchFn, type SleepFn, type ProbeResult } fro
 import { decide, emptyState, revertUnsent, probesDiffer, type State } from './state'
 import { sendTelegram, formatMessage, formatSummary, formatDigest } from './telegram'
 import { runCanary } from './canary'
+import { applySupabase } from './supabase'
 
 export interface Env {
   STATE: KVNamespace
@@ -68,7 +69,8 @@ export async function runOnce(
     }
   }
 
-  const d = decide(prev, results, now)
+  // After the probes, before decide(): one `supabase` result replaces the per-check noise (no extra subrequests).
+  const d = decide(prev, applySupabase(results), now)
   if (canaryRan) d.next.canaryLast = now
 
   // Skipped probes are absent from `results`, so decide() leaves their previous state untouched.

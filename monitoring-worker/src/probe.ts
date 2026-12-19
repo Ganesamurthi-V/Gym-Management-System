@@ -7,9 +7,13 @@ export interface ProbeResult {
   /** Short human reason when !ok. Never contains secrets. */
   reason: string
   /** Structured detail used only to pick a fix guide for the alert text. */
-  kind?: 'status' | 'timeout' | 'network' | 'keyword' | 'config' | 'canary'
+  kind?: 'status' | 'timeout' | 'network' | 'keyword' | 'config' | 'canary' | 'supabase'
   status?: number
+  /** Body of the final attempt, only for probes with keepBody. Untrusted; capped at MAX_BODY_CHARS. */
+  body?: string
 }
+
+export const MAX_BODY_CHARS = 20_000
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
 export type SleepFn = (ms: number) => Promise<void>
@@ -61,15 +65,18 @@ export async function runProbe(
   let reason = 'unknown'
   let kind: ProbeResult['kind'] = 'network'
   let status: number | undefined
+  let kept: string | undefined
   for (let attempt = 1; attempt <= 2; attempt++) {
     let retryable = false
     try {
       // redirect: manual so a 3xx is judged as-is (status page) and guards are not followed to a login page.
       const res = await fetchFn(probe.url, { method: probe.method ?? 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) })
       const needBody = probe.expect.bodyIncludes !== undefined || probe.expect.json
-      const body = needBody ? await res.text() : null
+      const body = needBody || probe.keepBody ? await res.text() : null
+      // Reading the body costs no extra subrequest. Kept only for the last attempt (overwritten on retry).
+      kept = probe.keepBody && body !== null ? body.slice(0, MAX_BODY_CHARS) : undefined
       const fail = classify(probe.expect, res.status, body)
-      if (fail === null) return { ...base, ok: true, reason: '' }
+      if (fail === null) return { ...base, ok: true, reason: '', ...(kept !== undefined && { body: kept }) }
       reason = fail
       kind = kindOf(fail)
       status = res.status
@@ -78,10 +85,11 @@ export async function runProbe(
       reason = describeError(e)
       kind = reason === 'timeout' ? 'timeout' : 'network'
       status = undefined
+      kept = undefined
       retryable = true
     }
     if (!retryable || attempt === 2 || !canRetry()) break
     await sleep(RETRY_DELAY_MS)
   }
-  return { ...base, ok: false, reason, kind, status }
+  return { ...base, ok: false, reason, kind, status, ...(kept !== undefined && { body: kept }) }
 }

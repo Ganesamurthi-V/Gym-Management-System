@@ -47,7 +47,9 @@ const securityHeaders = [
       // images are limited to the hosts the app actually loads (Supabase storage,
       // Google Maps tiles) instead of any https origin.
       "img-src 'self' blob: data: https://*.supabase.co https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://cdn.razorpay.com https://*.clarity.ms https://c.bing.com",
-      `connect-src 'self' https://api.groq.com https://content-crawdad-120459.upstash.io https://maps.googleapis.com https://maps.gstatic.com https://*.sentry.io https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.clarity.ms https://c.bing.com${posthogHost ? ` ${posthogHost}` : ''}`, 
+      // PostHog: the API host takes events and replay uploads; the asset host serves the remote config
+      // (/array/<token>/config) that tells the SDK replay is on. Without it the SDK never starts recording.
+      `connect-src 'self' https://api.groq.com https://content-crawdad-120459.upstash.io https://maps.googleapis.com https://maps.gstatic.com https://*.sentry.io https://cloudflareinsights.com https://api.razorpay.com https://lumberjack.razorpay.com https://*.clarity.ms https://c.bing.com${posthogHost ? ` ${posthogHost}` : ''}${posthogAssetHost && posthogAssetHost !== posthogHost ? ` ${posthogAssetHost}` : ''}`, 
       "font-src 'self' data: https://fonts.gstatic.com",
       // Razorpay Checkout opens its payment form in an iframe from these hosts
       // (member renew / pay-due pages). Nothing else on the app frames content.

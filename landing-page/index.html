@@ -237,6 +237,67 @@
       color: var(--accent-text);
     }
 
+    /* The register vs GymFlow comparison in the static copy: the same six rows as src/components/Problems.tsx.
+       On a phone each row stacks, with the column name in front of each cell. */
+    #seo-fallback .seo-cmp {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+
+    #seo-fallback .seo-cmp caption {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    #seo-fallback .seo-cmp th,
+    #seo-fallback .seo-cmp td {
+      padding: 10px 12px 10px 0;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    #seo-fallback .seo-cmp td:last-child {
+      font-weight: 600;
+    }
+
+    @media (max-width: 560px) {
+      #seo-fallback .seo-cmp thead {
+        display: none;
+      }
+
+      #seo-fallback .seo-cmp,
+      #seo-fallback .seo-cmp tbody,
+      #seo-fallback .seo-cmp tr,
+      #seo-fallback .seo-cmp th,
+      #seo-fallback .seo-cmp td {
+        display: block;
+      }
+
+      #seo-fallback .seo-cmp tr {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--border-strong);
+      }
+
+      #seo-fallback .seo-cmp th,
+      #seo-fallback .seo-cmp td {
+        padding: 2px 0;
+        border: 0;
+      }
+
+      #seo-fallback .seo-cmp td::before {
+        content: attr(data-label) " ";
+        color: var(--muted-foreground);
+        font-weight: 400;
+      }
+    }
+
     #seo-fallback nav {
       text-align: center;
       font-size: 13px;
@@ -779,6 +840,48 @@
 
       <h2 id="problems">Gym software vs register or Excel sheet</h2>
       <p>Where a register or sheet starts to cost you time, and what GymFlow does about each job.</p>
+      <table class="seo-cmp">
+        <caption>Six gym management tasks, done with a register or Excel sheet and done with GymFlow</caption>
+        <thead>
+          <tr>
+            <th scope="col">Gym management task</th>
+            <th scope="col">Register or Excel</th>
+            <th scope="col">GymFlow Gym Management Software</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Memberships</th>
+            <td data-label="Register or Excel:">Track expiry dates by hand</td>
+            <td data-label="GymFlow:">Active, Expiring, Expired shown for you</td>
+          </tr>
+          <tr>
+            <th scope="row">Fees and dues</th>
+            <td data-label="Register or Excel:">Work out pending fees by hand</td>
+            <td data-label="GymFlow:">Part payments and dues tracked</td>
+          </tr>
+          <tr>
+            <th scope="row">WhatsApp reminders</th>
+            <td data-label="Register or Excel:">Message every member yourself</td>
+            <td data-label="GymFlow:">Renewal and payment reminders sent for you</td>
+          </tr>
+          <tr>
+            <th scope="row">Attendance</th>
+            <td data-label="Register or Excel:">Flip through the register</td>
+            <td data-label="GymFlow:">See who has been away 7+ days</td>
+          </tr>
+          <tr>
+            <th scope="row">Member data</th>
+            <td data-label="Register or Excel:">Clean up spreadsheet rows</td>
+            <td data-label="GymFlow:">Import from Excel with a preview</td>
+          </tr>
+          <tr>
+            <th scope="row">Reports</th>
+            <td data-label="Register or Excel:">Add up totals by hand</td>
+            <td data-label="GymFlow:">Reports ready, with PDF download</td>
+          </tr>
+        </tbody>
+      </table>
       <p><a href="/gym-software-vs-excel">Read the full comparison</a></p>
 
       <h2 id="whatsapp">WhatsApp reminders that send automatically</h2>

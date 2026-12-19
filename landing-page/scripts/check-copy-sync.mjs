@@ -116,6 +116,23 @@ for (const [component, titleId, fallbackId] of HEADINGS) {
   if (flat(block[0]) !== decode(fb[1])) errors.push(`h2 differs for ${component}: rendered "${flat(block[0])}" vs no-JS "${decode(fb[1])}"`)
 }
 
+// The comparison table is written twice: the ROWS in Problems.tsx and the no-JS table in index.html (the only
+// copy crawlers read, since the build no longer prerenders this section). Each row's task, register side and
+// GymFlow side must match, in order. hl('...') highlights are compared as their plain text.
+{
+  const src = read('src/components/Problems.tsx')
+  const plain = (v) => v.trim().replace(/^<>|<\/>$/g, '').replace(/\{hl\((['"])(.*?)\1\)\}/g, '$2').replace(/^(['"])([\s\S]*)\1$/, '$2').replace(/\s+/g, ' ').trim()
+  const rendered = [...src.matchAll(/job:\s*(['"])(.+?)\1,[\s\S]*?before:\s*(['"])(.+?)\3,\s*fix:\s*([\s\S]+?),\s*\n\s*\}/g)]
+    .map((m) => [m[2], m[4], plain(m[5])].join(' | '))
+  const table = html.match(/<table class="seo-cmp">([\s\S]*?)<\/table>/)
+  const fallback = table
+    ? [...table[1].matchAll(/<th scope="row">(.+?)<\/th>\s*<td[^>]*>(.+?)<\/td>\s*<td[^>]*>(.+?)<\/td>/g)].map((m) => [m[1], m[2], m[3]].map(decode).join(' | '))
+    : []
+  if (!rendered.length) errors.push('comparison check: cannot read ROWS in Problems.tsx')
+  else if (!table) errors.push('comparison check: index.html has no <table class="seo-cmp"> under #problems')
+  else if (JSON.stringify(rendered) !== JSON.stringify(fallback)) errors.push(`comparison rows differ between Problems.tsx and the no-JS table in index.html:\n   rendered ${JSON.stringify(rendered)}\n   no-JS    ${JSON.stringify(fallback)}`)
+}
+
 // The hero's H1 is the one headline every crawler should read: the no-JS h1 must be the text Hero.tsx renders.
 {
   const hero = read('src/components/Hero.tsx').match(/<h1[\s\S]*?<\/h1>/)

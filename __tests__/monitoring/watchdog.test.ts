@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import type { NextRequest } from 'next/server'
 import {
-  runWatchdog, simulateCheck, CHECK_NAMES, type WatchdogDeps,
+  runWatchdog, simulateCheck, CHECK_NAMES, DB_CHECK_NAMES, type WatchdogDeps,
   FAILED_24H_THRESHOLD, WEBHOOK_UNPROCESSED_THRESHOLD, QSTASH_BUDGET_WARN,
 } from '@/lib/monitoring/watchdog'
 
@@ -218,6 +218,53 @@ describe('isolation', () => {
     const { d, reportAlert } = deps((t) => (t === 'subscription_requests' ? new Promise<Result>(() => {}) : {}), { timeoutMs: 30 })
     await runWatchdog(d)
     expect(keys(reportAlert)).toContain('watchdog:check_error:sub_requests_waiting')
+  })
+})
+
+describe('database unresponsive', () => {
+  const hang = () => new Promise<Result>(() => {})
+  const checkErrorKeys = (r: Mock) => keys(r).filter((k) => k.startsWith('watchdog:check_error:'))
+
+  it('all database checks timing out raise no per-check alerts and set summary.database', async () => {
+    const { d, reportAlert } = deps(hang, { timeoutMs: 30 })
+    const s = await runWatchdog(d)
+    expect(checkErrorKeys(reportAlert)).toEqual([])
+    expect(s.status).toBe('alerting')
+    expect(s.database).toEqual({
+      unresponsive: true,
+      blind: CHECK_NAMES.filter((n) => DB_CHECK_NAMES.includes(n)),
+      error: 'timeout',
+    })
+    expect(s.database?.blind).toHaveLength(8)
+    for (const n of DB_CHECK_NAMES) expect(s.checks[n]).toEqual({ ok: false, detail: 'db:unresponsive' })
+  })
+  it('a non-database failure is still reported', async () => {
+    const { d, reportAlert } = deps(hang, {
+      timeoutMs: 30, redis: { ping: async () => { throw new Error('x') }, get: async () => null },
+    })
+    const s = await runWatchdog(d)
+    expect(keys(reportAlert)).toContain('redis:down')
+    expect(checkErrorKeys(reportAlert)).toEqual([])
+    expect(s.database?.unresponsive).toBe(true)
+  })
+  it('exactly one database check failing to run alerts as before, without summary.database', async () => {
+    const { d, reportAlert } = deps((t) => (t === 'subscription_requests' ? hang() : {}), { timeoutMs: 30 })
+    const s = await runWatchdog(d)
+    expect(checkErrorKeys(reportAlert)).toEqual(['watchdog:check_error:sub_requests_waiting'])
+    expect(s.database).toBeUndefined()
+    expect(s.checks.sub_requests_waiting.detail).toBe('watchdog:check_error:sub_requests_waiting')
+  })
+  it('two blind database checks do not hide a database check that ran and failed normally', async () => {
+    const { d, reportAlert } = deps((t) => {
+      if (t === 'subscription_requests' || t === 'whatsapp_webhook_logs') return hang()
+      if (t === 'gyms') return { error: null, data: [{ id: 'g1' }], count: 1 }
+      return {}
+    }, { timeoutMs: 30 })
+    // sub_cron_missed and db_slow both read `gyms`; only sub_cron_missed (has `or`) fails normally.
+    const s = await runWatchdog(d)
+    expect(keys(reportAlert)).toContain('sub:cron_missed')
+    expect(checkErrorKeys(reportAlert)).toEqual([])
+    expect(s.database?.blind).toEqual(['sub_requests_waiting', 'webhook_unprocessed'])
   })
 })
 

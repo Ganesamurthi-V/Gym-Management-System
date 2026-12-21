@@ -28,6 +28,7 @@ Self-contained: nothing in the main app imports it. Edit URLs and thresholds in 
 | api-health | https://app.thegymflow.in/api/health | 200, body contains `"status":"healthy"` | critical |
 | api-health-deep | /api/health/deep + `x-health-secret` | 200 (503 = unhealthy) | critical |
 | api-watchdog | /api/health/watchdog + `x-health-secret` | 200 and JSON (the app sends its own alerts; the Worker only checks the call works) | critical |
+| supabase (synthetic) | derived from the deep and watchdog response bodies | down when `supabase_db`/`supabase_auth` is not ok, or the watchdog reports `database.unresponsive`. One alert replaces `api-health-deep` for a Supabase stall (18 Dec 2026). Skipped when neither body is readable | critical |
 | guard-members, guard-payments, guard-expiring | /api/members, POST /api/dues/collect, /api/dashboard/expiring (no cookie) | exactly 401 (200 or 500 is a failure) | critical |
 | graph-proxy | https://graph.thegymflow.in/api/health | 200 | warning |
 | status-page | https://status.thegymflow.in | any 2xx or 3xx | warning |

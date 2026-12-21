@@ -20,6 +20,8 @@ export interface ProbeConfig {
   healthSecret?: boolean
   /** HTTP method, default GET. Only for POST-only routes, which answer 405 to a GET before reaching the guard. */
   method?: 'GET' | 'POST'
+  /** Keep the (capped) response body on the result; the Supabase signal is derived from it (see supabase.ts). */
+  keepBody?: boolean
   expect: Expect
 }
 
@@ -31,9 +33,9 @@ export const PROBES: ProbeConfig[] = [
   { name: 'www-sitemap', url: `${WWW}/sitemap.xml`, critical: false, expect: { status: 200 } },
   { name: 'app-login-page', url: `${APP}/auth/login`, critical: true, expect: { status: 200 } },
   { name: 'api-health', url: `${APP}/api/health`, critical: true, expect: { status: 200, bodyIncludes: '"status":"healthy"' } },
-  { name: 'api-health-deep', url: `${APP}/api/health/deep`, critical: true, healthSecret: true, expect: { status: 200 } },
+  { name: 'api-health-deep', url: `${APP}/api/health/deep`, critical: true, healthSecret: true, keepBody: true, expect: { status: 200 } },
   // The app raises its own Telegram alerts from the watchdog; the Worker only needs the call itself to work.
-  { name: 'api-watchdog', url: `${APP}/api/health/watchdog`, critical: true, healthSecret: true, expect: { status: 200, json: true } },
+  { name: 'api-watchdog', url: `${APP}/api/health/watchdog`, critical: true, healthSecret: true, keepBody: true, expect: { status: 200, json: true } },
   // Auth guards: without a cookie these must answer 401 (200 = guard open, 500 = broken).
   { name: 'guard-members', url: `${APP}/api/members`, critical: true, expect: { status: 401 } },
   // /api/payments was removed from the app; dues/collect is the payment-recording route (POST only).

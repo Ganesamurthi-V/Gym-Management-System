@@ -23,6 +23,15 @@ export function maskIndianMobile(e164: string): string {
   return `+91 ${n.slice(0, 2)}${'X'.repeat(6)}${n.slice(-2)}`
 }
 
+/**
+ * Whether the "mobile number first" gate lets this user create a gym. Google sign-ins skip it
+ * (the number is not asked for them); like the gate itself this reads editable user_metadata,
+ * so it is a "we asked" rule, not a security boundary.
+ */
+export function ownerPhoneGateSatisfied(user: { user_metadata?: Record<string, unknown> | null }): boolean {
+  return user.user_metadata?.auth_provider === 'google' || ownerMobileFromUser(user) !== null
+}
+
 /** The owner's saved mobile (E.164) from signup / phone-save metadata, or null when absent or invalid. */
 export function ownerMobileFromUser(user: { user_metadata?: Record<string, unknown> | null }): string | null {
   return normalizeIndianMobile(String(user.user_metadata?.mobile_number ?? ''))

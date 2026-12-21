@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, Download, Dumbbell, IndianRupee, MessageCircle, Users } from 'lucide-react'
-import { differenceInCalendarDays, format, parseISO } from 'date-fns'
+import { differenceInCalendarDays, parseISO } from 'date-fns'
 import { buildCustomWhatsAppLink, cn, formatDate } from '@/lib/utils'
 import { tourAttr } from '@/lib/tours/anchors'
 import type { ReportData } from './report-data'
@@ -192,34 +192,9 @@ export function ReportsClient({ data, gymName, today, initialTopic = 'members' }
     setExporting(true)
     setExportFailed(false)
     try {
-      const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
-      const doc = new JsPDF()
-      // jsPDF's built-in fonts have no ₹ glyph, so the PDF writes "Rs."
-      const rs = (amount: number) => `Rs. ${Math.round(amount).toLocaleString('en-IN')}`
-      doc.setFont('helvetica', 'normal')
-      doc.setFontSize(20)
-      doc.text(`${gymName} - Report`, 14, 20)
-      doc.setFontSize(11)
-      const lines = [
-        `Generated: ${format(new Date(), 'dd MMMM yyyy, h:mm a')}`,
-        `Members: ${members.active} active of ${members.total}`,
-        `Collected in ${thisMonth.label} so far: ${rs(thisMonth.total)}    ${lastMonth.label}: ${rs(lastMonth.total)}`,
-        `Pending dues: ${rs(dues.total)} from ${dues.count} ${plural(dues.count, 'member')}`,
-        `Plans ending within 7 days: ${members.expiring7}    within 30 days: ${members.expiring30}`,
-        `Ended in the last 30 days and not renewed: ${lapsed.count}`,
-        `Check-ins today: ${attendance.today}`,
-      ]
-      lines.forEach((line, i) => doc.text(line, 14, 30 + i * 7))
-      if (dues.top.length > 0) {
-        const startY = 30 + lines.length * 7 + 6
-        doc.text(dues.count > dues.top.length ? `Largest dues (${dues.top.length} of ${dues.count})` : 'Pending dues', 14, startY)
-        autoTable(doc, {
-          startY: startY + 4,
-          head: [['#', 'Name', 'Phone', 'Pending amount']],
-          body: dues.top.map((member, i) => [i + 1, member.name, member.phone, rs(member.amount)]),
-        })
-      }
-      doc.save(`gymflow-report-${today}.pdf`)
+      // Built in its own module so jsPDF stays out of the page bundle until the button is pressed.
+      const { downloadReportPdf } = await import('./reportPdf')
+      await downloadReportPdf(data, gymName, today)
     } catch {
       // The PDF libraries are fetched on demand, so a dropped connection lands here.
       setExportFailed(true)

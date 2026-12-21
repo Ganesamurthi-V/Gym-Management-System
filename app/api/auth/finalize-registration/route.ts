@@ -3,7 +3,7 @@ import { logger } from '@/lib/logger'
 import { reportAlertInBackground } from '@/lib/monitoring/alert'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { ownerMobileFromUser } from '@/lib/auth/phone'
+import { ownerPhoneGateSatisfied } from '@/lib/auth/phone'
 import {
   hasLegacyOwnerSignupMetadata,
   hasMemberIdentityMarker,
@@ -130,7 +130,7 @@ export async function POST(_req: NextRequest) {
     // A gym is created only for an owner who has saved a mobile number (/api/auth/phone/save or
     // signup). Checked after the existing-gym branch so current owners are untouched. user_metadata
     // is user-editable, so this is a "we asked" check, not a security boundary.
-    if (!ownerMobileFromUser(user)) {
+    if (!ownerPhoneGateSatisfied(user)) {
       return NextResponse.json(
         { success: false, error: { code: 'PHONE_REQUIRED', message: 'Add your mobile number to continue.' } },
         { status: 403 },

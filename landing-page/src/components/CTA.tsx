@@ -2,9 +2,9 @@ import { Check } from 'lucide-react';
 import { SUPPORT_PROMISE } from '../data/support';
 import '../styles/close.css';
 
-const APP_URL = 'https://app.thegymflow.in';
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
-const TRUST_CHIPS = ['14-day free trial', 'No credit card', 'Cancel anytime'] as const;
+const TRUST_CHIPS = ['14-day free trial', 'No credit card', 'No auto-renewal'] as const;
 
 /**
  * Closing call to action: the one Royal Blue band, left aligned on the page's wrap, the main action in the
@@ -19,7 +19,7 @@ export function CTA() {
         </h2>
         <p className="lead mx-auto mt-6 max-w-[48ch]">{SUPPORT_PROMISE}</p>
         <div className="mt-10 flex flex-col justify-center gap-3 sm:flex-row">
-          <a href={APP_URL} className="btn btn-primary">
+          <a href={SIGNUP_URL} className="btn btn-primary">
             Start free trial
           </a>
           <a href="/pricing" className="btn btn-outline">

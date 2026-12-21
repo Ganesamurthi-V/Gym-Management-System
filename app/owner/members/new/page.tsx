@@ -13,6 +13,8 @@ import UPIPaymentModal from '@/components/upi/UPIPaymentModal'
 import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 import { MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
+import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
+import { hasUnsavedMemberInput, UNSAVED_MEMBER_MESSAGE } from '@/lib/owner/leave-guard'
 
 type Step = 'personal' | 'membership' | 'preview'
 
@@ -85,6 +87,11 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
     pending_amount: '',
     payment_mode: 'cash' as PaymentMode,
   })
+
+  // A new owner opened this form several times and left through the sidebar without saving (PostHog, Dec 2026).
+  // Losing typed details to a stray tap is easy on a phone, so ask first.
+  // Off while saving, so the redirect to the members list after a successful save is never interrupted.
+  useUnsavedChangesWarning(!loading && (step !== 'personal' || hasUnsavedMemberInput(form)), UNSAVED_MEMBER_MESSAGE)
 
   useEffect(() => {
     async function fetchInitialData() {

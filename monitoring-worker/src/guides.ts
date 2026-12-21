@@ -2,7 +2,7 @@
 // Rule: only mention places and settings that really exist (AWS Console, GitHub Actions, Cloudflare dashboard, Better Stack,
 // Supabase status, `npx wrangler ...`). Keep every step to one short line, written for a phone screen.
 
-export type FailureKind = 'status' | 'timeout' | 'network' | 'keyword' | 'canary' | 'config'
+export type FailureKind = 'status' | 'timeout' | 'network' | 'keyword' | 'canary' | 'config' | 'supabase'
 
 export interface Failure {
   kind: FailureKind
@@ -156,6 +156,23 @@ const GUIDES: Record<string, Entry> = {
         fix: ['If the secret is missing, run `npx sst secret set HEALTH_CHECK_SECRET <value> --stage production` (same value as the Worker), then run aws-deploy.', 'Otherwise wait for the failing service to recover, or roll back.'],
       },
     },
+  },
+  // Synthetic probe built in supabase.ts from the deep and watchdog bodies (18 Dec 2026: one Supabase stall raised 7 alerts).
+  supabase: {
+    label: 'Supabase (database and login)',
+    happening: 'Supabase, which holds the database and logins, stopped answering. The GymFlow app itself is running.',
+    failing: 'Pages that need data or login are slow or fail while this lasts. The watchdog\'s business checks (WhatsApp queue, subscriptions, webhooks) are paused until Supabase answers, not broken.',
+    check: [
+      'Open status.supabase.com: is there an incident in ap-south-1 (Mumbai)?',
+      'Supabase dashboard > Logs > API (edge) logs around the alert time: a slow origin_time means Supabase itself was slow.',
+      'AWS CloudWatch (ap-south-1) > the gymflow-production Web server Lambda logs.',
+    ],
+    fix: [
+      'Short stalls clear on their own; a RECOVERED message follows when Supabase answers again.',
+      'If it lasts over 15 min or keeps coming back, open a Supabase support ticket with the alert times (IST and UTC).',
+      'After recovery, run the watchdog again (GET /api/health/watchdog with the x-health-secret header) and check it is all ok.',
+    ],
+    variants: {},
   },
   'api-watchdog': {
     label: 'App watchdog',

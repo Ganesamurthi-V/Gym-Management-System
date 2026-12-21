@@ -8,6 +8,8 @@ import '../styles/home.css';
 import SpecularButton from './SpecularButton';
 
 const APP_URL = 'https://app.thegymflow.in';
+// New owners land on the sign-up form, not the sign-in page.
+const SIGNUP_URL = 'https://app.thegymflow.in/auth/create-account';
 
 /* A short flat list, used by the desktop bar
    and the mobile sheet alike. The old Product and Resources dropdowns repeated the same
@@ -139,7 +141,7 @@ export function Navbar() {
               </a>
             </span>
             <span className="hidden sm:block">
-              <SpecularButton href={APP_URL} radius={8} tint="var(--accent)" textColor="#ffffff" baseColor="#93c5fd">
+              <SpecularButton href={SIGNUP_URL} radius={8} tint="var(--accent)" textColor="#ffffff" baseColor="#93c5fd">
                 Start free trial
               </SpecularButton>
             </span>
@@ -180,7 +182,7 @@ export function Navbar() {
             ))}
           </ul>
           <div className="mt-8 flex flex-col gap-4">
-            <a href={APP_URL} className="btn btn-primary btn-lg w-full">
+            <a href={SIGNUP_URL} className="btn btn-primary btn-lg w-full">
               Start free trial
             </a>
             <a href={APP_URL} className="btn btn-outline btn-lg w-full">

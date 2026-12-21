@@ -2,8 +2,9 @@
 
 import { useState, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { sanitizeRow } from '@/lib/export/sanitizeCell'
-import { CreditCard, Banknote, Smartphone, Search, Download, AlertCircle, Check } from 'lucide-react'
+import { CreditCard, Banknote, Smartphone, Search, Download, AlertCircle, Check, Receipt } from 'lucide-react'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { isImportedMembership } from '@/lib/payments/import-membership'
 import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, parseISO, isWithinInterval } from 'date-fns'
@@ -11,6 +12,7 @@ import { getAllTimePayments } from './actions'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
 import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { useMemberCapped } from '@/components/layout/MemberCap'
 
 interface Payment {
   id: string
@@ -133,6 +135,62 @@ function buildTransactions(mList: Payment[], sList: ProductSale[], dList: DuePay
 
 const PAGE_SIZE = 20
 
+const TAB_EMPTY_LABEL = { membership: 'membership payments', inventory: 'inventory sales', due: 'due collections' } as const
+
+/**
+ * What an empty list says. A new owner on a gym with no payments tapped the period and mode filters about 20 times
+ * on a bare "No transactions found" (PostHog, Dec 2026), so the empty list now says why it is empty and what to do:
+ * - none: the gym has no payments at all yet, so explain where payments come from.
+ * - filtered: payments exist but the filters hide them, so offer to clear the filters.
+ * - tab: nothing is filtered, this tab is just empty.
+ */
+function PaymentsEmptyState({ kind, tab, hasImported, onClearFilters }: {
+  kind: 'none' | 'filtered' | 'tab'
+  tab: 'membership' | 'inventory' | 'due'
+  hasImported: boolean
+  onClearFilters: () => void
+}) {
+  const capped = useMemberCapped()
+
+  if (kind === 'tab') {
+    return <p className="text-sm text-slate-400">No {TAB_EMPTY_LABEL[tab]} yet</p>
+  }
+
+  if (kind === 'filtered') {
+    return (
+      <div className="flex flex-col items-center gap-2">
+        <p className="text-sm font-semibold text-slate-700">No payments match these filters</p>
+        <p className="text-xs text-slate-400">Try another date range or payment mode.</p>
+        <button onClick={onClearFilters}
+          className="mt-1 px-4 py-2 rounded-lg text-sm font-semibold bg-surface border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors">
+          Show all payments
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col items-center gap-2 max-w-sm mx-auto">
+      <div className="w-10 h-10 rounded-full bg-brand-50 flex items-center justify-center">
+        <Receipt className="w-5 h-5 text-brand-500" />
+      </div>
+      <p className="text-sm font-semibold text-slate-700">No payments yet</p>
+      <p className="text-xs text-slate-500 leading-relaxed">
+        A payment shows up here when you add a member with a plan, renew a membership, collect a due or sell a product.
+      </p>
+      {hasImported && (
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Members you imported from a file show up here when they renew, since their current plan was paid before GymFlow.
+        </p>
+      )}
+      <Link href={capped ? '/owner/members' : '/owner/members/new'}
+        className="mt-1 px-4 py-2 rounded-lg text-sm font-semibold bg-brand-500 text-white hover:bg-brand-600 transition-colors">
+        {capped ? 'Go to members' : 'Add a member'}
+      </Link>
+    </div>
+  )
+}
+
 export function PaymentsClient({ payments, productSales = [], duePayments = [], pendingMembers, gymId }: Props) {
   const [period, setPeriod]   = useState<Period>('month')
   const [modeFilter, setMode] = useState<ModeFilter>('all')
@@ -244,6 +302,21 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   const page = Math.min(pageState.key === pageKey ? pageState.page : 0, pageCount - 1)
   const displayTransactions = allDisplayTransactions.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
   const goToPage = (next: number) => setPageState({ key: pageKey, page: next })
+
+  const filtersNarrow = period !== 'all' || modeFilter !== 'all' || search !== '' || idSearch !== ''
+  const emptyKind: 'none' | 'filtered' | 'tab' = allTransactions.length === 0 ? 'none' : filtersNarrow ? 'filtered' : 'tab'
+  const hasImported = useMemo(() => activePayments.some(isImportedMembership), [activePayments])
+  function clearFilters() {
+    setMode('all')
+    setSearch('')
+    setIdSearch('')
+    setCustomFrom('')
+    setCustomTo('')
+    void handlePeriodChange('all')
+  }
+  const emptyState = (
+    <PaymentsEmptyState kind={emptyKind} tab={activeTab} hasImported={hasImported} onClearFilters={clearFilters} />
+  )
 
   const modeConfig = {
     cash: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', icon: <Banknote className="w-4 h-4 text-emerald-600" /> },
@@ -582,7 +655,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
       {/* Mobile cards */}
       <div className="md:hidden space-y-2">
         {displayTransactions.length === 0 ? (
-          <div className="card p-10 text-center text-slate-400 text-sm">No transactions found</div>
+          <div className="card p-10 text-center">{emptyState}</div>
         ) : displayTransactions.map(payment => {
           const mode = payment.mode as 'cash' | 'upi' | 'card'
           const { bg, text, border, icon } = modeConfig[mode]
@@ -634,7 +707,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
           </thead>
           <tbody className="divide-y divide-slate-50">
             {displayTransactions.length === 0 ? (
-              <tr><td colSpan={activeTab === 'membership' ? 6 : 5} className="px-5 py-12 text-center text-slate-400">No transactions found</td></tr>
+              <tr><td colSpan={activeTab === 'membership' ? 6 : 5} className="px-5 py-12 text-center">{emptyState}</td></tr>
             ) : displayTransactions.map(payment => {
               const mode = payment.mode as 'cash' | 'upi' | 'card'
               const { bg, text, border, icon } = modeConfig[mode]

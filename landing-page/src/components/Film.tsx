@@ -15,7 +15,7 @@ export function Film() {
             See GymFlow in one minute
           </h2>
         }
-        lead="How gyms are run today, then the GymFlow owner console and the member app."
+        lead="How a gym loses a member without noticing, and how GymFlow brings them back."
       />
       <HeroVideo />
       <AskAI />

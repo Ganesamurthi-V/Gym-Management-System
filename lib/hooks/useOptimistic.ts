@@ -6,6 +6,7 @@ import toast from 'react-hot-toast'
 import { useRefresh } from '@/lib/hooks/useRefresh'
 import { applyPatches, dropPatch, isKeyPending, settlePatch, type Patch } from '@/lib/optimistic/core'
 import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
+import { refreshRunning, refreshesDone } from '@/lib/net/resilientRefresh'
 
 export type OptimisticChange<T, R> = {
   /** One change at a time per key; a second tap while the first is saving is ignored. */
@@ -181,7 +182,11 @@ function useMutate<T>(store: Store) {
     let result: R
     try {
       result = await (change.serverAction
-        ? Promise.race([change.commit(), new Promise<never>((_, reject) => setTimeout(() => {
+        ? Promise.race([refreshRunning() ? refreshesDone().then(() => {
+            // Already undone on screen, so it must not be sent any more.
+            if (!open) throw new TypeError('Server action given up')
+            return change.commit()
+          }) : change.commit(), new Promise<never>((_, reject) => setTimeout(() => {
             if (open) reject(new TypeError('Server action never settled'))
           }, ACTION_TIMEOUT_MS))])
         : change.commit())

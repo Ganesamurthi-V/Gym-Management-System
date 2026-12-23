@@ -4,6 +4,7 @@
 
 import * as Sentry from "@sentry/nextjs";
 import posthog from "posthog-js";
+import { resilientRefresh } from "@/lib/net/resilientRefresh";
 
 const isProd = process.env.NODE_ENV === 'production';
 const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim();
@@ -76,5 +77,8 @@ Sentry.init({
     return event;
   },
 });
+
+// Last, so it wraps the fetch that Sentry and PostHog have already patched.
+window.fetch = resilientRefresh(window.fetch.bind(window));
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

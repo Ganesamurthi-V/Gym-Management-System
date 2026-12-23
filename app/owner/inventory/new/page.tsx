@@ -1,10 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Package, Plus, Trash2 } from 'lucide-react'
-import { api, GymFlowAPIError } from '@/lib/api/client'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { postOnce } from '@/lib/api/idempotency-client'
 
 interface VariantForm {
   variantName: string
@@ -20,6 +21,7 @@ export default function NewInventoryPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
 
   // Shared Product State
   const [productDetails, setProductDetails] = useState({
@@ -90,7 +92,7 @@ export default function NewInventoryPage() {
         low_stock_threshold: v.lowStockThreshold ? parseInt(v.lowStockThreshold, 10) : null
       }))
 
-      await api.post('/api/inventory', { variants: variantsToInsert })
+      await postOnce(idemSlot, '/api/inventory', { variants: variantsToInsert })
 
       router.push('/owner/inventory')
       router.refresh()

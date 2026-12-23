@@ -42,11 +42,16 @@ const savedIds = new Set<string>()
 const savedListeners = new Set<() => void>()
 const inFlight = new Map<string, Promise<boolean>>()
 
-function set(next: OutboxEntry[]) {
+/** `removed`: the client_id being dropped on purpose (saved or discarded). */
+function set(next: OutboxEntry[], removed?: string) {
   entries = next
   try {
-    if (next.length === 0) localStorage.removeItem(PREFIX + owner)
-    else localStorage.setItem(PREFIX + owner, JSON.stringify(next.map((e) => e.payload)))
+    // Another open tab of the app may have stored workouts this one never saw: keep them.
+    const others = (JSON.parse(localStorage.getItem(PREFIX + owner) ?? '[]') as WorkoutPayload[])
+      .filter((p) => p.client_id !== removed && !next.some((e) => e.payload.client_id === p.client_id))
+    const all = [...others, ...next.map((e) => e.payload)]
+    if (all.length === 0) localStorage.removeItem(PREFIX + owner)
+    else localStorage.setItem(PREFIX + owner, JSON.stringify(all))
   } catch { /* storage blocked: the entry lives as long as the app stays open */ }
   listeners.forEach((l) => l())
 }
@@ -80,10 +85,11 @@ export function saveWorkout(payload: WorkoutPayload): Promise<boolean> {
 
   const sentFor = owner
   const request = api
-    .post('/api/member/workout-sessions', payload)
+    // The server refuses this if someone else has signed in since (a tab left open on a shared phone).
+    .post('/api/member/workout-sessions', payload, sentFor ? { 'X-Workout-Owner': sentFor } : undefined)
     .then(() => {
       savedIds.add(id)
-      if (sentFor === owner) set(entries.filter((e) => e.payload.client_id !== id))
+      if (sentFor === owner) set(entries.filter((e) => e.payload.client_id !== id), id)
       posthog.capture('workout_session_saved', {
         duration_seconds: payload.duration_seconds,
         exercise_count: payload.exercises.length,
@@ -103,7 +109,7 @@ export function saveWorkout(payload: WorkoutPayload): Promise<boolean> {
 }
 
 export function discardWorkout(clientId: string): void {
-  set(entries.filter((e) => e.payload.client_id !== clientId))
+  set(entries.filter((e) => e.payload.client_id !== clientId), clientId)
 }
 
 export const isWorkoutSaved = (clientId: string): boolean => savedIds.has(clientId)

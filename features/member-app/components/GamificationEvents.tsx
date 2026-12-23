@@ -60,7 +60,7 @@ export default function GamificationEvents() {
   const [today, setToday] = useState<string | null>(null)
   useEffect(() => setToday(istToday()), [])
 
-  const [editing, setEditing] = useState<{ event?: OwnerEvent; draft?: EventForm; error?: string } | null>(null)
+  const [editing, setEditing] = useState<{ event?: OwnerEvent; draft?: EventForm; error?: string; newId?: string } | null>(null)
   const [viewing, setViewing] = useState<OwnerEvent | null>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -71,6 +71,8 @@ export default function GamificationEvents() {
   }, [])
 
   function saveEvent(target: OwnerEvent | undefined, { form, data, changes }: EventSubmission) {
+    // Kept with the draft, so trying again after a lost reply cannot create the event twice.
+    const newId = editing?.newId ?? crypto.randomUUID()
     setEditing(null)
     const id = target?.id ?? tempId()
     const now = new Date().toISOString()
@@ -86,16 +88,16 @@ export default function GamificationEvents() {
     let stored: (d: EventsData) => EventsData = d => d
     void mutate({
       key: `event:${id}`,
-      apply: d => (target ? patchEvent(d, id, { ...changes, saving: true }) : upsertEvent(d, row)),
+      apply: d => (target ? patchEvent(d, id, { ...changes, saving: true }) : upsertEvent(removeEvent(d, newId), row)),
       commit: async () => {
         const res = target
           ? await api.patch<{ data: { event: GymEvent; newCompletions: number } }>(`/api/gamification/events/${id}`, changes)
-          : await api.post<{ data: { event: GymEvent; newCompletions: number } }>('/api/gamification/events', data)
+          : await api.post<{ data: { event: GymEvent; newCompletions: number } }>('/api/gamification/events', { ...data, newId })
         const { event, newCompletions } = res.data
         stored = d =>
           target
             ? patchEvent(d, id, { ...event, saving: false })
-            : upsertEvent(removeEvent(d, id), {
+            : upsertEvent(removeEvent(removeEvent(d, id), newId), {
                 ...event,
                 completionCount: newCompletions,
                 pendingRewardCount: event.rewardText ? newCompletions : 0,
@@ -114,7 +116,7 @@ export default function GamificationEvents() {
         void whenReachable(err).then(reload)
         // Do not put the form on top of something else the owner has opened since.
         if (!alive.current || document.querySelector('[role="dialog"]')) return false
-        setEditing({ event: target, draft: form, error: friendlyError(err) })
+        setEditing({ event: target, draft: form, error: friendlyError(err), newId })
         return true
       },
     })

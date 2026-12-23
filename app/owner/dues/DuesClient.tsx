@@ -69,12 +69,20 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
   }
 
   function handleCollect(member: DueMember) {
-    const plan = planCollection(member.pending_amount, parseInt(payAmount))
+    const entered = Number(payAmount)
+    // Say why nothing happened; and never round 99.5 down to 99 without telling the owner.
+    if (!Number.isInteger(entered) || entered <= 0) {
+      setFormError('Enter a whole amount in rupees, 1 or more.')
+      return
+    }
+    const plan = planCollection(member.pending_amount, entered)
     if (!plan || isPending(member.id)) return
     const enteredAmount = payAmount
     const mode = payMode
     const payload = { member_id: member.id, amount: plan.collect, payment_mode: mode }
-    const claim = claimMoneyKey(idemSlots, member.id, payload, plan.newPending)
+    // Keyed on what was typed, not the capped amount sent: if the first try was saved and only its response was
+    // lost, the refreshed balance can lower the cap, and a new key would record the same cash twice.
+    const claim = claimMoneyKey(idemSlots, member.id, { ...payload, amount: entered }, plan.newPending)
 
     setPaying(null)
     setPayAmount('')
@@ -122,7 +130,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
   return (
     <div className="space-y-4 md:space-y-5 w-full">
       {/* Header */}
-      <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-3">
+      <div className="flex flex-col xs:flex-row xs:flex-wrap xs:items-center justify-between gap-3">
         <div className="flex items-center justify-between w-full xs:w-auto">
           <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-slate-900">Fee Dues</h1>
           <div className="card px-3 xs:px-4 py-2 xs:py-2.5 flex items-center gap-2 xs:hidden">
@@ -135,14 +143,14 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 xs:gap-3 w-full xs:w-auto">
+        <div className="flex items-center gap-2 xs:gap-3 w-full sm:w-auto">
           <input
             type="search"
             placeholder="Search name or phone..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             {...tourAttr('duesSearch')}
-            className="input-field w-full xs:w-52 sm:w-64"
+            className="input-field w-full xs:flex-1 xs:min-w-0 sm:flex-none sm:w-64"
           />
           <div {...tourAttr('duesTotal')} className="card px-3 xs:px-4 py-2 xs:py-2.5 hidden xs:flex items-center gap-2 flex-shrink-0">
             <AlertCircle className="w-4 h-4 text-red-500" />

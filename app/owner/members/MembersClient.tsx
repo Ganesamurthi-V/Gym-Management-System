@@ -16,6 +16,7 @@ import { tourAttr } from '@/lib/tours/anchors'
 import { LockedAddMember, useMemberCapped } from '@/components/layout/MemberCap'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { api, GymFlowAPIError } from '@/lib/api/client'
+import { ActionError } from '@/lib/optimistic/errors'
 import { appendRows, MEMBERS_SCOPE, patchMembers, plainError, type MembersData } from '@/lib/optimistic/members'
 
 interface Props {
@@ -301,7 +302,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     const tid = toast.loading("Generating Excel in the cloud...")
     try {
       const res = await exportMembersToExcelAction(gymId, exportStatus, exportFrom, exportTo)
-      if (!res.success) throw new Error(res.error || "Export failed")
+      if (!res.success) throw new ActionError(res.error || 'Could not export members')
       
       const binaryString = window.atob(res.fileBase64!)
       const bytes = new Uint8Array(binaryString.length)
@@ -323,8 +324,8 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       toast.success(`Exported ${res.count} members successfully!`, { id: tid })
       setShowExportModal(false)
     } catch (err: any) {
-      // A dropped connection throws a TypeError; anything else carries the server's own message.
-      toast.error(err instanceof TypeError ? plainError(err) : err.message, { id: tid })
+      // Only our own messages: Next.js has its own English for a failed server action.
+      toast.error(plainError(err, 'Could not export members. Please try again.'), { id: tid })
     } finally {
       setExporting(false)
     }

@@ -10,7 +10,7 @@ import { format } from 'date-fns'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import UPIPaymentModal from '@/components/upi/UPIPaymentModal'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 import { MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
 import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
@@ -68,6 +68,9 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   const memberSlot = useRef<{ fingerprint: string; key: string } | null>(null)
   const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
   const [error, setError] = useState('')
+  // On a phone the message sits above the tapped button, off screen.
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error])
   // Set once the member exists but their membership does not yet: a retry only redoes the membership.
   const [created, setCreated] = useState<{ id: string; number: number } | null>(null)
   const savingRef = useRef(false)
@@ -329,7 +332,7 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
         body: JSON.stringify(payload),
       })
-      idemSlot.current = null
+      if (outcomeKnown(membershipRes.status)) idemSlot.current = null
       const membershipJson = await membershipRes.json()
       // 409 DUPLICATE_REQUEST: already saved, carry on as success.
       if (!membershipRes.ok && membershipJson.error?.code !== 'DUPLICATE_REQUEST') {
@@ -434,7 +437,7 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
         </div>
 
         {error && (
-          <div role="alert" className="mb-4 p-3.5 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">{error}</div>
+          <div ref={errorRef} role="alert" className="mb-4 p-3.5 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">{error}</div>
         )}
 
         <div className="card overflow-hidden mb-4">
@@ -567,7 +570,7 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
 
       <div className="card p-6 md:p-8">
         {error && (
-          <div role="alert" className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
+          <div ref={errorRef} role="alert" className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
         )}
 
         {/* ── Step 1: Personal Details ── */}

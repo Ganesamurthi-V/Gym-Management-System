@@ -5,6 +5,7 @@ import posthog from 'posthog-js'
 import { Star, X, Send, Loader2, MessageSquareHeart } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, GymFlowAPIError } from '@/lib/api/client'
+import { postOnce, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { isTourActive } from '@/lib/tours/tour-state'
 import { cn } from '@/lib/utils'
 
@@ -43,6 +44,7 @@ export default function FeedbackPrompt() {
   const [comment, setComment] = useState('')
   const [sending, setSending] = useState(false)
   const asked = useRef(false)
+  const sendKey: IdempotencySlot = useRef(null)
 
   // Ask once per page load, after the delay.
   useEffect(() => {
@@ -72,7 +74,7 @@ export default function FeedbackPrompt() {
     if (rating < 1 || sending) return
     setSending(true)
     try {
-      await api.post('/api/support/ticket', {
+      await postOnce(sendKey, '/api/support/ticket', {
         type: 'feedback',
         rating,
         message: comment.trim(),

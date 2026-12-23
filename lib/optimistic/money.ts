@@ -3,7 +3,7 @@
  * All amounts are whole rupees.
  */
 import { GymFlowAPIError } from '@/lib/api/client'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
 import { patchById, removeById, upsertBy } from '@/lib/optimistic/core'
 import type { OwnerRenewalRequest } from '@/types/renewal'
 
@@ -39,7 +39,7 @@ export function claimMoneyKey(slots: MoneySlots, memberId: string, payload: unkn
   return {
     key,
     newPending: slot.newPending,
-    /** Call once a response has arrived: the next payment is a new one. */
+    /** Call once the outcome is known: the next payment is a new one. */
     release: () => { if (slot.current?.key === key) slot.current = null },
   }
 }
@@ -51,7 +51,7 @@ export async function postMoney<T>(url: string, payload: unknown, key: string, o
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': key },
     body: JSON.stringify(payload),
   })
-  onResponse()
+  if (outcomeKnown(res.status)) onResponse()
   // Clones the body, so it must run before res.json().
   if (await isDuplicateResponse(res)) return { duplicate: true as const, data: null }
   const body = await res.json().catch(() => null)

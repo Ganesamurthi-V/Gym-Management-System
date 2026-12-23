@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import toast from 'react-hot-toast'
 import { CheckCircle2, XCircle, Loader2, Sun, Moon, Undo2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatMemberId } from '@/types'
@@ -115,6 +116,12 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
   // client-only mount guard so the server render and first client render agree.
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
+  // A save that fails after the kiosk was left has no card to appear on, so it is toasted instead.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
 
   const displayDate = format(new Date(today), 'EEEE, dd MMM yyyy')
 
@@ -172,9 +179,14 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
       apply: p => (undo.action === 'check_in' ? removePresent(p, undo.attendanceId) : p),
       commit: () => api.post('/api/attendance/undo', { attendance_id: undo.attendanceId, action: undo.action }),
       onRollback: err => {
+        // A 5xx message is the database's own wording, not something to show at the desk.
         const reason = err instanceof GymFlowAPIError && err.status > 0 && err.code !== 'UNKNOWN'
-          ? err.message
+          ? (err.status < 500 ? err.message : 'Please try again.')
           : 'Check the connection and try again.'
+        if (!alive.current) {
+          toast.error(`Could not undo the entry for ${card.memberInfo?.memberId}. ${reason}`)
+          return true
+        }
         changeEntries(list => [{ ...entry, card: { ...card, error: `Could not undo that entry. ${reason}` } }, ...list])
         return true
       },
@@ -186,7 +198,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
   function check(number: number, session: Session) {
     const key = `${session}:${number}`
     const label = formatMemberId(number)
-    if (isRepeat(entriesRef.current, key)) {
+    if (isRepeat(entriesRef.current, key, card => card.type === 'error')) {
       setNotice(`${label} is already being checked.`)
       return
     }
@@ -223,10 +235,13 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
             err.status === 404 ? `Member ID ${label} not found. Please try again.`
             : err.status >= 500 ? `${label} was not saved. Please try again.`
             : `${label} was not saved. ${err.message}`
-          show({ type: 'error', text })
-        } else {
+          if (alive.current) show({ type: 'error', text })
+          else toast.error(text)
+        } else if (alive.current) {
           setUnconfirmed(list => [...list.filter(u => u.number !== number || u.session !== session), { number, session }])
           show({ type: 'error', text: `No connection. ${label} may not be saved.` })
+        } else {
+          toast.error(`No connection. ${label} may not be saved.`)
         }
         return true
       },
@@ -240,7 +255,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
     const numId = parseInt(memberId.trim(), 10)
     setMemberId('')
     inputRef.current?.focus()
-    if (isNaN(numId)) {
+    if (isNaN(numId) || numId < 1) {
       const id = ++nextId.current
       changeEntries(list => [...list, { id, key: `invalid:${id}`, label: '', card: { type: 'error', text: 'Please enter a valid numeric Member ID.' } }])
       return
@@ -285,7 +300,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
 
       <div className="w-full max-w-5xl flex flex-col items-center z-10">
         
-        <div className="text-center mb-8 xs:mb-10 md:mb-12">
+        <div className="text-center mb-8 xs:mb-10 md:mb-12 pt-14 lg:pt-0">
           <h1 className="text-2xl xs:text-3xl sm:text-4xl md:text-5xl font-black text-slate-900 tracking-tight mb-2">
             {gymName}
           </h1>

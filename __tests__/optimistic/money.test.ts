@@ -73,9 +73,17 @@ describe('postMoney', () => {
     respond(409, JSON.stringify({ success: false, error: { code: 'NOTHING_DUE', message: 'No pending amount' } }))
     await expect(postMoney('/x', {}, 'k', () => {})).rejects.toMatchObject({ status: 409, code: 'NOTHING_DUE', message: 'No pending amount' })
   })
-  it('handles a non-JSON error page', async () => {
+  it('keeps the key on a gateway error page, because the money may have been recorded', async () => {
     respond(502, '<html>Bad gateway</html>')
-    await expect(postMoney('/x', {}, 'k', () => {})).rejects.toMatchObject({ status: 502, code: 'UNKNOWN' })
+    const answered = vi.fn()
+    await expect(postMoney('/x', {}, 'k', answered)).rejects.toMatchObject({ status: 502, code: 'UNKNOWN' })
+    expect(answered).not.toHaveBeenCalled()
+  })
+  it('releases the key when our own server says it failed', async () => {
+    respond(500, JSON.stringify({ success: false, error: { code: 'DATABASE_ERROR', message: 'No' } }))
+    const answered = vi.fn()
+    await expect(postMoney('/x', {}, 'k', answered)).rejects.toMatchObject({ status: 500 })
+    expect(answered).toHaveBeenCalledOnce()
   })
   it('lets a dropped connection through and keeps the key', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))

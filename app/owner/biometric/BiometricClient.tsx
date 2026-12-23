@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Fingerprint, AlertTriangle, Copy, Check, MoreVertical, ChevronDown, RefreshCw, BookOpen, UserPlus } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { cn } from '@/lib/utils'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import {
   deviceStatus, statusLabel, punchStateChip, formatPunchTimeIST, commandStateChip, commandLabel,
   filterPunches, filterCommands, normalizeSerial,
@@ -57,6 +59,13 @@ function Section({ n, title, children, className }: { n: number; title: string; 
       {children}
     </section>
   )
+}
+
+// Offline, router.refresh() would replace the app with the browser's offline page.
+function offline(): boolean {
+  if (navigator.onLine !== false) return false
+  toast.error('You are offline. Check your internet and try again.')
+  return true
 }
 
 function CopyField({ label, value }: { label: string; value: string }) {
@@ -189,7 +198,7 @@ function DeviceCard({ bio, device, now, serverHost, serverPort, members }: { bio
         <span suppressHydrationWarning className={cn('inline-block text-xs font-medium px-2.5 py-1 rounded-full border', STATUS_TONE[status])}>
           {statusLabel(status, device.lastSeenAt, now)}
         </span>
-        <button type="button" className="text-xs font-medium text-brand-500 min-h-[44px] px-1" onClick={() => router.refresh()}>Check status</button>
+        <button type="button" className="text-xs font-medium text-brand-500 min-h-[44px] px-1" onClick={() => { if (!offline()) router.refresh() }}>Check status</button>
       </div>
 
       {device.clockSuspect && (
@@ -444,7 +453,7 @@ export function BiometricClient({
   const server = useMemo(() => ({ devices: serverDevices, linked: serverLinked, punches: serverPunches }), [serverDevices, serverLinked, serverPunches])
   const bio = useOptimistic<BioState>(server)
   const { devices, linked, punches } = bio.value
-  const [refreshing, startRefresh] = useTransition()
+  const [refreshing, refresh] = useRefresh()
   const [now, setNow] = useState(() => Date.now())
   const waiting = devices.some(d => deviceStatus(d.lastSeenAt, now) === 'waiting')
   const commandsPending = commands.some(c => c.state === 'queued' || c.state === 'sent')
@@ -486,7 +495,7 @@ export function BiometricClient({
             aria-label="Refresh"
             title="Refresh"
             disabled={refreshing}
-            onClick={() => startRefresh(() => router.refresh())}
+            onClick={() => { if (!offline()) refresh() }}
             className="w-11 h-11 -mr-2 flex items-center justify-center rounded-lg text-slate-500 active:bg-slate-100"
           >
             <RefreshCw className={cn('w-5 h-5', refreshing && 'animate-spin')} />

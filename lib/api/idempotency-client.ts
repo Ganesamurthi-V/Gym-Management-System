@@ -1,4 +1,5 @@
 import type { MutableRefObject } from 'react'
+import { api, GymFlowAPIError } from '@/lib/api/client'
 
 /**
  * One UUID per submission, reused only when the SAME payload is retried (a
@@ -16,6 +17,12 @@ export function idempotencyKeyFor(slot: IdempotencySlot, payload: unknown): stri
   return slot.current.key
 }
 
+/**
+ * False for a gateway answer (502, 504, ...): our route may have saved the change and only its reply
+ * was lost, so the retry must carry the same key or the money would be recorded twice.
+ */
+export const outcomeKnown = (status: number): boolean => status > 0 && status < 502
+
 /** True when the server says this exact submission was already recorded. */
 export async function isDuplicateResponse(res: Response): Promise<boolean> {
   if (res.status !== 409) return false
@@ -24,5 +31,22 @@ export async function isDuplicateResponse(res: Response): Promise<boolean> {
     return json?.error?.code === 'DUPLICATE_REQUEST'
   } catch {
     return false
+  }
+}
+
+/**
+ * POST that is safe to retry after a lost response: the key survives only while we have heard
+ * nothing certain. Returns null when the server says an earlier attempt already saved it.
+ */
+export async function postOnce<T>(slot: IdempotencySlot, path: string, body: unknown): Promise<T | null> {
+  try {
+    const res = await api.post<T>(path, body, { 'Idempotency-Key': idempotencyKeyFor(slot, body) })
+    slot.current = null
+    return res
+  } catch (err) {
+    if (!(err instanceof GymFlowAPIError) || !outcomeKnown(err.status)) throw err
+    slot.current = null
+    if (err.code === 'DUPLICATE_REQUEST') return null
+    throw err
   }
 }

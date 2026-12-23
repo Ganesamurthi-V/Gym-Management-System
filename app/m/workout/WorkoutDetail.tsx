@@ -8,7 +8,7 @@ import type { WorkoutProgram } from '@/types/member-db'
 import type { Json } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
 import { Stagger, StaggerItem } from '@/components/ui/motion'
-import { cn } from '@/lib/utils'
+import { cn, formatIST } from '@/lib/utils'
 import { normaliseExerciseName } from '@/types/progress'
 import FocusOverlay from './FocusOverlay'
 import { isWorkoutSaved, saveWorkout, useUnsentWorkouts } from './outbox'
@@ -38,8 +38,6 @@ interface Props {
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
-const TODAY_INDEX = new Date().getDay() // 0=Sun, 1=Mon...
-const TODAY_KEY = DAYS[TODAY_INDEX === 0 ? 6 : TODAY_INDEX - 1] // Reindex: Mon=0
 
 function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -52,6 +50,8 @@ function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
 }
 
 export default function WorkoutDetail({ program, lastWeights, doneToday }: Props) {
+  // The Indian weekday, worked out per visit: a module constant went stale on a warm server.
+  const [TODAY_KEY] = useState(() => formatIST(new Date(), 'EEE'))
   const [activeDay, setActiveDay] = useState<string>(TODAY_KEY)
   const [sessionStarted, setSessionStarted] = useState(false)
   // "Do it by myself": the member trained without the phone, so the day is saved as done in one tap.

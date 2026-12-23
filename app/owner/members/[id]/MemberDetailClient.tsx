@@ -5,14 +5,13 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import { ArrowLeft, MessageCircle, Plus, Trash2, Check, Calendar, CreditCard, Edit2, Sun, Moon } from 'lucide-react'
-import { formatDate, formatCurrency, calcEndDate, cn, isValidPhone, todayIST, getMemberStatus, getDaysRemaining } from '@/lib/utils'
+import { formatDate, formatIST, formatCurrency, calcEndDate, cn, isValidPhone, todayIST, getMemberStatus, getDaysRemaining } from '@/lib/utils'
 import { renewalStartDate } from '@/lib/renewal/dates'
 import type { Member, Membership, Attendance, Plan, PaymentMode } from '@/types'
 import { formatMemberId } from '@/types'
-import { format } from 'date-fns'
 import { WhatsAppTemplateModal } from '@/components/whatsapp/WhatsAppTemplateModal'
 import type { TemplateId } from '@/lib/whatsapp/sender'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { isTempId, tempId } from '@/lib/optimistic/core'
@@ -62,6 +61,9 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
   const [whatsAppTemplate, setWhatsAppTemplate] = useState<TemplateId>('_gymflow_welcome_member')
   const [renewForm, setRenewForm] = useState(() => emptyRenewForm(serverMemberships))
   const [error, setError] = useState('')
+  // A failed renewal reopens the form; on a phone its message can be off screen.
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error, showRenewForm])
   const router = useRouter()
   const mounted = useRef(true)
   useEffect(() => {
@@ -131,7 +133,7 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
         body: JSON.stringify(payload),
       })
-      idemSlot.current = null
+      if (outcomeKnown(res.status)) idemSlot.current = null
       // 409 DUPLICATE_REQUEST: already saved, carry on as success.
       if (await isDuplicateResponse(res)) return undefined
       const result = await res.json().catch(() => null)
@@ -331,7 +333,7 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
       {showRenewForm && (
         <div className="card p-4">
           <h3 className="font-bold text-slate-900 mb-4">Renew Membership</h3>
-          {error && <div role="alert" className="mb-3 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">{error}</div>}
+          {error && <div ref={errorRef} role="alert" className="mb-3 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">{error}</div>}
           <form onSubmit={handleRenew} className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Plan</label>
@@ -448,11 +450,11 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
                 </div>
                 <div className="text-right flex flex-col items-end">
                   <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
-                    In: {format(new Date(a.created_at), 'hh:mm a')}
+                    In: {formatIST(a.created_at, 'hh:mm a')}
                   </span>
                   {a.check_out_time && (
                     <span className="text-xs font-medium text-slate-500 mt-1">
-                      Out: {format(new Date(a.check_out_time), 'hh:mm a')}
+                      Out: {formatIST(a.check_out_time, 'hh:mm a')}
                     </span>
                   )}
                 </div>

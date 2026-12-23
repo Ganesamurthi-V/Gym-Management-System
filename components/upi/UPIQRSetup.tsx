@@ -34,7 +34,8 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
   const [error, setError] = useState('')
   // Set while the owner is replacing a saved QR; the saved one stays until the new one is saved.
   const [rescanning, setRescanning] = useState(false)
-  const { value: config, mutate, isPending } = useOptimistic<UPIConfig | null>(initialConfig)
+  // Scoped: an owner who leaves mid-save and comes back still sees "Saving", not the old ID as configured.
+  const { value: config, mutate, isPending } = useOptimistic<UPIConfig | null>(initialConfig, 'upi')
   // Save and delete share one key: this is where members send money, one change at a time.
   const pending = isPending('upi')
   const mounted = useRef(true)

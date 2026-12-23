@@ -7,12 +7,13 @@ import { ArrowLeft, Check, AlertTriangle, Search, Loader2, MapPin, Trash2 } from
 import { format, parseISO } from "date-fns";
 import { monthsForPlan, parseStartDate, resolveImportedMembership } from "@/lib/import/membershipDates";
 import { todayIST } from "@/lib/utils";
-import { clearImportStorage } from "@/lib/import/storage";
+import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
 import { api } from "@/lib/api/client";
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from "@/lib/api/idempotency-client";
 
 type Step = "edit" | "preview" | "done";
 interface DoneResult { success: number; skipped: number; planSkipped: number }
@@ -36,6 +37,9 @@ export default function ImportEditPage() {
   const [step, setStep] = useState<Step>("edit");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  // Also kept in sessionStorage: the owner is told to check the Members page after a lost
+  // answer, and the retry must still carry the same key when they come back.
+  const confirmKey: IdempotencySlot = useRef(null);
   // Owner has accepted that rows without a start date get a full plan from today.
   const [startAck, setStartAck] = useState(false);
   const today = todayIST();
@@ -296,12 +300,22 @@ export default function ImportEditPage() {
       // above the current MAX to guarantee no constraint violation, and creates
       // the matching memberships in the same request. The browser previously did
       // the membership insert itself with a client-supplied gym_id.
+      const stored = sessionStorage.getItem("import_confirm_key");
+      if (stored) confirmKey.current = JSON.parse(stored);
+      // Fingerprint the list before the plan cap: the cap moves once an earlier try has saved.
+      const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error" && r._status !== "duplicate"));
+      sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
+
       const res = await fetch("/api/import/confirm", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": key },
         body: JSON.stringify({ rows: toInsert }),
       });
+      // The key is kept here, so further taps stay refused too.
+      if (await isDuplicateResponse(res)) {
+        throw new Error("An earlier try already reached us, so nothing was added again. Check your Members page. If they are not there, wait 10 minutes and tap Import Now again.");
+      }
 
       // Not res.json(): a timeout or size limit upstream of our route answers with an
       // HTML page, and parsing that threw a raw JSON syntax error into the banner.
@@ -311,6 +325,13 @@ export default function ImportEditPage() {
         data?: { member_ids?: string[]; imported?: number; skipped?: number };
       }>(res);
       if (!res.ok || !result.success) {
+        // We know nothing was saved, so the next try is a new one. Members saved without
+        // memberships are the exception: sending the list again would add them twice. A 401 or 429
+        // is answered before the key is looked at, so it says nothing about the earlier try.
+        if (outcomeKnown(res.status) && res.status !== 401 && res.status !== 429 && result.error?.code !== "MEMBERSHIPS_FAILED") {
+          removeImportKeys("import_confirm_key");
+          confirmKey.current = null;
+        }
         if (result.error?.code === "PLAN_MEMBER_LIMIT") setPlanLimit(true);
         throw new Error(messageForApiError(result.error));
       }

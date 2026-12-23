@@ -200,6 +200,13 @@ export default function EventEditor({
       }
     >
       <div className="space-y-4">
+        {/* First, as in the other editors: at the end of this long form it is off screen on a phone. */}
+        {error && (
+          <p role="alert" className="text-sm font-medium text-red-600">
+            {error}
+          </p>
+        )}
+
         <Field id="ev-title" label="Event name" error={err('title')} hint={`${title.length}/${EVENT_LIMITS.titleMax}`}>
           <input
             id="ev-title"
@@ -420,12 +427,6 @@ export default function EventEditor({
         <p className="rounded-xl bg-brand-50 text-brand-700 text-sm font-medium p-3" aria-live="polite">
           {preview}
         </p>
-
-        {error && (
-          <p role="alert" className="text-sm font-medium text-red-600">
-            {error}
-          </p>
-        )}
       </div>
     </Modal>
   )

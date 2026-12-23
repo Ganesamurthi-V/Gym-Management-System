@@ -185,6 +185,8 @@ export interface ExerciseInstance {
 
 interface Props {
   programId?: string;
+  /** Id for a program not created yet. The same on every retry, so a lost reply cannot create it twice. */
+  newId?: string;
   programData: any;
   initialSchedule?: Record<string, ExerciseInstance[]>;
   onBack: () => void;
@@ -192,7 +194,7 @@ interface Props {
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-export default function ExerciseBuilder({ programId, programData, initialSchedule, onBack }: Props) {
+export default function ExerciseBuilder({ programId, newId, programData, initialSchedule, onBack }: Props) {
   const router = useRouter()
   const [activeDay, setActiveDay] = useState('Mon')
   const [activeWeek, setActiveWeek] = useState(1)
@@ -251,6 +253,7 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
     try {
       await api.post('/api/programs', {
         id: programId,
+        newId,
         ...programData,
         schedule: exercises,
         isDraft
@@ -482,12 +485,14 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
                       </div>
                     </div>
                     
-                    <div className="flex items-center gap-1 opacity-0 group-hover/card:opacity-100 transition-opacity">
+                    {/* Always shown below md: a touch screen has no hover. */}
+                    <div className="flex items-center gap-1 md:opacity-0 md:group-hover/card:opacity-100 md:focus-within:opacity-100 transition-opacity">
                       <button className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="Copy to Day">
                         <Copy className="w-4 h-4" />
                       </button>
                       <button 
                         onClick={() => deleteExercise(ex.id)}
+                        aria-label={`Remove ${ex.name}`}
                         className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="w-4 h-4" />

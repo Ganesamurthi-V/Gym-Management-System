@@ -17,6 +17,7 @@ import { recordOwnerAction } from '@/lib/activity/record'
 import { applyGymPlans, gymPlansFromOnboarding } from '@/lib/import/gymPlans'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 import { syncMemberToDevices } from '@/lib/devices/commands'
+import { claimIdempotencyKey } from '@/lib/api/idempotency'
 
 const GENERIC_DB_MESSAGE = 'The import could not be saved. Please try again.'
 const PLAN_LIMIT_MESSAGE = `Your plan allows ${PLAN_MEMBER_LIMIT} members, and your gym has reached that limit. Upgrade to a paid plan to import more members.`
@@ -189,6 +190,10 @@ export async function POST(req: NextRequest) {
       legacy_member_id: r.legacy_member_id || null,
       is_imported:      true,
     }))
+
+    // A retry after a lost answer carries the same key, so the same list is not added twice.
+    const duplicate = await claimIdempotencyKey(req, gym.id, 'import-confirm')
+    if (duplicate) return duplicate
 
     // ── Step 4: insert ────────────────────────────────────────────────────────
     const { data, error: insertErr } = await supabase

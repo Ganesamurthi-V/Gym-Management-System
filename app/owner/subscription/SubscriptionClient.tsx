@@ -575,12 +575,12 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
           </button>
         )}
 
-        <ol className="flex items-center gap-2 self-start" aria-label="Payment steps">
+        <ol className="flex items-center gap-1.5 sm:gap-2 self-start" aria-label="Payment steps">
           {MODAL_STEPS.map((s, i) => {
             const reached = i <= modalIdx
             return (
-              <li key={s.id} className="flex items-center gap-2" aria-current={i === modalIdx ? 'step' : undefined}>
-                {i > 0 && <span className={cn('h-px w-8', reached ? 'bg-brand-500' : 'bg-slate-200')} />}
+              <li key={s.id} className="flex items-center gap-1.5 sm:gap-2" aria-current={i === modalIdx ? 'step' : undefined}>
+                {i > 0 && <span className={cn('h-px w-2 sm:w-8', reached ? 'bg-brand-500' : 'bg-slate-200')} />}
                 <span className={cn(
                   'w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold',
                   reached ? 'bg-brand-500 text-white' : 'bg-slate-100 text-slate-500',

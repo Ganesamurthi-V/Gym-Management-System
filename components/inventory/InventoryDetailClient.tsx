@@ -4,12 +4,13 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { invalidateInventoryCache, invalidateInventoryItemCache } from '@/app/owner/inventory/actions'
 import { format } from 'date-fns'
+import { formatIST } from '@/lib/utils'
 import {
   Package, Pencil, Trash2, ShoppingCart, X,
   CheckCircle2, ShieldAlert, Tag, ArrowLeft, Clock
 } from 'lucide-react'
 import Link from 'next/link'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, postOnce } from '@/lib/api/idempotency-client'
 import { api } from '@/lib/api/client'
 import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { isTempId, removeById, tempId } from '@/lib/optimistic/core'
@@ -117,6 +118,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   const [sellUnitPrice, setSellUnitPrice] = useState(String(product.selling_price))
   const [sellPaymentMode, setSellPaymentMode] = useState('cash')
   const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const variantSlot = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const mounted = useRef(true)
   useEffect(() => {
@@ -143,6 +145,9 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   }
 
   const openSell = () => {
+    // Opened afresh, so this is a new sale: a key left over from a lost response would make the
+    // server call it a duplicate and drop it. The dialog reopened by a failed save keeps its key.
+    idemSlot.current = null
     setSellUnitPrice(String(product.selling_price))
     setSellError('')
     setShowSellModal(true)
@@ -221,7 +226,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
           body: JSON.stringify(payload),
         })
-        idemSlot.current = null
+        if (outcomeKnown(res.status)) idemSlot.current = null
 
         // 409 DUPLICATE_REQUEST: this sale is already saved. Not an error; the refresh shows it.
         let saved: { remaining_stock: number; sale: { total_price: number } } | null = null
@@ -316,11 +321,12 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
       key: 'variant',
       apply: v => withVariant(v, row),
       commit: async () => {
-        const res = await api.post<{ data: { id: string }[] }>('/api/inventory', { variants: [variant] })
+        const res = await postOnce<{ data: { id: string }[] }>(variantSlot, '/api/inventory', { variants: [variant] })
         await settleWithin(invalidateInventoryCache(gymId))
-        return res.data[0]
+        return res?.data[0]
       },
-      confirm: saved => v => withVariant(v, { ...row, id: saved.id }),
+      // Saved by an earlier attempt: the server value already has it.
+      confirm: saved => v => saved ? withVariant(v, { ...row, id: saved.id }) : v,
       onSuccess: () => {
         setAddVariantForm(EMPTY_VARIANT)
         flash('Variant added successfully')
@@ -372,7 +378,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   return (
     <div className="w-full flex flex-col gap-4 pb-4 xs:pb-2">
       {/* Header */}
-      <div className="flex-none flex flex-col xs:flex-row xs:items-center justify-between gap-3">
+      <div className="flex-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2 xs:gap-3">
           <Link href="/owner/inventory" className="w-8 h-8 xs:w-9 xs:h-9 flex items-center justify-center rounded-xl bg-surface border border-slate-200 text-slate-500 hover:bg-slate-50 transition-all flex-shrink-0">
             <ArrowLeft className="w-4 h-4 xs:w-5 xs:h-5" />
@@ -531,7 +537,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
         {/* Right Col: Sales History */}
         <div className="md:col-span-2 xl:col-span-3 flex flex-col min-h-0 h-full">
           <div className="card flex flex-col h-full overflow-hidden">
-            <div className="flex-none px-5 py-4 border-b border-slate-100 bg-surface flex items-center justify-between">
+            <div className="flex-none px-5 py-4 border-b border-slate-100 bg-surface flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
                   <ShoppingCart className="w-4 h-4" />
@@ -590,7 +596,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
                         <td className="px-5 py-3 text-sm text-slate-600 font-medium">
                           <div className="flex items-center gap-2">
                             <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            {format(new Date(sale.sold_at), 'dd MMM yyyy, h:mm a')}
+                            {formatIST(sale.sold_at, 'dd MMM yyyy, h:mm a')}
                           </div>
                         </td>
                         <td className="px-5 py-3 text-sm font-bold text-slate-900 text-right">{sale.quantity}</td>
@@ -665,7 +671,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
                   )}
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs font-medium text-slate-500 mb-0.5">{format(act.date, 'dd MMM yyyy, h:mm a')}</p>
+                      <p className="text-xs font-medium text-slate-500 mb-0.5">{formatIST(act.date, 'dd MMM yyyy, h:mm a')}</p>
                       <p className="text-sm font-medium text-slate-900">{act.title}</p>
                     </div>
                     {act.tag && (

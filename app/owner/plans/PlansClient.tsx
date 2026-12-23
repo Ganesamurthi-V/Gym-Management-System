@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { ArrowLeft, Plus, Pencil, Trash2, X, AlertTriangle, Check } from 'lucide-react'
-import { api, GymFlowAPIError } from '@/lib/api/client'
+import { api } from '@/lib/api/client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import { cn, formatCurrency } from '@/lib/utils'
@@ -89,7 +89,8 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
   const { value: plans, mutate, isPending } = useOptimistic(serverPlans, 'plans')
   const saving = isPending('plans')
 
-  const [editing, setEditing] = useState<{ index: number | null; draft: Draft } | null>(null)
+  // `tried` is the plan of a save that failed: after a dropped connection it may have been saved anyway.
+  const [editing, setEditing] = useState<{ index: number | null; draft: Draft; tried?: MembershipPlan } | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
   const [savingPlan, setSavingPlan] = useState<MembershipPlan | null>(null)
   const [error, setError] = useState('')
@@ -120,20 +121,19 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
 
   function submitForm() {
     if (!editing || saving) return
-    const { index, draft } = editing
+    const { index, draft, tried } = editing
     const out = draftToPlan(draft)
     if ('error' in out) { setFormError(out.error); return }
-    // An index past the end is a reopened "add" whose plan never made it into the list.
-    const replacing = index !== null && index < plans.length
+    // Retrying an add that did reach the server must replace that plan, not add it twice.
+    const at = index ?? (tried ? plans.findIndex((p) => JSON.stringify(p) === JSON.stringify(tried)) : -1)
+    const replacing = at >= 0 && at < plans.length
     if (!replacing && plans.length >= MAX_PLANS) { setFormError(`You can have at most ${MAX_PLANS} plans`); return }
-    const next = replacing ? plans.map((p, i) => (i === index ? out.plan : p)) : [...plans, out.plan]
+    const next = replacing ? plans.map((p, i) => (i === at ? out.plan : p)) : [...plans, out.plan]
     setEditing(null)
     setSavingPlan(out.plan)
     persist(next, index === null ? 'Plan added.' : 'Plan updated.', (err) => {
       setFormError(optimisticErrorMessage(err))
-      // PLAN_SYNC_ERROR means the list WAS saved: retrying an add must replace that plan, not add it twice.
-      const savedAnyway = err instanceof GymFlowAPIError && err.code === 'PLAN_SYNC_ERROR'
-      setEditing({ index: index ?? (savedAnyway ? plans.length : null), draft })
+      setEditing({ index, draft, tried: out.plan })
       return true
     })
   }

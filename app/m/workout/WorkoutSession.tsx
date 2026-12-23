@@ -126,6 +126,10 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
   const clientIdRef = useRef(newClientId())
   const startedAtRef = useRef(new Date(sessionStartedAt).toISOString())
   const saveStartedRef = useRef(false)
+  // "Complete set" is replaced under the finger by Skip Rest, the next set or Done: the second half of
+  // a double tap must not press that one too.
+  const completedAtRef = useRef(0)
+  const isSecondTap = () => Date.now() - completedAtRef.current < 500
 
   // Rest timer state
   const [restCountdown, setRestCountdown] = useState(0)
@@ -180,6 +184,8 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
 
   const completeSet = useCallback(() => {
     const now = Date.now()
+    if (now - completedAtRef.current < 500) return
+    completedAtRef.current = now
 
     setLog(prev => {
       const next = [...prev]
@@ -248,9 +254,11 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
       program_name: programName,
       day_label: dayLabel,
       started_at: startedAtRef.current,
-      duration_seconds: Math.round(elapsed / 1000),
+      // The server takes at most a day: a session left open overnight must still save.
+      duration_seconds: Math.min(Math.round(elapsed / 1000), 86400),
       exercises: log.map(ex => ({
-        name: ex.exercise.name,
+        // The server refuses names over 80 characters, and a refused workout could never be saved.
+        name: ex.exercise.name.trim().slice(0, 80) || 'Exercise',
         sets: ex.sets.map(s => {
           const reps = parseInt(s.planned.reps ?? '', 10)
           return {
@@ -272,6 +280,7 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
   }, [isComplete, saveSession])
 
   const skipRest = useCallback(() => {
+    if (Date.now() - completedAtRef.current < 500) return
     setRestCountdown(0)
     setIsResting(false)
   }, [])
@@ -292,7 +301,7 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
           totalElapsedMs={elapsed}
           saveState={saveState}
           onRetrySave={() => void saveSession()}
-          onDone={onFinish}
+          onDone={() => { if (!isSecondTap()) onFinish() }}
         />
       </motion.div>
     )

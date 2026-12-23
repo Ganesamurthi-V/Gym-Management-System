@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Eye, EyeOff, Megaphone, Pencil, Trash2, X } from 'lucide-react'
 import { api } from '@/lib/api/client'
+import { postOnce } from '@/lib/api/idempotency-client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { isTempId, patchById, removeById, tempId, upsertBy } from '@/lib/optimistic/core'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
@@ -93,6 +94,8 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+  const createSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+
   // What the composer holds now, readable when a save fails later.
   const composer = useRef({ editingId, untouched: true })
   composer.current = {
@@ -141,8 +144,9 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
     void mutate({
       key: 'create',
       apply: list => upsertBy(list, row),
-      commit: () => api.post<{ data: { notice: GymNotice } }>('/api/notices', payload),
-      confirm: res => list => upsertBy(list, res.data.notice),
+      commit: () => postOnce<{ data: { notice: GymNotice } }>(createSlot, '/api/notices', payload),
+      // null: posted by an earlier attempt, so the server value already has it.
+      confirm: res => list => res ? upsertBy(list, res.data.notice) : list,
       onSuccess: () => setSuccess('Notice posted'),
       onRollback,
     })

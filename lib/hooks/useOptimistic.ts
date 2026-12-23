@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import { applyPatches, dropPatch, isKeyPending, settlePatch, type Patch } from '@/lib/optimistic/core'
 import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
 
@@ -74,6 +75,12 @@ const NO_PATCHES: Patch<any>[] = []
 const ACTION_LOST_AFTER_MS = 10_000
 
 /**
+ * The same queue can also drop an action before it is ever sent, with the user still on the page
+ * (see `useRefresh`). Past this it is treated as a lost connection: undone, said so, and refreshed.
+ */
+const ACTION_TIMEOUT_MS = 30_000
+
+/**
  * Optimistic state over a server value (a prop from a Server Component).
  *
  *   const { value: notices, mutate, isPending } = useOptimistic(serverNotices)
@@ -96,10 +103,9 @@ const ACTION_LOST_AFTER_MS = 10_000
  * success that may be false.
  */
 export function useOptimistic<T>(serverValue: T, scope?: string) {
-  const router = useRouter()
   const [ownStore] = useState(createStore)
   const store = scope ? sharedStore(scope) : ownStore
-  const [refreshing, startRefresh] = useTransition()
+  const [refreshing, refresh] = useRefresh()
 
   const subscribe = useCallback((onChange: () => void) => {
     store.listeners.add(onChange)
@@ -131,8 +137,8 @@ export function useOptimistic<T>(serverValue: T, scope?: string) {
     const ids = patches.filter((p) => p.status === 'settled').map((p) => p.id)
     if (ids.length === 0) return
     covered.current = { ids, started: false }
-    startRefresh(() => router.refresh())
-  }, [patches, refreshing, router, store])
+    refresh()
+  }, [patches, refreshing, refresh, store])
 
   const mutate = useMutate<T>(store)
   const isPending = useCallback((key: string) => isKeyPending(patches, key), [patches])
@@ -174,7 +180,11 @@ function useMutate<T>(store: Store) {
 
     let result: R
     try {
-      result = await change.commit()
+      result = await (change.serverAction
+        ? Promise.race([change.commit(), new Promise<never>((_, reject) => setTimeout(() => {
+            if (open) reject(new TypeError('Server action never settled'))
+          }, ACTION_TIMEOUT_MS))])
+        : change.commit())
     } catch (err) {
       release()
       setPatches(store, dropPatch(store.patches, id))

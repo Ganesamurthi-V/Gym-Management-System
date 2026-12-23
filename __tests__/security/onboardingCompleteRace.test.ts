@@ -16,7 +16,7 @@ vi.mock('@/lib/logger', () => {
 })
 vi.mock('@/lib/rateLimit', () => ({ checkRateLimit: async () => ({ allowed: true }), ROUTE_LIMITS: { DEFAULT: 10 } }))
 vi.mock('@/lib/auth/roles', () => ({ roleFromClaims: () => 'owner' }))
-vi.mock('@/lib/auth/phone', () => ({ ownerMobileFromUser: () => '9876543210' }))
+vi.mock('@/lib/auth/phone', () => ({ ownerMobileFromUser: () => '9876543210', ownerPhoneGateSatisfied: () => true }))
 // The guard has its own query (which would shift the lookup counter below), so it is stubbed.
 vi.mock('@/lib/subscriptionGuard', async () => {
   const { NextResponse } = await import('next/server')

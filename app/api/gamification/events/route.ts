@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { withAuth, apiError, apiSuccess } from '@/lib/api/withAuth'
 import { handleSupabaseError } from '@/app/api/_guard'
 import { EVENT_LIMITS } from '@/lib/gamification/constants'
@@ -62,7 +63,13 @@ export const POST = withAuth('GAMIFICATION_EVENTS_POST', async (req, { gym, supa
     return apiError(400, 'BAD_REQUEST', 'Invalid JSON body')
   }
 
-  const parsed = createEventSchema.safeParse(body)
+  // `newId` is the client's id for this new event, the same on every retry of it. Taken off before the
+  // schema, which is strict.
+  const { newId: sent, ...fields } = (body ?? {}) as Record<string, unknown>
+  const sentId = z.string().uuid().safeParse(sent)
+  const newId = sentId.success ? sentId.data : null
+
+  const parsed = createEventSchema.safeParse(fields)
   if (!parsed.success) {
     return apiError(400, 'VALIDATION_ERROR', parsed.error.issues[0]?.message ?? 'Invalid event')
   }
@@ -80,9 +87,7 @@ export const POST = withAuth('GAMIFICATION_EVENTS_POST', async (req, { gym, supa
     }
   }
 
-  const { data, error } = await supabase
-    .from('gym_events')
-    .insert({
+  const row = {
       gym_id: gym.id,
       title: v.title,
       description: v.description,
@@ -95,9 +100,32 @@ export const POST = withAuth('GAMIFICATION_EVENTS_POST', async (req, { gym, supa
       reward_xp: v.rewardXp,
       reward_text: v.rewardText,
       is_active: v.isActive,
-    })
+  }
+  let { data, error } = await supabase
+    .from('gym_events')
+    .insert({ ...row, id: newId ?? undefined })
     .select(GYM_EVENT_COLUMNS)
     .single()
+
+  // A retry after a lost reply: the first attempt created it, so save what was sent now. Once members
+  // have completed it the goal is locked, exactly as in PATCH.
+  const retried = Boolean(newId) && error?.code === '23505'
+  if (retried) {
+    const { count, error: countError } = await supabase
+      .from('gym_event_completions')
+      .select('id', { count: 'exact', head: true })
+      .eq('event_id', newId!)
+      .eq('gym_id', gym.id)
+    if (countError) return handleSupabaseError(countError)
+    const { goal_type, goal_target, min_session_minutes, session_filter, start_date, ...unlocked } = row
+    ;({ data, error } = await supabase
+      .from('gym_events')
+      .update(count ? unlocked : row)
+      .eq('id', newId!)
+      .eq('gym_id', gym.id)
+      .select(GYM_EVENT_COLUMNS)
+      .single())
+  }
 
   if (error) {
     // The DB trigger enforces the limit too (race between two creates).
@@ -119,7 +147,7 @@ export const POST = withAuth('GAMIFICATION_EVENTS_POST', async (req, { gym, supa
 
     // Tell members about a challenge they can still join. Best effort and not awaited: a push problem must never
     // fail or slow the owner's save. gym.id is the session's gym.
-    if (event.endDate >= todayIST()) {
+    if (!retried && event.endDate >= todayIST()) {
       void publishPushJob({
         gymId: gym.id, kind: 'challenge', ref: event.id, tag: `challenge-${event.id}`,
         body: PUSH_COPY.challenge(event.title, event.endDate), url: '/m/rewards',

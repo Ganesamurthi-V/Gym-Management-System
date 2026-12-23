@@ -30,6 +30,12 @@ describe('kiosk queue', () => {
     expect(isRepeat([entry(1, 'm:12')], 'm:13')).toBe(false)
   })
 
+  it('lets a number whose queued card is a failure be entered again', () => {
+    const failed = (card: string) => card === 'error'
+    expect(isRepeat([entry(1, 'm:9'), entry(2, 'm:12', 'error')], 'm:12', failed)).toBe(false)
+    expect(isRepeat([entry(1, 'm:9'), entry(2, 'm:12', 'done')], 'm:12', failed)).toBe(true)
+  })
+
   it('keeps submit order when a later answer arrives first', () => {
     const list = resolveEntry([entry(1, 'a'), entry(2, 'b')], 2, 'B')
     expect(list.map(e => [e.id, e.card])).toEqual([[1, null], [2, 'B']])

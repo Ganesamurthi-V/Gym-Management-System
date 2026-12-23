@@ -5,7 +5,7 @@ import { Check, Loader2, Search, UserMinus, UserPlus, Users, X } from 'lucide-re
 import { toast } from 'react-hot-toast'
 import { GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
-import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
 import { assignMembers, unassignMembers, type Assignments } from './assignments'
 
 interface MemberRow {
@@ -43,6 +43,13 @@ async function getJson(url: string) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }
+
+/**
+ * A save can outlive the dialog that started it (close, reopen), and each dialog loads its own
+ * list, so the outcome is told to whichever dialog for that program is open now.
+ */
+type Listener = (change: ((value: Assignments) => Assignments) | 'reload') => void
+const listeners = new Map<string, Listener>()
 
 export default function AssignMembersModal({ programId, programName, onClose }: Props) {
   const [mode, setMode] = useState<Mode>('idle')
@@ -98,6 +105,18 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
     return () => { cancelled = true }
   }, [programId, attempt])
 
+  useEffect(() => {
+    listeners.set(programId, change => {
+      if (change !== 'reload') return setStored(change)
+      getJson(`/api/programs/assignments?programId=${programId}`)
+        .then(json => setStored({ assigned: json?.memberIds ?? [], saving: [] }))
+        .catch(() => {})
+    })
+    return () => {
+      listeners.delete(programId)
+    }
+  }, [programId])
+
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev)
@@ -141,12 +160,14 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
       apply: v => change(v, ids, true),
       commit: async () => {
         const json = await sendAssignments(removing ? 'DELETE' : 'POST', body)
-        setStored(v => change(v, ids))
+        listeners.get(programId)?.(v => change(v, ids))
         return json
       },
       confirm: () => v => change(v, ids),
       onSuccess: json => toast.success(json.message),
       onRollback: err => {
+        // A lost reply may have been saved after all, and only the server knows.
+        void whenReachable(err).then(() => listeners.get(programId)?.('reload'))
         if (!alive.current || modeRef.current !== 'idle') return false
         setMode(from)
         setSelectedIds(new Set(from === 'assign_all' ? [] : ids))

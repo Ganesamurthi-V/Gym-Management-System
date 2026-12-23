@@ -15,7 +15,8 @@ export default function AiConnectorCard({
   enabled: boolean
   mcpUrl: string
 }) {
-  const { value: enabled, mutate, isPending } = useOptimistic(serverEnabled)
+  // Scoped: the switch still shows as changing if the owner leaves and comes back mid-save.
+  const { value: enabled, mutate, isPending } = useOptimistic(serverEnabled, 'ai-connector')
   const busy = isPending('ai-connector')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)

@@ -4,6 +4,7 @@ import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
+import { claimIdempotencyKey } from '@/lib/api/idempotency'
 
 export async function POST(req: NextRequest) {
   const log = apiLogger('SUPPORT_TICKET')
@@ -77,6 +78,10 @@ export async function POST(req: NextRequest) {
     if (!gym) {
       return NextResponse.json({ error: 'Gym not found' }, { status: 404 })
     }
+
+    // A retry after a lost answer carries the same key: the first one already saved the row.
+    const duplicate = await claimIdempotencyKey(req, gym.id, 'support-ticket')
+    if (duplicate) return duplicate
 
     // Insert the ticket / feedback row. Feedback stores its rating and, when the
     // owner left no comment, a short stand-in message so the NOT NULL column holds.

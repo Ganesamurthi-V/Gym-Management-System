@@ -4,7 +4,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { sanitizeRow } from '@/lib/export/sanitizeCell'
 import Link from 'next/link'
 import { ArrowLeft, Search, Sun, Moon, Calendar, Clock, Download } from 'lucide-react'
-import { formatDate } from '@/lib/utils'
+import { formatDate, formatIST } from '@/lib/utils'
 import { formatMemberId } from '@/types'
 import { fetchAttendanceLogsAction } from './actions'
 import { toast } from 'react-hot-toast'
@@ -51,8 +51,7 @@ function calculateDuration(checkIn: string | null, checkOut: string | null) {
 function formatTimeOnly(dateString: string | null) {
   if (!dateString) return '—'
   try {
-    const d = new Date(dateString)
-    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+    return formatIST(dateString, 'h:mm a')
   } catch (e) {
     return '—'
   }

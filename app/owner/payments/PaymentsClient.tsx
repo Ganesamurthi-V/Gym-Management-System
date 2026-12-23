@@ -14,7 +14,7 @@ import { tourAttr } from '@/lib/tours/anchors'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { removeById } from '@/lib/optimistic/core'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
-import { claimMoneyKey, postMoney, sumPending, type MoneySlots } from '@/lib/optimistic/money'
+import { postMoney, sumPending } from '@/lib/optimistic/money'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 
 interface Payment {
@@ -137,9 +137,6 @@ function buildTransactions(mList: Payment[], sList: ProductSale[], dList: DuePay
 }
 
 const PAGE_SIZE = 20
-
-// Outside the component: a retry after a dropped connection must reuse its key even if the page was left and reopened.
-const idemSlots: MoneySlots = new Map()
 
 const TAB_EMPTY_LABEL = { membership: 'membership payments', inventory: 'inventory sales', due: 'due collections' } as const
 
@@ -328,13 +325,15 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     if (Date.now() - lastMarkAt.current < 600) return
     lastMarkAt.current = Date.now()
     const payload = { member_id: member.id }
-    const claim = claimMoneyKey(idemSlots, member.id, payload, 0)
+    // A fresh key every tap. Repeating Mark Paid is already safe (a cleared balance records nothing), while a key kept
+    // after a lost response would refuse the member's next due as a duplicate and still report it as recorded.
+    const key = crypto.randomUUID()
     const hadAllTime = fullPayments !== null
 
     void mutate({
       key: member.id,
       apply: list => removeById(list, member.id),
-      commit: () => postMoney('/api/dues/mark-paid', payload, claim.key, claim.release),
+      commit: () => postMoney('/api/dues/mark-paid', payload, key, () => {}),
       onSuccess: () => {
         toast.success(`Payment recorded for ${member.name}`)
         // The All Time data is a client copy that router.refresh() does not touch.

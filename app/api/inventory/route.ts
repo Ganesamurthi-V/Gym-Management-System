@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { withAuth } from '@/lib/api/withAuth'
 import { boundedInt, boundedNumber, boundedText, MAX_MONEY, MAX_STOCK } from '@/app/api/_guard'
 import { deleteCache } from '@/lib/cache'
+import { claimIdempotencyKey } from '@/lib/api/idempotency'
 
 export const dynamic = 'force-dynamic'
 
@@ -85,6 +86,11 @@ export const POST = withAuth('INVENTORY_POST', async (req: NextRequest, { supaba
       cost_price, selling_price, member_price, initial_stock, low_stock_threshold,
     })
   }
+
+  // A retry after a lost response must not create the products twice. Claimed only after
+  // validation so a 400 does not burn the key.
+  const duplicate = await claimIdempotencyKey(req, gym.id, 'inventory-create')
+  if (duplicate) return duplicate
 
   const { data, error } = await supabase
     .from('inventory')

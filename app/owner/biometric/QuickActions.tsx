@@ -298,7 +298,7 @@ function RemoveDialog({ bio, rows }: { bio: Bio; rows: LinkedRow[] }) {
     })
   }
 
-  if (rows.length === 0) return <p className="text-sm text-slate-600">No members are linked to this device yet.</p>
+  if (rows.length === 0) return <><p className="text-sm text-slate-600">No members are linked to this device yet.</p><Feedback error={error} message={message} /></>
   return (
     <div className="space-y-3">
       <LinkedSelect rows={rows} value={mapId} onChange={setMapId} />
@@ -336,7 +336,7 @@ function BlockDialog({ bio, rows }: { bio: Bio; rows: LinkedRow[] }) {
     })
   }
 
-  if (rows.length === 0) return <p className="text-sm text-slate-600">No members are linked to this device yet.</p>
+  if (rows.length === 0) return <><p className="text-sm text-slate-600">No members are linked to this device yet.</p><Feedback error={error} message={message} /></>
   return (
     <div className="space-y-3">
       <LinkedSelect rows={rows} value={mapId} onChange={setMapId} />

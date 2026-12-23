@@ -8,6 +8,7 @@ import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
 import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { GymFlowAPIError } from '@/lib/api/client'
+import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { tempId } from '@/lib/optimistic/core'
 import { addPendingTicket, SUPPORT_SCOPE, type SupportData, type SupportTicket } from './supportState'
 
@@ -48,15 +49,25 @@ let unsentTicket: { subject: string; message: string; type: string } | null = nu
 
 const OFFLINE = 'Could not connect. Check your internet and try again.'
 
+// Module level so the key outlives the modal: a retry after a lost answer must not save twice.
+const ticketKey: IdempotencySlot = { current: null }
+const feedbackKey: IdempotencySlot = { current: null }
+
 /** Throws our own message on an error answer; a dropped connection rejects as it is. */
-async function postTicket(body: object, fallback: string) {
+async function postTicket(slot: IdempotencySlot, body: object, fallback: string) {
   const res = await fetch('/api/support/ticket', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      'Idempotency-Key': idempotencyKeyFor(slot, body),
+    },
     body: JSON.stringify(body),
   })
+  if (outcomeKnown(res.status)) slot.current = null
+  if (res.ok || await isDuplicateResponse(res)) return
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw new GymFlowAPIError(res.status, 'SUPPORT_FAILED', typeof data?.error === 'string' ? data.error : fallback)
+  throw new GymFlowAPIError(res.status, 'SUPPORT_FAILED', typeof data?.error === 'string' ? data.error : fallback)
 }
 
 export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
@@ -152,7 +163,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
     await mutate({
       key,
       apply: (data) => addPendingTicket(data, ticket),
-      commit: () => postTicket(draft, 'Failed to submit ticket'),
+      commit: () => postTicket(ticketKey, draft, 'Failed to submit ticket'),
       onSuccess: () => {
         posthog.capture('support_ticket_submitted', { ticket_type: draft.type })
         toast.success('Support ticket submitted. We will get back to you soon!', { id: key })
@@ -196,7 +207,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
 
     setLoading(true)
     try {
-      await postTicket({
+      await postTicket(feedbackKey, {
         type: 'feedback',
         rating,
         // The chip becomes the subject so the team can scan feedback at a glance.

@@ -18,8 +18,9 @@ export type Entry<C> = { id: number; key: string; label: string; card: C | null 
  * A number still being checked, or waiting behind another card, has not been told its result yet.
  * Sending it again would toggle it straight back out, so the repeat is ignored.
  */
-export function isRepeat<C>(entries: Entry<C>[], key: string): boolean {
-  return entries.some((e, i) => e.key === key && (e.card === null || i > 0))
+export function isRepeat<C>(entries: Entry<C>[], key: string, failed: (card: C) => boolean = () => false): boolean {
+  // A queued failure saved nothing, so entering that number again is a real retry, not a repeat.
+  return entries.some((e, i) => e.key === key && (e.card === null || (i > 0 && !failed(e.card))))
 }
 
 export function resolveEntry<C>(entries: Entry<C>[], id: number, card: C): Entry<C>[] {

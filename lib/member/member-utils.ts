@@ -15,8 +15,13 @@ export function formatPlan(plan: string): string {
   return PLAN_LABELS[plan] ?? plan.charAt(0).toUpperCase() + plan.slice(1)
 }
 
+// Always the Indian day: the server runs in UTC, and rendering a different day than the phone does
+// makes React discard the page.
+const timeZone = 'Asia/Kolkata'
+
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-IN', {
+    timeZone,
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -25,6 +30,7 @@ export function formatDate(iso: string): string {
 
 export function formatDateShort(iso: string): string {
   return new Date(iso).toLocaleDateString('en-IN', {
+    timeZone,
     day: 'numeric',
     month: 'short',
   })

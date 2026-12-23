@@ -275,7 +275,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
           
           {/* Date Range */}
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl">
+            <div className="flex flex-wrap items-center bg-slate-100 p-1 rounded-xl">
               {[
                 { id: 'today', label: 'Today' },
                 { id: '7days', label: '7 Days' },

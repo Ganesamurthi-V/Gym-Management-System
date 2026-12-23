@@ -24,6 +24,8 @@ export default function ProofUpload({
   const [txn, setTxn] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Stays locked after the server accepts it, while the page refreshes, so it cannot be sent twice.
+  const [sent, setSent] = useState(false)
 
   const onFile = (f: File | null) => {
     setError(null)
@@ -35,12 +37,15 @@ export default function ProofUpload({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting || disabled || !file) return
+    if (submitting || sent || disabled || !file) return
     setSubmitting(true)
     setError(null)
     try {
       const message = await onSubmit(file, txn.trim())
-      if (!message) clearPaymentDraft()
+      if (!message) {
+        clearPaymentDraft()
+        setSent(true)
+      }
       setError(message)
     } finally {
       setSubmitting(false)
@@ -76,17 +81,19 @@ export default function ProofUpload({
         />
       </div>
 
-      <p aria-live="polite" className={cn('text-sm font-medium text-red-600', !error && 'hidden')}>{error}</p>
+      {error && <p role="alert" className="text-sm font-medium text-red-600">{error}</p>}
+      {sent && <p role="status" className="text-sm font-medium text-emerald-600">Sent to your gym. Waiting for them to confirm.</p>}
 
       {/* Sticky so it stays reachable on a long page, offset to clear the floating bottom nav. */}
       <div className="sticky bottom-[calc(var(--bottom-nav-height)+var(--pwa-safe-bottom)+1rem)] z-10">
       <button
         type="submit"
-        disabled={!file || submitting || disabled}
+        disabled={!file || submitting || sent || disabled}
+        aria-busy={submitting}
         className={cn('flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-4 text-sm font-bold text-white shadow-lg shadow-brand-900/20 disabled:opacity-50', focusRing)}
       >
         {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
-        {submitting ? 'Submitting…' : 'Submit for confirmation'}
+        {submitting ? 'Submitting…' : sent ? 'Submitted' : 'Submit for confirmation'}
       </button>
       </div>
     </form>

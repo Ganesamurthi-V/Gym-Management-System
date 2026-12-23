@@ -281,14 +281,14 @@ export default function WorkoutComplete({ programName, dayLabel, log, totalElaps
       )}
 
       {/* Save status; never blocks the summary */}
-      <p className="mb-3 text-center text-xs font-semibold text-slate-500" role="status">
+      <p className="mb-3 text-center text-xs font-semibold text-slate-500" role={saveState === 'error' ? 'alert' : 'status'}>
         {saveState === 'saving' && 'Saving...'}
         {saveState === 'saved' && (
           <>Saved to your history. <Link href="/m/progress/workouts" className="text-brand-600 underline">View</Link></>
         )}
         {saveState === 'error' && (
           <>
-            Could not save. Try again{' '}
+            Could not save. Your workout is kept on this phone.{' '}
             <button type="button" onClick={onRetrySave} className="min-h-11 px-3 font-bold text-brand-600 underline">
               Retry
             </button>

@@ -62,6 +62,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
   const [logs, setLogs] = useState<AttendanceLog[]>(initialLogs)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
+  const [exporting, setExporting] = useState(false)
   
   // Filters
   // Filters
@@ -76,8 +77,11 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
     // Avoid fetching if it's the exact same as initial load
     if (dateRange === '7days') {
       setLogs(initialLogs)
+      setLoading(false)
       return
     }
+    // A slow answer for an earlier filter must not replace the current one.
+    let stale = false
 
     async function loadFilteredData() {
       setLoading(true)
@@ -104,16 +108,23 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
         if (customEnd) endDate = customEnd
       }
 
-      const res = await fetchAttendanceLogsAction(gymId, startDate, endDate, 'all')
-      if (res.success && res.data) {
-        setLogs(res.data as any)
-      } else {
-        toast.error(res.error || 'Failed to load logs')
+      try {
+        const res = await fetchAttendanceLogsAction(gymId, startDate, endDate, 'all')
+        if (stale) return
+        if (res.success && res.data) {
+          setLogs(res.data as any)
+        } else {
+          toast.error(res.error || 'Failed to load logs')
+        }
+      } catch {
+        if (stale) return
+        toast.error('Could not load the log. Check your internet and try again.')
       }
       setLoading(false)
     }
 
     loadFilteredData()
+    return () => { stale = true }
   }, [dateRange, gymId, initialLogs, customStart, customEnd])
 
   const filteredLogs = useMemo(() => {
@@ -169,7 +180,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
 
   const exportToExcel = async () => {
     try {
-      setLoading(true)
+      setExporting(true)
       const ExcelJS = (await import('exceljs')).default
       const workbook = new ExcelJS.Workbook()
       const sheet = workbook.addWorksheet('Attendance Log')
@@ -221,7 +232,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
       console.error(err)
       toast.error('Failed to export')
     } finally {
-      setLoading(false)
+      setExporting(false)
     }
   }
 
@@ -239,10 +250,11 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
         <div className="flex items-center gap-2">
           <button 
             onClick={exportToExcel}
-            disabled={loading || filteredLogs.length === 0}
+            disabled={loading || exporting || filteredLogs.length === 0}
+            aria-busy={exporting}
             className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-600 bg-surface border border-slate-200 rounded-lg hover:bg-slate-50 transition-all disabled:opacity-50"
           >
-            <Download className="w-4 h-4" /> Export
+            <Download className="w-4 h-4" /> {exporting ? 'Exporting...' : 'Export'}
           </button>
         </div>
       </div>

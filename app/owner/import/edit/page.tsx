@@ -352,7 +352,10 @@ export default function ImportEditPage() {
       setDoneResult({ success: imported, skipped, planSkipped });
       setStep("done");
     } catch (err: any) {
-      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : importErrorMessage(err));
+      // No answer at all: the server may still have imported, so a blind retry could double up.
+      setError(err instanceof TypeError
+        ? "Could not reach the server, so we do not know if the import went through. Check the Members page before trying again. Your file is still here."
+        : err instanceof Error ? err.message : importErrorMessage(err));
     } finally {
       setLoading(false);
     }

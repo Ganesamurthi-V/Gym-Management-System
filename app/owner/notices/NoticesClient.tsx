@@ -1,10 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Eye, EyeOff, Megaphone, Pencil, Trash2, X } from 'lucide-react'
-import { api, GymFlowAPIError } from '@/lib/api/client'
+import { api } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { isTempId, patchById, removeById, tempId, upsertBy } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import { cn, todayIST } from '@/lib/utils'
 import { addDays } from '@/lib/gamification/periods'
 import { formatDate } from '@/lib/member/member-utils'
@@ -25,24 +27,8 @@ const KIND_BADGE: Record<NoticeKind, string> = {
 const inputCls =
   'w-full rounded-xl border border-surface-border bg-surface px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200'
 
-function messageFor(err: unknown): string {
-  if (err instanceof GymFlowAPIError) {
-    if (err.code === 'TOO_MANY') return 'You can have up to 20 active notices. Hide or delete an old one first.'
-    return err.message
-  }
-  return 'Something went wrong. Please try again.'
-}
-
 export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[] }) {
-  const router = useRouter()
-
-  // Resync when router.refresh() delivers new server data.
-  const [notices, setNotices] = useState(serverNotices)
-  const [prevServer, setPrevServer] = useState(serverNotices)
-  if (serverNotices !== prevServer) {
-    setPrevServer(serverNotices)
-    setNotices(serverNotices)
-  }
+  const { value: notices, mutate, isPending } = useOptimistic(serverNotices, 'notices')
 
   const today = todayIST()
   const maxDate = addDays(today, 365)
@@ -52,10 +38,8 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [expiresOn, setExpiresOn] = useState('')
-  const [busy, setBusy] = useState<string | null>(null) // 'form' or a notice id
   const [formError, setFormError] = useState('')
   const [success, setSuccess] = useState('')
-  const [listError, setListError] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   // Chosen template (raw text) + typed values; title/body derive from them until the owner edits by hand.
@@ -77,8 +61,10 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
   const titleLen = title.trim().length
   const bodyLen = body.trim().length
   const invalidDate = expiresOn !== '' && (expiresOn < today || expiresOn > maxDate)
+  // One new notice at a time, and no second edit of a notice that is still saving.
+  const saving = isPending('create') || (editingId !== null && isPending(editingId))
   const canSubmit =
-    busy === null && placeholders.length === 0 && !invalidDate &&
+    !saving && placeholders.length === 0 && !invalidDate &&
     titleLen >= NOTICE_LIMITS.titleMin && bodyLen >= NOTICE_LIMITS.bodyMin
 
   function resetForm() {
@@ -102,55 +88,85 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  async function submit(e: React.FormEvent) {
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  // What the composer holds now, readable when a save fails later.
+  const composer = useRef({ editingId, untouched: true })
+  composer.current = {
+    editingId,
+    untouched: editingId === null && kind === 'info' && !title && !body && !expiresOn && !tpl,
+  }
+
+  function submit(e: React.FormEvent) {
     e.preventDefault()
     if (placeholders.length > 0) {
       setFormError(`Fill in ${placeholders.join(', ')} before posting.`)
       return
     }
     if (!canSubmit) return
-    setBusy('form'); setFormError(''); setSuccess('')
-    try {
-      const payload = {
-        kind, title: title.trim(), body: body.trim(),
-        expires_on: expiresOn === '' ? null : expiresOn,
-      }
-      if (editingId) await api.patch(`/api/notices/${editingId}`, payload)
-      else await api.post('/api/notices', payload)
-      setSuccess(editingId ? 'Notice updated' : 'Notice posted')
-      resetForm()
-      router.refresh()
-    } catch (err) {
-      setFormError(messageFor(err))
-    } finally {
-      setBusy(null)
+    const draft = { editingId, kind, title, body, expiresOn, tpl, values }
+    const payload = {
+      kind, title: title.trim(), body: body.trim(),
+      expires_on: expiresOn === '' ? null : expiresOn,
     }
+    const fields = { kind, title: payload.title, body: payload.body, expiresOn: payload.expires_on }
+    setFormError(''); setSuccess('')
+    resetForm()
+
+    // Put the draft back, unless the owner has already started on something else (then a toast says why).
+    const onRollback = (err: unknown) => {
+      if (!mounted.current || !composer.current.untouched) return false
+      setEditingId(draft.editingId); setKind(draft.kind); setTitle(draft.title); setBody(draft.body)
+      setExpiresOn(draft.expiresOn); setTpl(draft.tpl); setValues(draft.values)
+      setFormError(optimisticErrorMessage(err))
+      return true
+    }
+
+    const id = draft.editingId
+    if (id) {
+      void mutate({
+        key: id,
+        apply: list => patchById(list, id, fields),
+        commit: () => api.patch<{ data: { notice: GymNotice } }>(`/api/notices/${id}`, payload),
+        confirm: res => list => patchById(list, id, res.data.notice),
+        onSuccess: () => setSuccess('Notice updated'),
+        onRollback,
+      })
+      return
+    }
+    const row: GymNotice = { id: tempId(), ...fields, isActive: true, createdAt: new Date().toISOString() }
+    void mutate({
+      key: 'create',
+      apply: list => upsertBy(list, row),
+      commit: () => api.post<{ data: { notice: GymNotice } }>('/api/notices', payload),
+      confirm: res => list => upsertBy(list, res.data.notice),
+      onSuccess: () => setSuccess('Notice posted'),
+      onRollback,
+    })
   }
 
-  async function toggle(n: GymNotice) {
-    setBusy(n.id); setListError('')
-    try {
-      await api.patch(`/api/notices/${n.id}`, { is_active: !n.isActive })
-      router.refresh()
-    } catch (err) {
-      setListError(messageFor(err))
-    } finally {
-      setBusy(null)
-    }
+  // A failure (including the 20 active notices limit on Show) rolls the row back and toasts the reason.
+  function toggle(n: GymNotice) {
+    const isActive = !n.isActive
+    void mutate({
+      key: n.id,
+      apply: list => patchById(list, n.id, { isActive }),
+      commit: () => api.patch(`/api/notices/${n.id}`, { is_active: isActive }),
+    })
   }
 
-  async function remove(id: string) {
-    setBusy(id); setListError('')
-    try {
-      await api.delete(`/api/notices/${id}`)
-      setConfirmDeleteId(null)
-      if (editingId === id) resetForm()
-      router.refresh()
-    } catch (err) {
-      setListError(messageFor(err))
-    } finally {
-      setBusy(null)
-    }
+  function remove(id: string) {
+    setConfirmDeleteId(null)
+    void mutate({
+      key: id,
+      apply: list => removeById(list, id),
+      commit: () => api.delete(`/api/notices/${id}`),
+      // Only now: if the delete fails, the edit in progress must still be there.
+      onSuccess: () => { if (composer.current.editingId === id) resetForm() },
+    })
   }
 
   return (
@@ -170,8 +186,8 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
           <div className="flex flex-wrap gap-2">
             {NOTICE_TEMPLATES.map(t => (
               <button
-                key={t.id} type="button" onClick={() => applyTemplate(t.id)} disabled={busy !== null}
-                className="min-h-[44px] rounded-full border border-surface-border bg-surface-secondary px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                key={t.id} type="button" onClick={() => applyTemplate(t.id)}
+                className="min-h-[44px] rounded-full border border-surface-border bg-surface-secondary px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
               >
                 {t.label}
               </button>
@@ -276,16 +292,16 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
 
         <div className="flex flex-wrap gap-2">
           <button
-            type="submit" disabled={!canSubmit}
+            type="submit" disabled={!canSubmit} aria-busy={saving}
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-brand-500 px-5 text-sm font-bold text-white disabled:opacity-60"
           >
             <Megaphone className="h-4 w-4" />
-            {busy === 'form' ? 'Saving...' : editingId ? 'Save changes' : 'Post notice'}
+            {saving ? 'Saving...' : editingId ? 'Save changes' : 'Post notice'}
           </button>
           {editingId && (
             <button
-              type="button" onClick={resetForm} disabled={busy !== null}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-surface-border px-4 text-sm font-semibold text-slate-700 disabled:opacity-60"
+              type="button" onClick={resetForm}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-surface-border px-4 text-sm font-semibold text-slate-700"
             >
               <X className="h-4 w-4" /> Cancel edit
             </button>
@@ -294,7 +310,6 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
       </form>
 
       {/* List */}
-      {listError && <p role="alert" className="text-sm font-semibold text-red-600">{listError}</p>}
       {notices.length === 0 ? (
         <div className="card p-8 text-center text-sm text-slate-500">
           No notices yet. Pick a template above to post your first one.
@@ -307,9 +322,10 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
             const statusCls = expired
               ? 'bg-slate-100 text-slate-600'
               : n.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-            const rowBusy = busy === n.id
+            const creating = isTempId(n.id)
+            const rowBusy = isPending(n.id) || (creating && isPending('create'))
             return (
-              <li key={n.id} className="card p-4">
+              <li key={n.id} aria-busy={rowBusy} className={cn('card p-4', creating && 'opacity-60')}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-bold', KIND_BADGE[n.kind])}>{KIND_LABEL[n.kind]}</span>
                   <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-bold', statusCls)}>{status}</span>
@@ -320,17 +336,19 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
                   Posted {formatDate(n.createdAt)} · {n.expiresOn ? `Shows until ${formatDate(n.expiresOn)}` : 'No end date'}
                 </p>
 
-                {confirmDeleteId === n.id ? (
+                {creating ? (
+                  rowBusy && <p className="mt-3 text-sm font-semibold text-slate-500">Saving...</p>
+                ) : confirmDeleteId === n.id ? (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-slate-700">Delete this notice?</span>
                     <button
-                      onClick={() => remove(n.id)} disabled={busy !== null}
+                      onClick={() => remove(n.id)} disabled={rowBusy}
                       className="min-h-[44px] rounded-xl bg-red-500 px-4 text-sm font-bold text-white disabled:opacity-60"
                     >
-                      {rowBusy ? 'Deleting...' : 'Yes, delete'}
+                      Yes, delete
                     </button>
                     <button
-                      onClick={() => setConfirmDeleteId(null)} disabled={busy !== null}
+                      onClick={() => setConfirmDeleteId(null)}
                       className="min-h-[44px] rounded-xl border border-surface-border px-4 text-sm font-semibold text-slate-700 disabled:opacity-60"
                     >
                       Keep it
@@ -339,20 +357,20 @@ export function NoticesClient({ notices: serverNotices }: { notices: GymNotice[]
                 ) : (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
-                      onClick={() => toggle(n)} disabled={busy !== null}
+                      onClick={() => toggle(n)} disabled={rowBusy}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-surface-border px-3.5 text-sm font-semibold text-slate-700 disabled:opacity-60"
                     >
                       {n.isActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       {rowBusy ? 'Saving...' : n.isActive ? 'Hide' : 'Show'}
                     </button>
                     <button
-                      onClick={() => startEdit(n)} disabled={busy !== null}
+                      onClick={() => startEdit(n)} disabled={rowBusy}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-surface-border px-3.5 text-sm font-semibold text-slate-700 disabled:opacity-60"
                     >
                       <Pencil className="h-4 w-4" /> Edit
                     </button>
                     <button
-                      onClick={() => setConfirmDeleteId(n.id)} disabled={busy !== null}
+                      onClick={() => setConfirmDeleteId(n.id)} disabled={rowBusy}
                       className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-200 px-3.5 text-sm font-semibold text-red-600 disabled:opacity-60"
                     >
                       <Trash2 className="h-4 w-4" /> Delete

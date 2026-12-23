@@ -11,6 +11,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 import type { RenewalCategory, RenewalPageData, RenewalPlanOption } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
+import { submitProof } from './submitProof'
 import { RENEW_DRAFT_KEY, loadDraft, saveDraft } from './paymentDraft'
 import type { PaymentReceipt } from './RazorpayPayButton'
 import RenewStepper from './RenewStepper'
@@ -128,32 +129,20 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
 
   const submit = async (file: File, txn: string): Promise<string | null> => {
     if (!plan) return 'Please choose a plan.'
-    try {
-      const body = new FormData()
-      body.append('plan_key', plan.key)
-      body.append('file', file)
-      if (txn) body.append('transaction_id', txn)
-      // No Content-Type: the browser sets the multipart boundary.
-      const res = await fetch('/api/member/renewal', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        body,
+    const body = new FormData()
+    body.append('plan_key', plan.key)
+    body.append('file', file)
+    if (txn) body.append('transaction_id', txn)
+    const { error, refresh } = await submitProof(body)
+    if (!error) {
+      posthog.capture('renewal_request_submitted', {
+        payment_method: 'upi_proof',
+        membership_category: plan.category,
+        duration_months: plan.months,
       })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) {
-        posthog.capture('renewal_request_submitted', {
-          payment_method: 'upi_proof',
-          membership_category: plan.category,
-          duration_months: plan.months,
-        })
-        router.refresh()
-        return null
-      }
-      return json?.error?.message ?? 'Something went wrong. Please try again.'
-    } catch {
-      return 'Could not reach the server. Check your connection and try again.'
     }
+    if (refresh) router.refresh()
+    return error
   }
 
   if (options.online) {

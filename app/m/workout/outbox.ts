@@ -1,0 +1,125 @@
+'use client'
+
+/**
+ * Finished workouts that the server has not confirmed yet.
+ *
+ * A session is written to the phone BEFORE it is sent and removed only on confirmation, so leaving the
+ * page, closing the app or a dead connection cannot lose it. Sending again is safe: the server keeps one
+ * row per client_id. Entries are kept per signed-in member, so a shared phone never sends one member's
+ * workout under another's login.
+ */
+
+import { useSyncExternalStore } from 'react'
+import posthog from 'posthog-js'
+import toast from 'react-hot-toast'
+import { api } from '@/lib/api/client'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+
+export type WorkoutPayload = {
+  client_id: string
+  program_name: string
+  day_label: string
+  started_at: string
+  duration_seconds: number
+  exercises: { name: string; sets: { reps: number | null; weight_kg: number | null; done: boolean }[] }[]
+}
+
+export type OutboxEntry = {
+  payload: WorkoutPayload
+  sending: boolean
+  /** Why the last try failed; null while the first try is still on its way. */
+  error: string | null
+}
+
+const PREFIX = 'gf-unsaved-workouts:'
+const NOT_SENT = 'The app was closed before this was saved.'
+const EMPTY: OutboxEntry[] = []
+
+let owner = ''
+let entries: OutboxEntry[] = EMPTY
+const listeners = new Set<() => void>()
+const savedIds = new Set<string>()
+const savedListeners = new Set<() => void>()
+const inFlight = new Map<string, Promise<boolean>>()
+
+function set(next: OutboxEntry[]) {
+  entries = next
+  try {
+    if (next.length === 0) localStorage.removeItem(PREFIX + owner)
+    else localStorage.setItem(PREFIX + owner, JSON.stringify(next.map((e) => e.payload)))
+  } catch { /* storage blocked: the entry lives as long as the app stays open */ }
+  listeners.forEach((l) => l())
+}
+
+/** Load what this member still has unsent. Safe to call repeatedly. */
+export function openOutbox(memberId: string): void {
+  if (memberId === owner) return
+  owner = memberId
+  entries = EMPTY
+  try {
+    const stored = JSON.parse(localStorage.getItem(PREFIX + owner) ?? '[]') as WorkoutPayload[]
+    entries = stored
+      .filter((p) => p?.client_id && Array.isArray(p.exercises))
+      .map((payload) => ({ payload, sending: inFlight.has(payload.client_id), error: inFlight.has(payload.client_id) ? null : NOT_SENT }))
+  } catch { /* unreadable or blocked storage */ }
+  listeners.forEach((l) => l())
+}
+
+const patch = (id: string, fields: Partial<OutboxEntry>) =>
+  set(entries.map((e) => (e.payload.client_id === id ? { ...e, ...fields } : e)))
+
+/** Resolves true once the server has it. Never rejects; a failure stays in the outbox. */
+export function saveWorkout(payload: WorkoutPayload): Promise<boolean> {
+  const id = payload.client_id
+  const running = inFlight.get(id)
+  if (running) return running
+
+  const known = entries.some((e) => e.payload.client_id === id)
+  if (known) patch(id, { sending: true })
+  else set([...entries, { payload, sending: true, error: null }])
+
+  const sentFor = owner
+  const request = api
+    .post('/api/member/workout-sessions', payload)
+    .then(() => {
+      savedIds.add(id)
+      if (sentFor === owner) set(entries.filter((e) => e.payload.client_id !== id))
+      posthog.capture('workout_session_saved', {
+        duration_seconds: payload.duration_seconds,
+        exercise_count: payload.exercises.length,
+        completed_set_count: payload.exercises.reduce((n, ex) => n + ex.sets.filter((s) => s.done).length, 0),
+      })
+      savedListeners.forEach((l) => l())
+      return true
+    })
+    .catch((err: unknown) => {
+      if (sentFor === owner) patch(id, { sending: false, error: optimisticErrorMessage(err).replace(', so your change was undone', '') })
+      toast.error('Your workout is not saved yet. It is kept on this phone: tap Retry.')
+      return false
+    })
+    .finally(() => inFlight.delete(id))
+  inFlight.set(id, request)
+  return request
+}
+
+export function discardWorkout(clientId: string): void {
+  set(entries.filter((e) => e.payload.client_id !== clientId))
+}
+
+export const isWorkoutSaved = (clientId: string): boolean => savedIds.has(clientId)
+
+export const unsentWorkouts = (): OutboxEntry[] => entries
+
+export function onWorkoutSaved(listener: () => void): () => void {
+  savedListeners.add(listener)
+  return () => { savedListeners.delete(listener) }
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function useUnsentWorkouts(): OutboxEntry[] {
+  return useSyncExternalStore(subscribe, unsentWorkouts, () => EMPTY)
+}

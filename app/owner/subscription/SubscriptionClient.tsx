@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo, useTransition } from 'react'
 import QRCode from 'qrcode'
 import { createPortal } from 'react-dom'
 import {
@@ -75,7 +75,10 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   const router = useRouter()
   const [step, setStep] = useState(1)
   const [selectedPlan, setSelectedPlan] = useState<PlanId>('monthly')
-  const [freeBusy, setFreeBusy] = useState(false)
+  const [freeSaving, setFreeSaving] = useState(false)
+  // Stays busy until the refreshed page has arrived, so the button cannot be tapped twice.
+  const [refreshing, startRefresh] = useTransition()
+  const freeBusy = freeSaving || refreshing
   const [freeError, setFreeError] = useState('')
 
   /*
@@ -200,11 +203,17 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }, [latestRequest, subState])
 
   const syncSubscription = useCallback(async () => {
-    const res = await fetch('/api/subscription/sync')
-    const json = await res.json()
-    if (!res.ok || !json.data) return
+    let data
+    try {
+      const res = await fetch('/api/subscription/sync')
+      const json = await res.json()
+      if (!res.ok || !json.data) return
+      data = json.data
+    } catch {
+      return // Offline during a background poll: try again next tick.
+    }
 
-    const { latestRequest: reqData, gym: gymData } = json.data
+    const { latestRequest: reqData, gym: gymData } = data
 
     if (reqData !== undefined) setLiveRequest(reqData)
     if (gymData) {
@@ -297,15 +306,15 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }
 
   async function continueOnFree() {
-    setFreeBusy(true)
+    setFreeSaving(true)
     setFreeError('')
     try {
       await api.post('/api/subscription/free')
-      router.refresh()
+      startRefresh(() => router.refresh())
     } catch (err) {
-      setFreeError(err instanceof GymFlowAPIError ? err.message : 'Could not switch to the free forever plan. Please try again.')
+      setFreeError(err instanceof GymFlowAPIError && err.code !== 'UNKNOWN' ? err.message : 'Could not switch to the free forever plan. Please try again.')
     } finally {
-      setFreeBusy(false)
+      setFreeSaving(false)
     }
   }
 
@@ -327,16 +336,24 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
 
     // Raw fetch (multipart upload), so send the CSRF header lib/api/client.ts would add.
     // No Content-Type: the browser sets the multipart boundary itself.
-    const res = await fetch('/api/subscription/request', {
-      method: 'POST',
-      body: fd,
-      credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    })
-    const json = await res.json()
-
-    if (!res.ok) {
-      setError(json.error ?? 'Something went wrong. Please try again.')
+    try {
+      const res = await fetch('/api/subscription/request', {
+        method: 'POST',
+        body: fd,
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+      if (!res.ok) {
+        // An upload limit upstream of our route answers with an HTML page, not JSON.
+        const json = await res.json().catch(() => null)
+        setError(typeof json?.error === 'string' ? json.error : 'Something went wrong. Please try again.')
+        // 409 includes "already pending": an earlier try whose answer was lost did arrive.
+        if (res.status === 409) void syncSubscription()
+        setSubmitting(false)
+        return
+      }
+    } catch {
+      setError('Could not connect. Check your internet and try again. Your file is still attached.')
       setSubmitting(false)
       return
     }
@@ -706,7 +723,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
             </div>
 
             {error && (
-              <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-lg text-sm font-semibold border border-red-100">
+              <div role="alert" className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-lg text-sm font-semibold border border-red-100">
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                 {error}
               </div>
@@ -715,6 +732,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
             <button
               type="submit"
               disabled={submitting || !file}
+              aria-busy={submitting}
               className={cn(
                 'w-full min-h-[48px] rounded-xl font-bold transition-all flex items-center justify-center gap-2',
                 submitting || !file
@@ -878,7 +896,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
             <h3 className="text-lg font-bold text-slate-900">Continue on the free forever plan (up to {PLAN_MEMBER_LIMIT} members)</h3>
             <p className="text-sm text-slate-500">Keep using GymFlow for free with up to {PLAN_MEMBER_LIMIT} members, or choose a paid plan below for everyone.</p>
             {freeError && (
-              <div className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-lg text-sm font-semibold border border-red-100">
+              <div role="alert" className="flex items-center gap-2 text-red-600 bg-red-50 p-3 rounded-lg text-sm font-semibold border border-red-100">
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                 {freeError}
               </div>

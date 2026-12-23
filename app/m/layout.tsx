@@ -115,7 +115,7 @@ export default async function MemberLayout({
     <>
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
-      <MemberShell>{children}</MemberShell>
+      <MemberShell memberId={user?.id}>{children}</MemberShell>
       <ClarityScript app="member" />
       <PostHogProvider app="member" userId={user?.id} />
     </>

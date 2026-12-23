@@ -8,6 +8,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 import type { RenewalPageData } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from '../renew/UpiPayPanel'
 import ProofUpload from '../renew/ProofUpload'
+import { submitProof } from '../renew/submitProof'
 import { DUE_DRAFT_KEY, loadDraft, saveDraft } from '../renew/paymentDraft'
 import RazorpayPayButton, { type PaymentReceipt } from '../renew/RazorpayPayButton'
 import PaymentSuccess from '../renew/PaymentSuccess'
@@ -128,28 +129,14 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
 
   const submit = async (file: File, txn: string): Promise<string | null> => {
     if (amountError) return amountError
-    try {
-      const body = new FormData()
-      body.append('kind', 'due')
-      body.append('amount', String(amount))
-      body.append('file', file)
-      if (txn) body.append('transaction_id', txn)
-      // No Content-Type: the browser sets the multipart boundary.
-      const res = await fetch('/api/member/renewal', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        body,
-      })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) {
-        router.refresh()
-        return null
-      }
-      return json?.error?.message ?? 'Something went wrong. Please try again.'
-    } catch {
-      return 'Could not reach the server. Check your connection and try again.'
-    }
+    const body = new FormData()
+    body.append('kind', 'due')
+    body.append('amount', String(amount))
+    body.append('file', file)
+    if (txn) body.append('transaction_id', txn)
+    const { error, refresh } = await submitProof(body)
+    if (refresh) router.refresh()
+    return error
   }
 
   const stepTitle = 'text-base font-bold text-slate-900'

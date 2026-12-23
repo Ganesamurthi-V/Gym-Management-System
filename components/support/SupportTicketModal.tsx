@@ -1,11 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import posthog from 'posthog-js'
 import { Send, Loader2, X, AlertCircle, LifeBuoy, MessageSquareHeart, Star } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
+import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { tempId } from '@/lib/optimistic/core'
+import { addPendingTicket, SUPPORT_SCOPE, type SupportData, type SupportTicket } from './supportState'
 
 type Tab = 'support' | 'feedback'
 
@@ -39,13 +43,40 @@ const RATING_HINTS: Record<number, string> = {
   5: 'Love it — thank you!',
 }
 
+/** A ticket that failed after its form left the screen, so the words are not lost. */
+let unsentTicket: { subject: string; message: string; type: string } | null = null
+
+const OFFLINE = 'Could not connect. Check your internet and try again.'
+
+/** Throws our own message on an error answer; a dropped connection rejects as it is. */
+async function postTicket(body: object, fallback: string) {
+  const res = await fetch('/api/support/ticket', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new GymFlowAPIError(res.status, 'SUPPORT_FAILED', typeof data?.error === 'string' ? data.error : fallback)
+}
+
 export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('support')
 
   // Support form
-  const [subject, setSubject] = useState('')
-  const [message, setMessage] = useState('')
-  const [type, setType] = useState('query')
+  const [subject, setSubject] = useState(() => unsentTicket?.subject ?? '')
+  const [message, setMessage] = useState(() => unsentTicket?.message ?? '')
+  const [type, setType] = useState(() => unsentTicket?.type ?? 'query')
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
+  // Brings the form back after a failed send, whatever the opener thinks.
+  const [reopened, setReopened] = useState(false)
+  const mutate = useOptimisticMutate<SupportData>(SUPPORT_SCOPE)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const open = isOpen || reopened
 
   // Feedback form
   const [rating, setRating] = useState(0)
@@ -63,17 +94,24 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
 
   // Lock body scroll while the modal is open so the page behind it can't scroll.
   useEffect(() => {
-    if (!isOpen) return
+    if (!open) return
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = prev
     }
-  }, [isOpen])
+  }, [open])
 
-  if (!isOpen || !mounted) return null
+  if (!open || !mounted) return null
 
-  function resetAndClose() {
+  function close() {
+    setReopened(false)
+    onClose()
+  }
+
+  function resetForm() {
+    unsentTicket = null
+    setSendError('')
     setSubject('')
     setMessage('')
     setType('query')
@@ -82,36 +120,75 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
     setTopic('')
     setFeedbackComment('')
     setTab('support')
-    onClose()
   }
 
+  function resetAndClose() {
+    // While a ticket is on its way the words are kept until the server has answered.
+    if (!sending) resetForm()
+    close()
+  }
+
+  // The form closes at once and the ticket shows as "Sending" on the support page. A ticket
+  // is never called sent before the server says so.
   async function submitSupport(e: React.FormEvent) {
     e.preventDefault()
-    if (!subject || !message) return
+    const draft = { subject: subject.trim(), message: message.trim(), type }
+    if (!draft.subject || !draft.message || sending) return
 
-    setLoading(true)
-    try {
-      const res = await fetch('/api/support/ticket', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject, message, type }),
-      })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) throw new Error(data?.error || 'Failed to submit ticket')
-
-      posthog.capture('support_ticket_submitted', { ticket_type: type })
-      toast.success('Support ticket submitted. We will get back to you soon!')
-      resetAndClose()
-      router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to submit ticket')
-    } finally {
-      setLoading(false)
+    const ticket: SupportTicket = {
+      ...draft,
+      id: tempId(),
+      gym_id: '',
+      status: 'open',
+      created_at: new Date().toISOString(),
+      resolved_at: null,
     }
+    const key = `ticket:${draft.type}:${draft.subject}:${draft.message}`
+    setSending(true)
+    setSendError('')
+    close()
+    toast.loading('Sending your ticket…', { id: key })
+
+    await mutate({
+      key,
+      apply: (data) => addPendingTicket(data, ticket),
+      commit: () => postTicket(draft, 'Failed to submit ticket'),
+      onSuccess: () => {
+        posthog.capture('support_ticket_submitted', { ticket_type: draft.type })
+        toast.success('Support ticket submitted. We will get back to you soon!', { id: key })
+        unsentTicket = null
+        if (mountedRef.current) {
+          setSubject('')
+          setMessage('')
+          setType('query')
+        }
+      },
+      onRollback: (err) => {
+        // No answer means it may have arrived; the list refreshes and shows it if so.
+        const text = err instanceof GymFlowAPIError
+          ? err.message
+          : 'Could not connect. Check Open Issues before sending again, it may have arrived.'
+        unsentTicket = draft
+        if (!mountedRef.current) {
+          toast.error(`${text} Your words are kept: open Support to send them again.`, { id: key })
+          return true
+        }
+        toast.dismiss(key)
+        setSubject(draft.subject)
+        setMessage(draft.message)
+        setType(draft.type)
+        setSendError(text)
+        setTab('support')
+        setReopened(true)
+        return true
+      },
+    })
+    if (mountedRef.current) setSending(false)
   }
 
   async function submitFeedback(e: React.FormEvent) {
     e.preventDefault()
+    if (loading) return
     if (rating < 1) {
       toast.error('Please pick a star rating first')
       return
@@ -119,25 +196,25 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
 
     setLoading(true)
     try {
-      const res = await fetch('/api/support/ticket', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'feedback',
-          rating,
-          // The chip becomes the subject so the team can scan feedback at a glance.
-          subject: topic || undefined,
-          message: feedbackComment.trim(),
-        }),
-      })
-      const data = await res.json().catch(() => null)
-      if (!res.ok) throw new Error(data?.error || 'Failed to send feedback')
+      await postTicket({
+        type: 'feedback',
+        rating,
+        // The chip becomes the subject so the team can scan feedback at a glance.
+        subject: topic || undefined,
+        message: feedbackComment.trim(),
+      }, 'Failed to send feedback')
 
       toast.success('Thanks for the feedback! It really helps us improve.')
-      resetAndClose()
+      // Only the feedback fields: an unsent support ticket stays.
+      setRating(0)
+      setHoverRating(0)
+      setTopic('')
+      setFeedbackComment('')
+      setTab('support')
+      close()
       router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to send feedback')
+    } catch (err) {
+      toast.error(err instanceof GymFlowAPIError ? err.message : OFFLINE)
     } finally {
       setLoading(false)
     }
@@ -237,11 +314,16 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
         {/* ── Support tab ── */}
         {tab === 'support' && (
           <form onSubmit={submitSupport} className="p-5 space-y-5">
+            {sendError && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{sendError}</p>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
                 What can we help you with?
               </label>
               <select
+                disabled={sending}
                 value={type}
                 onChange={e => setType(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
@@ -258,6 +340,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
                 Subject
               </label>
               <input
+                disabled={sending}
                 type="text"
                 value={subject}
                 onChange={e => setSubject(e.target.value)}
@@ -272,6 +355,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
                 Message Details
               </label>
               <textarea
+                disabled={sending}
                 value={message}
                 onChange={e => setMessage(e.target.value)}
                 placeholder="Please provide as much detail as possible..."
@@ -300,11 +384,12 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
               </button>
               <button
                 type="submit"
-                disabled={loading || !subject || !message}
+                disabled={sending || !subject.trim() || !message.trim()}
+                aria-busy={sending}
                 className="px-5 py-2.5 bg-brand-500 text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/20 hover:bg-brand-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
-                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                {loading ? 'Submitting...' : 'Submit Ticket'}
+                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {sending ? 'Sending...' : 'Submit Ticket'}
               </button>
             </div>
           </form>
@@ -406,6 +491,7 @@ export default function SupportTicketModal({ isOpen, onClose }: { isOpen: boolea
               <button
                 type="submit"
                 disabled={loading || rating < 1}
+                aria-busy={loading}
                 className="px-5 py-2.5 bg-brand-500 text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-500/20 hover:bg-brand-700 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquareHeart className="w-4 h-4" />}

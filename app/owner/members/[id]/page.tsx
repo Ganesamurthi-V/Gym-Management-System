@@ -1,6 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
 import { MemberDetailClient } from './MemberDetailClient'
-import { getMemberStatus, getDaysRemaining } from '@/lib/utils'
 import { notFound } from 'next/navigation'
 import { requireOwnerAccess } from '@/lib/owner/access'
 
@@ -40,22 +39,11 @@ export default async function MemberDetailPage({
 
   const gym = Array.isArray(member.gym) ? member.gym[0] : member.gym
 
-  const latestMembership = memberships?.[0] ?? null
-  const status = latestMembership
-    ? getMemberStatus(latestMembership.end_date)
-    : 'expired'
-
-  const daysRemaining = latestMembership
-    ? getDaysRemaining(latestMembership.end_date)
-    : -999
-
   return (
     <MemberDetailClient
       member={member}
       memberships={memberships ?? []}
       attendance={attendance ?? []}
-      status={status}
-      daysRemaining={daysRemaining}
       gymName={gym?.name}
     />
   )

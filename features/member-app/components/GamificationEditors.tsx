@@ -6,7 +6,7 @@
  * The three configuration editors of the Gamification tab. Each is a thin form
  * over the pure helpers in ../utils/gamificationConfig.ts (which own the
  * parsing, bounds and messages) and hands a settings PATCH to `onSave`; the
- * panel owns the server call, the toast and the refresh.
+ * panel owns the server call, the toast and the rollback.
  *
  * An editor is mounted only while it is open, so its form state starts from the
  * saved settings each time and a background refresh of the page cannot
@@ -43,10 +43,11 @@ import Modal, { Field, PrimaryButton, SecondaryButton, fieldDescribedBy, inputCl
 
 export interface EditorProps {
   settings: GamificationSettings
-  /** Resolves true when the patch was saved (the editor then closes). */
-  onSave: (patch: GamificationSettingsPatch) => Promise<boolean>
+  /** Closes the editor and saves in the background. */
+  onSave: (patch: GamificationSettingsPatch) => void
   onClose: () => void
-  saving: boolean
+  /** Why the last save of these values failed. */
+  error?: string
 }
 
 // ─── XP Multipliers ──────────────────────────────────────────────────────────
@@ -57,7 +58,7 @@ const XP_FIELDS: Array<{ key: keyof XpBaseForm; label: string; limit: { min: num
   { key: 'xpPortalActivation', label: 'XP for activating the member app', limit: SETTINGS_LIMITS.xpPortalActivation },
 ]
 
-export function XpMultipliersEditor({ settings, onSave, onClose, saving }: EditorProps) {
+export function XpMultipliersEditor({ settings, onSave, onClose, error: saveError }: EditorProps) {
   const [base, setBase] = useState<XpBaseForm>(() => xpBaseToForm(settings))
   const [rules, setRules] = useState<XpMultiplier[]>(() => settings.xpMultipliers)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -88,14 +89,14 @@ export function XpMultipliersEditor({ settings, onSave, onClose, saving }: Edito
     setDraft(null)
   }
 
-  async function save() {
+  function save() {
     const parsed = parseXpBaseForm(base)
     if (!parsed.ok) {
       setErrors(parsed.errors)
       return
     }
     setErrors({})
-    if (await onSave({ ...parsed.value, xpMultipliers: rules })) onClose()
+    onSave({ ...parsed.value, xpMultipliers: rules })
   }
 
   if (draft) {
@@ -216,15 +217,15 @@ export function XpMultipliersEditor({ settings, onSave, onClose, saving }: Edito
       title="XP Multipliers"
       description="How much XP members earn, and bonus days that multiply it."
       onClose={onClose}
-      busy={saving}
       footer={
         <>
-          <SecondaryButton onClick={onClose} disabled={saving}>Cancel</SecondaryButton>
-          <PrimaryButton onClick={save} busy={saving}>Save</PrimaryButton>
+          <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+          <PrimaryButton onClick={save}>Save</PrimaryButton>
         </>
       }
     >
       <div className="space-y-5">
+        {saveError && <p role="alert" className="text-sm font-medium text-red-600">{saveError}</p>}
         <div className="space-y-4">
           {XP_FIELDS.map(({ key, label, limit }) => {
             const id = `xp-${key}`
@@ -329,20 +330,20 @@ const BADGE_GROUPS = (() => {
   return groups
 })()
 
-export function BadgeRulesEditor({ settings, onSave, onClose, saving }: EditorProps) {
+export function BadgeRulesEditor({ settings, onSave, onClose, error: saveError }: EditorProps) {
   const [form, setForm] = useState<BadgeForm>(() => badgeRulesToForm(settings.badgeRules))
   const [errors, setErrors] = useState<FieldErrors>({})
 
   const anyCustom = EDITABLE_BADGES.some(badge => form[badge.code] !== String(badge.defaultThreshold))
 
-  async function save() {
+  function save() {
     const parsed = parseBadgeForm(form)
     if (!parsed.ok) {
       setErrors(parsed.errors)
       return
     }
     setErrors({})
-    if (await onSave({ badgeRules: parsed.value })) onClose()
+    onSave({ badgeRules: parsed.value })
   }
 
   return (
@@ -350,15 +351,15 @@ export function BadgeRulesEditor({ settings, onSave, onClose, saving }: EditorPr
       title="Badge Rules"
       description="Change what it takes to unlock each badge."
       onClose={onClose}
-      busy={saving}
       footer={
         <>
-          <SecondaryButton onClick={onClose} disabled={saving}>Cancel</SecondaryButton>
-          <PrimaryButton onClick={save} busy={saving}>Save</PrimaryButton>
+          <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+          <PrimaryButton onClick={save}>Save</PrimaryButton>
         </>
       }
     >
       <div className="space-y-5">
+        {saveError && <p role="alert" className="text-sm font-medium text-red-600">{saveError}</p>}
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-slate-500">Badges a member has already unlocked stay unlocked.</p>
           <button
@@ -448,18 +449,18 @@ const GOAL_OPTIONS = Array.from(
   (_, i) => SETTINGS_LIMITS.weeklyGoalDays.min + i,
 )
 
-export function AchievementConfigEditor({ settings, onSave, onClose, saving }: EditorProps) {
+export function AchievementConfigEditor({ settings, onSave, onClose, error: saveError }: EditorProps) {
   const [form, setForm] = useState<AchievementConfigForm>(() => achievementConfigToForm(settings))
   const [errors, setErrors] = useState<FieldErrors>({})
 
-  async function save() {
+  function save() {
     const parsed = parseAchievementConfigForm(form)
     if (!parsed.ok) {
       setErrors(parsed.errors)
       return
     }
     setErrors({})
-    if (await onSave(parsed.value)) onClose()
+    onSave(parsed.value)
   }
 
   const prizeFields = [
@@ -472,15 +473,15 @@ export function AchievementConfigEditor({ settings, onSave, onClose, saving }: E
       title="Achievement Config"
       description="The weekly goal members aim for, and prizes for your leaders."
       onClose={onClose}
-      busy={saving}
       footer={
         <>
-          <SecondaryButton onClick={onClose} disabled={saving}>Cancel</SecondaryButton>
-          <PrimaryButton onClick={save} busy={saving}>Save</PrimaryButton>
+          <SecondaryButton onClick={onClose}>Cancel</SecondaryButton>
+          <PrimaryButton onClick={save}>Save</PrimaryButton>
         </>
       }
     >
       <div className="space-y-5">
+        {saveError && <p role="alert" className="text-sm font-medium text-red-600">{saveError}</p>}
         <fieldset>
           <legend className="block text-xs font-semibold text-slate-600 mb-1.5">Weekly goal (days per week)</legend>
           <div role="radiogroup" aria-label="Weekly goal in days" className="flex flex-wrap gap-1.5">

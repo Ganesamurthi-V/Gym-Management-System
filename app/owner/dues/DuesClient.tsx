@@ -1,12 +1,15 @@
 'use client'
 
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import { MessageCircle, Check, IndianRupee, AlertCircle } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
-import { useRouter } from 'next/navigation'
+import toast from 'react-hot-toast'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { claimMoneyKey, planCollection, postMoney, setBalance, sumPending, type MoneySlots } from '@/lib/optimistic/money'
 
 interface DueMember {
   id: string
@@ -20,11 +23,23 @@ interface DueMember {
 interface Props {
   members: DueMember[]
   gymId: string
-  totalDues: number
 }
 
-export function DuesClient({ members: initialMembers, gymId, totalDues }: Props) {
-  const [members, setMembers] = useState(initialMembers)
+// Outside the component: a retry after a dropped connection must reuse its key even if the page was left and reopened.
+const idemSlots: MoneySlots = new Map()
+
+function matchesSearch(m: DueMember, search: string) {
+  if (!search) return true
+  const query = search.toLowerCase()
+  return m.name.toLowerCase().includes(query) ||
+    m.phone.includes(query) ||
+    String(m.member_number).includes(query)
+}
+
+export function DuesClient({ members: serverMembers, gymId }: Props) {
+  // Scoped so a payment still saving stays applied (and locked) if the owner leaves and comes back.
+  const { value: members, mutate, isPending, anyPending } = useOptimistic(serverMembers, 'dues')
+  const totalDues = sumPending(members)
   const [paying, setPaying] = useState<string | null>(null)
 
   // Auto-refresh when due payments are recorded or members' pending amounts change.
@@ -32,19 +47,17 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
   const [payAmount, setPayAmount] = useState('')
   const [payMode, setPayMode] = useState<string>('cash')
   const [searchQuery, setSearchQuery] = useState('')
-  const [collecting, setCollecting] = useState(false)
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
-  const router = useRouter()
+  const [formError, setFormError] = useState<string | null>(null)
+  // Read by a rollback that happens after later renders.
+  const openRef = useRef({ paying, searchQuery, mounted: false })
+  openRef.current.paying = paying
+  openRef.current.searchQuery = searchQuery
+  useEffect(() => {
+    openRef.current.mounted = true
+    return () => { openRef.current.mounted = false }
+  }, [])
 
-  const filteredMembers = useMemo(() => {
-    if (!searchQuery) return members
-    const query = searchQuery.toLowerCase()
-    return members.filter(m =>
-      m.name.toLowerCase().includes(query) ||
-      m.phone.includes(query) ||
-      String(m.member_number).includes(query)
-    )
-  }, [members, searchQuery])
+  const filteredMembers = useMemo(() => members.filter(m => matchesSearch(m, searchQuery)), [members, searchQuery])
 
   function buildDueWhatsApp(phone: string, name: string, amount: number) {
     const msg = encodeURIComponent(
@@ -55,51 +68,55 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
     return `https://wa.me/${num}?text=${msg}`
   }
 
-  async function handleCollect(member: DueMember) {
-    const amt = parseInt(payAmount)
-    if (!amt || amt <= 0) return
-    const collect = Math.min(amt, member.pending_amount)
-    const newPending = member.pending_amount - collect
+  function handleCollect(member: DueMember) {
+    const plan = planCollection(member.pending_amount, parseInt(payAmount))
+    if (!plan || isPending(member.id)) return
+    const enteredAmount = payAmount
+    const mode = payMode
+    const payload = { member_id: member.id, amount: plan.collect, payment_mode: mode }
+    const claim = claimMoneyKey(idemSlots, member.id, payload, plan.newPending)
 
-    setCollecting(true)
+    setPaying(null)
+    setPayAmount('')
+    setPayMode('cash')
+    setFormError(null)
 
-    try {
-      const payload = { member_id: member.id, amount: collect, payment_mode: payMode }
-      const res = await fetch('/api/dues/collect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      idemSlot.current = null
-      const result = await res.json()
-      // 409 DUPLICATE_REQUEST means this exact payment is already saved: treat as done.
-      if (!res.ok && !(await isDuplicateResponse(res))) throw new Error(result.error?.message || 'Failed to record payment')
-
-      // If dues are fully cleared, stop any active due-reminder cycle.
-      if (newPending === 0 && member.phone?.replace(/\D/g, '').length >= 10) {
-        fetch('/api/whatsapp/automation/due-cleared', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-          body: JSON.stringify({
-            memberId: member.id,
-            dueDate:  new Date().toISOString().slice(0, 10),
-          }),
-        }).catch(() => {})
-      }
-
-      setMembers(prev => prev
-        .map(m => m.id === member.id ? { ...m, pending_amount: newPending } : m)
-        .filter(m => m.pending_amount > 0)
-      )
-      setPaying(null)
-      setPayAmount('')
-      setPayMode('cash')
-      setCollecting(false)
-      router.refresh()
-    } catch (err: any) {
-      alert(err.message || 'Failed to record payment. Please try again.')
-      setCollecting(false)
-    }
+    void mutate({
+      key: member.id,
+      apply: list => setBalance(list, member.id, claim.newPending),
+      commit: () => postMoney<{ collected: number; new_pending: number }>('/api/dues/collect', payload, claim.key, claim.release),
+      onSuccess: ({ data }) => {
+        toast.success(data
+          ? `Payment recorded: ${formatCurrency(data.collected)} from ${member.name}`
+          : `This payment from ${member.name} was already recorded`)
+        // If dues are fully cleared, stop any active due-reminder cycle.
+        if ((data?.new_pending ?? claim.newPending) === 0 && member.phone?.replace(/\D/g, '').length >= 10) {
+          fetch('/api/whatsapp/automation/due-cleared', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify({
+              memberId: member.id,
+              dueDate:  new Date().toISOString().slice(0, 10),
+            }),
+          }).catch(() => {})
+        }
+      },
+      onRollback: err => {
+        const message = optimisticErrorMessage(err)
+        const open = openRef.current
+        // Reopen with the input intact, unless the owner has moved on or the row cannot show it.
+        if (open.mounted && open.paying === null && matchesSearch(member, open.searchQuery)
+          && !(err instanceof GymFlowAPIError && err.code === 'NOTHING_DUE')) {
+          setPaying(member.id)
+          setPayAmount(enteredAmount)
+          setPayMode(mode)
+          setFormError(message)
+        } else {
+          toast.error(`${member.name}: ${message}`)
+        }
+        return true
+      },
+    })
   }
 
   return (
@@ -112,7 +129,8 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
             <AlertCircle className="w-4 h-4 text-red-500" />
             <div>
               <p className="text-xs text-slate-400">Total Pending</p>
-              <p className="text-sm xs:text-base font-bold text-red-600">{formatCurrency(totalDues)}</p>
+              <p className="text-sm xs:text-base font-bold text-red-600" aria-busy={anyPending}>{formatCurrency(totalDues)}</p>
+              {anyPending && <p className="text-[10px] text-slate-400" role="status">Saving...</p>}
             </div>
           </div>
         </div>
@@ -130,7 +148,8 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
             <AlertCircle className="w-4 h-4 text-red-500" />
             <div>
               <p className="text-xs text-slate-400">Total Pending</p>
-              <p className="text-sm xs:text-base font-bold text-red-600">{formatCurrency(totalDues)}</p>
+              <p className="text-sm xs:text-base font-bold text-red-600" aria-busy={anyPending}>{formatCurrency(totalDues)}</p>
+              {anyPending && <p className="text-[10px] text-slate-400" role="status">Saving...</p>}
             </div>
           </div>
         </div>
@@ -146,7 +165,7 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
         <div className="card overflow-hidden">
           <div className="space-y-3">
             {filteredMembers.map(member => (
-              <div key={member.id} className="card p-4 hover:shadow-md transition-shadow">
+              <div key={member.id} aria-busy={isPending(member.id)} className="card p-4 hover:shadow-md transition-shadow">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-red-50 rounded-xl flex items-center justify-center flex-shrink-0">
                     <span className="text-red-600 font-bold text-sm">
@@ -162,18 +181,21 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
                   </div>
                   <div className="text-right flex-shrink-0">
                     <p className="font-bold text-red-600">{formatCurrency(member.pending_amount)}</p>
-                    <p className="text-xs text-slate-400">pending</p>
+                    <p className="text-xs text-slate-400">{isPending(member.id) ? 'Saving...' : 'pending'}</p>
                   </div>
                   <div className="flex items-center gap-1.5 ml-2">
-                    <a href={buildDueWhatsApp(member.phone, member.name, member.pending_amount)}
+                    {/* No reminder while saving: it would quote a balance the server has not confirmed. */}
+                    <a href={isPending(member.id) ? undefined : buildDueWhatsApp(member.phone, member.name, member.pending_amount)}
+                      aria-disabled={isPending(member.id)}
                       target="_blank" rel="noopener noreferrer"
-                      className="w-8 h-8 bg-emerald-500 text-white rounded-lg flex items-center justify-center hover:bg-emerald-600 transition-colors"
+                      className="w-8 h-8 bg-emerald-500 text-white rounded-lg flex items-center justify-center hover:bg-emerald-600 transition-colors aria-disabled:opacity-60"
                     >
                       <MessageCircle className="w-4 h-4" />
                     </a>
                     <button
-                      onClick={() => { setPaying(paying === member.id ? null : member.id); setPayAmount(String(member.pending_amount)) }}
-                      className="w-8 h-8 bg-brand-500 text-white rounded-lg flex items-center justify-center hover:bg-brand-600 transition-colors"
+                      onClick={() => { setPaying(paying === member.id ? null : member.id); setPayAmount(String(member.pending_amount)); setFormError(null) }}
+                      disabled={isPending(member.id)}
+                      className="w-8 h-8 bg-brand-500 text-white rounded-lg flex items-center justify-center hover:bg-brand-600 transition-colors disabled:opacity-60"
                     >
                       <IndianRupee className="w-4 h-4" />
                     </button>
@@ -204,24 +226,12 @@ export function DuesClient({ members: initialMembers, gymId, totalDues }: Props)
                     </select>
                     <button
                       onClick={() => handleCollect(member)}
-                      disabled={collecting}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500 text-white text-sm font-semibold rounded-lg hover:bg-emerald-600 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500 text-white text-sm font-semibold rounded-lg hover:bg-emerald-600 transition-colors"
                     >
-                      {collecting ? (
-                        <>
-                          <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                          </svg>
-                          Please wait...
-                        </>
-                      ) : (
-                        <>
-                          <Check className="w-4 h-4" /> Collect
-                        </>
-                      )}
+                      <Check className="w-4 h-4" /> Collect
                     </button>
-                    <button onClick={() => setPaying(null)} disabled={collecting} className="text-sm text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">Cancel</button>
+                    <button onClick={() => setPaying(null)} className="text-sm text-slate-400 hover:text-slate-600">Cancel</button>
+                    {formError && <p role="alert" className="w-full text-sm text-red-600">{formError}</p>}
                   </div>
                 )}
               </div>

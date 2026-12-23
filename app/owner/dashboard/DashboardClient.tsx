@@ -10,6 +10,7 @@ import { generateDailyReportPDF } from '@/lib/pdf'
 import type { DashboardStats, MemberWithStatus } from '@/types'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
+import { api } from '@/lib/api/client'
 
 interface Props {
   gymName: string
@@ -24,37 +25,34 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
   const [expiringFilter, setExpiringFilter] = useState<'week' | 'month'>('week')
   const [monthMembers, setMonthMembers] = useState<MemberWithStatus[] | null>(null)
   const [fetchingMonth, setFetchingMonth] = useState(false)
+  const [monthFailed, setMonthFailed] = useState(false)
+  const [pdfFailed, setPdfFailed] = useState(false)
 
   // Auto-refresh dashboard when memberships or attendance changes.
   useGymRealtime(gymId, ['members', 'memberships', 'attendance'])
 
   useEffect(() => {
-    if (expiringFilter === 'month' && monthMembers === null && !fetchingMonth) {
+    // A failure stops here until "Try again": without that guard a failed load refetches forever.
+    if (expiringFilter === 'month' && monthMembers === null && !fetchingMonth && !monthFailed) {
       setFetchingMonth(true)
-      const fetchMonth = async () => {
-        const res = await fetch('/api/dashboard/expiring')
-        const json = await res.json()
-        if (res.ok && json.data) {
-          setMonthMembers(json.data)
-        }
-        setFetchingMonth(false)
-      }
-      fetchMonth()
+      api.get<{ data: MemberWithStatus[] }>('/api/dashboard/expiring')
+        .then(json => setMonthMembers(json.data))
+        .catch(() => setMonthFailed(true))
+        .finally(() => setFetchingMonth(false))
     }
-  }, [expiringFilter, gymId, monthMembers, fetchingMonth])
+  }, [expiringFilter, gymId, monthMembers, fetchingMonth, monthFailed])
 
   // Daily Report PDF
   async function handleDailyPDF() {
     setGeneratingPDF(true)
+    setPdfFailed(false)
     try {
-      const res = await fetch('/api/dashboard/daily-report')
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to fetch report data')
-
+      const json = await api.get<{ data: Omit<Parameters<typeof generateDailyReportPDF>[0], 'gymName'> }>('/api/dashboard/daily-report')
       const { payments, newMembers, date } = json.data
       generateDailyReportPDF({ gymName, date, payments, newMembers })
     } catch (err) {
       console.error('PDF generation failed:', err)
+      setPdfFailed(true)
     } finally {
       setGeneratingPDF(false)
     }
@@ -126,6 +124,8 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
               expiringFilter={expiringFilter}
               setExpiringFilter={setExpiringFilter}
               fetchingMonth={fetchingMonth}
+              monthFailed={monthFailed}
+              onRetryMonth={() => setMonthFailed(false)}
             />
           </motion.div>
         </div>
@@ -161,6 +161,7 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
               badge={stats.total_dues > 0 ? formatCurrency(stats.total_dues) : undefined}
             />
           </div>
+          {pdfFailed && <p role="alert" className="text-xs font-semibold text-red-600">Could not create the report. Check your connection and try again.</p>}
         </div>
       </div>
 
@@ -172,12 +173,16 @@ function ExpiringContent({
   expiringMembers,
   expiringFilter,
   setExpiringFilter,
-  fetchingMonth
+  fetchingMonth,
+  monthFailed,
+  onRetryMonth
 }: {
   expiringMembers: MemberWithStatus[],
   expiringFilter: 'week' | 'month',
   setExpiringFilter: (f: 'week' | 'month') => void,
-  fetchingMonth: boolean
+  fetchingMonth: boolean,
+  monthFailed: boolean,
+  onRetryMonth: () => void
 }) {
   return (
     <>
@@ -198,7 +203,14 @@ function ExpiringContent({
           <Link href="/owner/members?filter=expiring" className="text-brand-600 text-sm font-semibold">See all</Link>
         </div>
       </div>
-      {expiringMembers.length === 0 ? (
+      {expiringFilter === 'month' && monthFailed ? (
+        <div className="p-8 text-center" role="alert">
+          <p className="text-red-600 text-sm font-semibold">Could not load this month. Check your connection.</p>
+          <button type="button" onClick={onRetryMonth} className="min-h-[44px] px-3 text-sm font-semibold text-brand-600">Try again</button>
+        </div>
+      ) : expiringFilter === 'month' && fetchingMonth ? (
+        <div className="p-8 text-center text-slate-400 text-sm" aria-busy="true">Loading...</div>
+      ) : expiringMembers.length === 0 ? (
         <div className="p-8 text-center">
           <p className="text-2xl mb-1">🎉</p>
           <p className="text-slate-400 text-sm">No members expiring this {expiringFilter}</p>
@@ -394,7 +406,7 @@ function QuickAction({ href, onClick, disabled, anchor, Icon, tone, label, badge
     )
   }
   return (
-    <button onClick={onClick} disabled={disabled} {...tourAttr(anchor)} className={`w-full ${shell}`}>
+    <button onClick={onClick} disabled={disabled} aria-busy={disabled} {...tourAttr(anchor)} className={`w-full ${shell}`}>
       {body}
     </button>
   )

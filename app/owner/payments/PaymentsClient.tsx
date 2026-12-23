@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo, useRef } from 'react'
-import { useRouter } from 'next/navigation'
+import toast from 'react-hot-toast'
 import Link from 'next/link'
 import { sanitizeRow } from '@/lib/export/sanitizeCell'
 import { CreditCard, Banknote, Smartphone, Search, Download, AlertCircle, Check, Receipt } from 'lucide-react'
@@ -11,7 +11,10 @@ import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, end
 import { getAllTimePayments } from './actions'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { removeById } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { claimMoneyKey, postMoney, sumPending, type MoneySlots } from '@/lib/optimistic/money'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 
 interface Payment {
@@ -135,6 +138,9 @@ function buildTransactions(mList: Payment[], sList: ProductSale[], dList: DuePay
 
 const PAGE_SIZE = 20
 
+// Outside the component: a retry after a dropped connection must reuse its key even if the page was left and reopened.
+const idemSlots: MoneySlots = new Map()
+
 const TAB_EMPTY_LABEL = { membership: 'membership payments', inventory: 'inventory sales', due: 'due collections' } as const
 
 /**
@@ -202,16 +208,10 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo]     = useState('')
   const [showPending, setShowPending] = useState(false)
-  const [markingId, setMarkingId]     = useState<string | null>(null)
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
-  const router = useRouter()
-  const [localPending, setLocalPending] = useState<PendingMember[]>(pendingMembers)
-  // Resync when router.refresh() / realtime resync delivers new server props; otherwise the list stays frozen.
-  const [prevPendingMembers, setPrevPendingMembers] = useState(pendingMembers)
-  if (pendingMembers !== prevPendingMembers) {
-    setPrevPendingMembers(pendingMembers)
-    setLocalPending(pendingMembers)
-  }
+  // A marked row leaves at once, so a fast second tap would land on the next member's button.
+  const lastMarkAt = useRef(0)
+  // The new due transaction has no id, time or confirmed amount yet, so it arrives with the refresh.
+  const { value: localPending, mutate, anyPending } = useOptimistic(pendingMembers, 'payments-pending')
   const [activeTab, setActiveTab]     = useState<'membership' | 'inventory' | 'due'>('membership')
   const [fullPayments, setFullPayments] = useState<Payment[] | null>(null)
   const [fullSales, setFullSales] = useState<ProductSale[] | null>(null)
@@ -290,7 +290,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     }
   }, [filtered])
 
-  const totalPending = useMemo(() => localPending.reduce((s, m) => s + m.pending_amount, 0), [localPending])
+  const totalPending = sumPending(localPending)
   const allDisplayTransactions = activeTab === 'membership' ? membershipTransactions : activeTab === 'inventory' ? inventoryTransactions : dueTransactions
 
   // Twenty rows at a time keeps the list short on a phone. The page number is
@@ -324,29 +324,33 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     card: { bg: 'bg-purple-50',  text: 'text-purple-700',  border: 'border-purple-200',  icon: <CreditCard className="w-4 h-4 text-purple-600" /> },
   }
 
-  async function markPaid(member: PendingMember) {
-    setMarkingId(member.id)
+  function markPaid(member: PendingMember) {
+    if (Date.now() - lastMarkAt.current < 600) return
+    lastMarkAt.current = Date.now()
     const payload = { member_id: member.id }
-    try {
-      const res = await fetch('/api/dues/mark-paid', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      idemSlot.current = null
-      // 409 DUPLICATE_REQUEST means this exact action is already saved: treat as done.
-      if (!res.ok && !(await isDuplicateResponse(res))) {
-        const result = await res.json().catch(() => null)
-        throw new Error(result?.error?.message || 'Failed to mark as paid')
-      }
-      setLocalPending(prev => prev.filter(m => m.id !== member.id))
-      // Dues, dashboard totals and the payments list all changed; drop the router cache.
-      router.refresh()
-    } catch (err: any) {
-      alert(err.message || 'Failed to mark as paid. Please try again.')
-    } finally {
-      setMarkingId(null)
-    }
+    const claim = claimMoneyKey(idemSlots, member.id, payload, 0)
+    const hadAllTime = fullPayments !== null
+
+    void mutate({
+      key: member.id,
+      apply: list => removeById(list, member.id),
+      commit: () => postMoney('/api/dues/mark-paid', payload, claim.key, claim.release),
+      onSuccess: () => {
+        toast.success(`Payment recorded for ${member.name}`)
+        // The All Time data is a client copy that router.refresh() does not touch.
+        if (hadAllTime) {
+          getAllTimePayments(gymId).then(data => {
+            setFullPayments(data.payments as any)
+            setFullSales(data.productSales as any)
+            setFullDuePayments(data.duePayments as any)
+          }).catch(() => {})
+        }
+      },
+      onRollback: err => {
+        toast.error(`${member.name}: ${optimisticErrorMessage(err)}`)
+        return true
+      },
+    })
   }
 
   async function handlePeriodChange(p: Period) {
@@ -534,6 +538,9 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
         </div>
       </div>
 
+      {/* Stays visible when the last pending row has just left but is not confirmed yet. */}
+      {anyPending && <p className="text-xs text-slate-400" role="status">Saving payment...</p>}
+
       {localPending.length > 0 && (
         <div className="card p-4 border-amber-200 bg-amber-50">
           <div className="flex items-center justify-between mb-3">
@@ -561,9 +568,9 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-bold text-red-600">{formatCurrency(m.pending_amount)}</span>
-                    <button onClick={() => markPaid(m)} disabled={markingId === m.id}
-                      className="flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 transition-all disabled:opacity-50">
-                      <Check className="w-3 h-3" />{markingId === m.id ? '...' : 'Mark Paid'}
+                    <button onClick={() => markPaid(m)}
+                      className="flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 transition-all">
+                      <Check className="w-3 h-3" />Mark Paid
                     </button>
                   </div>
                 </div>

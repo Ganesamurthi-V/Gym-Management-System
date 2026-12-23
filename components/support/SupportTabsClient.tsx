@@ -1,32 +1,17 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback, useMemo, useRef } from 'react'
 import { Bell, Info, AlertTriangle, ShieldCheck, Bug, Ticket as TicketIcon, X, Trash2, Wifi, WifiOff } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { useRouter } from 'next/navigation'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
-
-type AdminMessage = {
-  id: string;
-  gym_id: string;
-  subject: string;
-  body: string;
-  type: string;
-  read_at: string | null;
-  created_at: string;
-}
-
-type SupportTicket = {
-  id: string;
-  gym_id: string;
-  subject: string;
-  message: string;
-  type: string;
-  status: string;
-  created_at: string;
-  resolved_at: string | null;
-}
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { isTempId } from '@/lib/optimistic/core'
+import {
+  removeSupportRows, SUPPORT_SCOPE,
+  type AdminMessage, type SupportTable, type SupportTicket,
+} from './supportState'
 
 export default function SupportTabsClient({
   initialMessages,
@@ -37,29 +22,39 @@ export default function SupportTabsClient({
   initialTickets: SupportTicket[]
   gymId: string
 }) {
-  const router = useRouter()
   const [activeTab, setActiveTab] = useState<'notifications' | 'open' | 'closed'>('notifications')
 
-  const [messages, setMessages] = useState<AdminMessage[]>(initialMessages)
-  const [tickets, setTickets] = useState<SupportTicket[]>(initialTickets)
-  const [isClearing, setIsClearing] = useState(false)
+  // Server data: the SSR props, replaced by the poll. Changes being saved are layered on top.
+  const [polled, setPolled] = useState<{ messages: AdminMessage[]; tickets: SupportTicket[] }>(
+    { messages: initialMessages, tickets: initialTickets },
+  )
+  const [props, setProps] = useState({ initialMessages, initialTickets })
+  if (props.initialMessages !== initialMessages || props.initialTickets !== initialTickets) {
+    setProps({ initialMessages, initialTickets })
+    setPolled({ messages: initialMessages, tickets: initialTickets })
+  }
+  const { value, mutate } = useOptimistic(polled, SUPPORT_SCOPE)
+  const { messages, tickets } = value
   // IDs of messages that just arrived in real-time (for "NEW" highlight)
   const [newMsgIds, setNewMsgIds] = useState<Set<string>>(new Set())
 
-  // ── Sync when SSR props change (e.g. router refresh) ─────────────────────
-  useEffect(() => {
-    setMessages(initialMessages)
-    setTickets(initialTickets)
-  }, [initialMessages, initialTickets])
+  // A poll that started before a clear was saved would bring the cleared rows back.
+  const saves = useRef(0)
 
   const syncSupport = useCallback(async () => {
-    const res = await fetch('/api/support/sync')
-    const json = await res.json()
-    if (res.ok && json.data) {
-      if (json.data.messages) setMessages(json.data.messages)
-      if (json.data.tickets) setTickets(json.data.tickets)
+    const savesAtStart = saves.current
+    try {
+      const res = await fetch('/api/support/sync')
+      const json = await res.json()
+      if (!res.ok || !json.data || saves.current !== savesAtStart) return
+      setPolled((previous) => ({
+        messages: json.data.messages ?? previous.messages,
+        tickets: json.data.tickets ?? previous.tickets,
+      }))
+    } catch {
+      // Offline during a background poll: keep what is on screen, try again next tick.
     }
-  }, [gymId])
+  }, [])
 
   const { isConnected: rowChangesConnected } = useRealtimeChannel({
     channelName: `owner_support_${gymId}`,
@@ -116,31 +111,28 @@ export default function SupportTabsClient({
   const isConnected = rowChangesConnected && deleteInvalidationConnected
 
   // ── Clear helpers ─────────────────────────────────────────────────────────
-  const handleClear = async (type: 'admin_messages' | 'support_tickets', id?: string) => {
-    if (isClearing) return
-    setIsClearing(true)
+  const handleClear = (type: SupportTable, id?: string) => {
+    const ids = id
+      ? [id]
+      : type === 'admin_messages'
+        ? messages.filter((m) => m.read_at).map((m) => m.id)
+        : tickets.filter((t) => t.status === 'resolved').map((t) => t.id)
 
-    // Optimistic UI
-    if (type === 'admin_messages') {
-      setMessages((prev) => id ? prev.filter((m) => m.id !== id) : prev.filter((m) => !m.read_at))
-    } else {
-      setTickets((prev) => id ? prev.filter((t) => t.id !== id) : prev.filter((t) => t.status !== 'resolved'))
-    }
-
-    try {
-      const res = await fetch('/api/support/clear', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, id, clearAll: !id }),
-      })
-      if (!res.ok) throw new Error('Failed to clear')
-      router.refresh()
-    } catch (e: any) {
-      toast.error('Failed to clear items')
-      console.error(e)
-    } finally {
-      setIsClearing(false)
-    }
+    void mutate({
+      key: `clear:${type}:${id ?? 'all'}`,
+      apply: (data) => removeSupportRows(data, type, ids),
+      commit: async () => {
+        const res = await fetch('/api/support/clear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({ type, id, clearAll: !id }),
+        })
+        if (!res.ok) {
+          throw new GymFlowAPIError(res.status, 'CLEAR_FAILED', 'Could not clear, so it was put back. Please try again.')
+        }
+        saves.current += 1
+      },
+    })
   }
 
   const openTickets   = tickets.filter((t) => t.status === 'open')
@@ -304,7 +296,11 @@ export default function SupportTabsClient({
               </div>
             ) : (
               openTickets.map((ticket) => (
-                <div key={ticket.id} className="p-5 md:p-6 flex items-start gap-4 hover:bg-slate-50 transition-colors">
+                <div
+                  key={ticket.id}
+                  aria-busy={isTempId(ticket.id)}
+                  className={`p-5 md:p-6 flex items-start gap-4 hover:bg-slate-50 transition-colors ${isTempId(ticket.id) ? 'opacity-60' : ''}`}
+                >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 mb-2">
                       <span className={`px-2 py-0.5 text-xs font-bold rounded-md uppercase tracking-wider ${
@@ -317,6 +313,7 @@ export default function SupportTabsClient({
                       <span className="text-xs text-slate-400 font-medium">
                         {new Date(ticket.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
                       </span>
+                      {isTempId(ticket.id) && <span role="status" className="text-xs font-semibold text-slate-500">Sending…</span>}
                     </div>
                     <h3 className="text-base font-bold text-slate-900 mb-1">{ticket.subject}</h3>
                     <p className="text-sm text-slate-600 whitespace-pre-wrap">{ticket.message}</p>

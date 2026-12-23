@@ -119,6 +119,10 @@ export function useRealtimeChannel({
       // permanently stale.
       if (isTourActive()) return
 
+      // For owner pages this is `router.refresh()`. Without a connection Next.js turns that into
+      // a full page load, replacing the app and any half-filled form with the browser's offline page.
+      if (navigator.onLine === false) return
+
       void onResyncRef.current?.()
     }
 

@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
 import type { RenewalPageData } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from '../renew/UpiPayPanel'
 import ProofUpload from '../renew/ProofUpload'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import { submitProof } from '../renew/submitProof'
 import { DUE_DRAFT_KEY, loadDraft, saveDraft } from '../renew/paymentDraft'
 import RazorpayPayButton, { type PaymentReceipt } from '../renew/RazorpayPayButton'
@@ -17,7 +17,7 @@ import { CheckoutBar, CheckoutBarSpacer, OrderSummary, SummaryRow } from '../ren
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
 
 export default function PayDueClient({ data }: { data: RenewalPageData }) {
-  const router = useRouter()
+  const [, refreshPage] = useRefresh()
   const { options, pendingDue, latestDue } = data
   const upi = options.upi
   const [amountText, setAmountText] = useState(String(pendingDue))
@@ -135,7 +135,7 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     body.append('file', file)
     if (txn) body.append('transaction_id', txn)
     const { error, refresh } = await submitProof(body)
-    if (refresh) router.refresh()
+    if (refresh) refreshPage()
     return error
   }
 

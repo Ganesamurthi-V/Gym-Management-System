@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import posthog from 'posthog-js'
 import { motion } from 'framer-motion'
 import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
@@ -11,6 +10,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 import type { RenewalCategory, RenewalPageData, RenewalPlanOption } from '@/types/renewal'
 import UpiPayPanel, { focusRing as focus } from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import { submitProof } from './submitProof'
 import { RENEW_DRAFT_KEY, loadDraft, saveDraft } from './paymentDraft'
 import type { PaymentReceipt } from './RazorpayPayButton'
@@ -30,7 +30,7 @@ const CATEGORIES: { key: RenewalCategory; label: string }[] = [
 ]
 
 export default function RenewClient({ data }: { data: RenewalPageData }) {
-  const router = useRouter()
+  const [, refreshPage] = useRefresh()
   const { options, latest } = data
 
   const [categoryPick, setCategoryPick] = useState<RenewalCategory | null>(null)
@@ -141,7 +141,7 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
         duration_months: plan.months,
       })
     }
-    if (refresh) router.refresh()
+    if (refresh) refreshPage()
     return error
   }
 

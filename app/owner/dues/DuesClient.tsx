@@ -94,10 +94,12 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
       key: member.id,
       apply: list => setBalance(list, member.id, claim.newPending),
       commit: () => postMoney<{ collected: number; new_pending: number }>('/api/dues/collect', payload, claim.slot, typed),
-      onSuccess: ({ data }) => {
+      onSuccess: ({ data, again }) => {
         toast.success(data
           ? `Payment recorded: ${formatCurrency(data.collected)} from ${member.name}`
-          : `This payment from ${member.name} was already recorded. If this is another one, collect it again.`)
+          : again
+            ? `This payment from ${member.name} was already recorded. If this is another one, collect it again.`
+            : `Payment recorded: ${formatCurrency(plan.collect)} from ${member.name}`)
         // If dues are fully cleared, stop any active due-reminder cycle.
         if ((data?.new_pending ?? claim.newPending) === 0 && member.phone?.replace(/\D/g, '').length >= 10) {
           fetch('/api/whatsapp/automation/due-cleared', {

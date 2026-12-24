@@ -62,11 +62,11 @@ describe('postMoney', () => {
 
   it('returns the data on success', async () => {
     respond(200, JSON.stringify({ success: true, data: { new_pending: 5 } }))
-    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: false, data: { new_pending: 5 } })
+    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: false, again: false, data: { new_pending: 5 } })
   })
   it('treats DUPLICATE_REQUEST as saved', async () => {
     respond(409, JSON.stringify({ success: false, error: { code: 'DUPLICATE_REQUEST' } }))
-    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: true, data: null })
+    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: true, again: false, data: null })
   })
   it('throws the server code and message, also for other 409s', async () => {
     respond(409, JSON.stringify({ success: false, error: { code: 'NOTHING_DUE', message: 'No pending amount' } }))

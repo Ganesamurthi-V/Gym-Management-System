@@ -41,9 +41,11 @@ export function claimMoneyKey(slots: MoneySlots, memberId: string, payload: unkn
 
 /** POST to an Idempotency-Key route. Throws on failure; DUPLICATE_REQUEST means it is already saved. */
 export async function postMoney<T>(url: string, payload: unknown, slot: IdempotencySlot, fingerprint: unknown = payload) {
+  // The same payment was sent before and nobody knew what became of it.
+  const again = slot.current?.unanswered !== undefined
   const res = await postSettled(slot, url, payload, fingerprint)
   // Clones the body, so it must run before res.json().
-  if (await isDuplicateResponse(res)) return { duplicate: true as const, data: null }
+  if (await isDuplicateResponse(res)) return { duplicate: true as const, again, data: null }
   const body = await res.json().catch(() => null)
   if (!res.ok || !body?.success) {
     const error = body?.error
@@ -53,7 +55,7 @@ export async function postMoney<T>(url: string, payload: unknown, slot: Idempote
       error?.message ?? (typeof error === 'string' ? error : `HTTP ${res.status}`),
     )
   }
-  return { duplicate: false as const, data: body.data as T }
+  return { duplicate: false as const, again, data: body.data as T }
 }
 
 export type RenewalLists = { pending: OwnerRenewalRequest[]; reviewed: OwnerRenewalRequest[] }

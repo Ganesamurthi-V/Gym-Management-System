@@ -43,6 +43,25 @@ describe('resilientRefresh', () => {
     expect(await (await answer).text()).toBe('ok')
   })
 
+  it('asks again when no answer ever comes', async () => {
+    const send = vi.fn().mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(new Response('ok'))
+    const answer = resilientRefresh(send)('/a', refresh)
+    await vi.advanceTimersByTimeAsync(47_000)
+    expect(await (await answer).text()).toBe('ok')
+    expect(refreshRunning()).toBe(false)
+  })
+
+  it('does not hold up the next page with a refresh of the last one', async () => {
+    const answer = resilientRefresh(vi.fn().mockReturnValue(new Promise(() => {})))('/a', refresh)
+    const settled = expect(answer).rejects.toThrow('No answer')
+    expect(refreshRunning()).toBe(true)
+    win.location.href = 'http://x/b'
+    expect(refreshRunning()).toBe(false)
+    await refreshesDone()
+    await vi.advanceTimersByTimeAsync(46_000)
+    await settled
+  })
+
   it('stops once the user has left the page', async () => {
     const send = vi.fn().mockRejectedValue(new TypeError('x'))
     const answer = resilientRefresh(send)('/a', refresh)

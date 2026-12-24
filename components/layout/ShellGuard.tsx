@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Suspense, use, useState, useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { ChevronLeft, Lock } from 'lucide-react'
@@ -331,7 +332,7 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
               </span>
             </LockedAddMember>
           ) : (
-          <a
+          <Link
             href="/owner/members/new"
             onClick={e => e.stopPropagation()}
             {...tourAttr('sidebarAddMember')}
@@ -352,7 +353,7 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
             `}>
               Add Member
             </span>
-          </a>
+          </Link>
           )}
         </div>
       </aside>

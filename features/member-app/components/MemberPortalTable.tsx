@@ -22,6 +22,13 @@ import { Badge, Card, EmptyState, SearchInput, TableWrap, Td, Th, Tr } from './u
 
 const PAGE_SIZE = 8
 
+/** No answer to a send does not mean nothing was sent, so "undone, try again" would invite a second message. */
+function warnMaybeSent(err: unknown): boolean {
+  if (err instanceof ActionError) return false
+  toast.error('No answer, so some invitations may already be sent. Check the list before sending again.')
+  return true
+}
+
 type FilterId = 'all' | AppUseStatus
 
 const FILTER_ORDER: readonly AppUseStatus[] = ['using', 'invited', 'not_invited', 'blocked']
@@ -103,6 +110,7 @@ export default function MemberPortalTable({
       },
       confirm: () => list => applyRowAction(list, ids, action),
       onSuccess: result => (result.success ? toast.success(result.message) : toast.error(result.message)),
+      onRollback: err => invite && warnMaybeSent(err),
     })
   }
 
@@ -123,7 +131,12 @@ export default function MemberPortalTable({
       // statuses come from the refreshed server rows.
       confirm: () => list => (sending ? list : applyRowAction(list, ids, 'suspend_access')),
       onSuccess: result => (result.success ? toast.success(result.message) : toast.error(result.message)),
-      onRollback: () => selection.restore(ids),
+      onRollback: err => {
+        // Not picked again: one more tap would message everyone twice.
+        if (sending && warnMaybeSent(err)) return true
+        selection.restore(ids)
+        return false
+      },
     })
   }
 
@@ -195,8 +208,8 @@ export default function MemberPortalTable({
         />
       ) : (
         <>
-          {/* Phone: one card per member; a 5-column table does not fit 360px. */}
-          <div className="md:hidden">
+          {/* Phone and tablet: one card per member; a 5-column table does not fit there. */}
+          <div className="lg:hidden">
             <label className="flex items-center gap-3 min-h-[44px] text-sm font-semibold text-slate-600">
               <input
                 type="checkbox"
@@ -234,7 +247,7 @@ export default function MemberPortalTable({
             </ul>
           </div>
 
-          <div className="hidden md:block">
+          <div className="hidden lg:block">
             <TableWrap>
               <thead>
                 <tr>

@@ -12,8 +12,7 @@
 import { useSyncExternalStore } from 'react'
 import posthog from 'posthog-js'
 import toast from 'react-hot-toast'
-import { api } from '@/lib/api/client'
-import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { api, GymFlowAPIError } from '@/lib/api/client'
 
 export type WorkoutPayload = {
   client_id: string
@@ -36,6 +35,8 @@ const NOT_SENT = 'The app was closed before this was saved.'
 const EMPTY: OutboxEntry[] = []
 
 let owner = ''
+/** False when the phone refused to store them: they are then lost if the app is closed. */
+let stored = true
 let entries: OutboxEntry[] = EMPTY
 const listeners = new Set<() => void>()
 const savedIds = new Set<string>()
@@ -52,9 +53,21 @@ function set(next: OutboxEntry[], removed?: string) {
     const all = [...others, ...next.map((e) => e.payload)]
     if (all.length === 0) localStorage.removeItem(PREFIX + owner)
     else localStorage.setItem(PREFIX + owner, JSON.stringify(all))
-  } catch { /* storage blocked: the entry lives as long as the app stays open */ }
+    stored = true
+  } catch { stored = false }
   listeners.forEach((l) => l())
 }
+
+/** What is true about an unsent workout: whether it survives closing the app. */
+export const unsentKeptText = (): string =>
+  stored ? 'It is kept on this phone.' : 'This phone could not store it, so keep the app open.'
+
+const notSentText = (err: unknown): string =>
+  err instanceof GymFlowAPIError && err.status > 0 && err.code !== 'UNKNOWN' ? err.message
+    : err instanceof GymFlowAPIError && err.status > 0 && err.status < 502 ? 'Could not save. Please try again.'
+      : 'Could not connect. Check your internet and try again.'
+
+export const isOutboxOf = (memberId: string): boolean => owner === memberId
 
 /** Load what this member still has unsent. Safe to call repeatedly. */
 export function openOutbox(memberId: string): void {
@@ -62,8 +75,8 @@ export function openOutbox(memberId: string): void {
   owner = memberId
   entries = EMPTY
   try {
-    const stored = JSON.parse(localStorage.getItem(PREFIX + owner) ?? '[]') as WorkoutPayload[]
-    entries = stored
+    const kept = JSON.parse(localStorage.getItem(PREFIX + owner) ?? '[]') as WorkoutPayload[]
+    entries = kept
       .filter((p) => p?.client_id && Array.isArray(p.exercises))
       .map((payload) => ({ payload, sending: inFlight.has(payload.client_id), error: inFlight.has(payload.client_id) ? null : NOT_SENT }))
   } catch { /* unreadable or blocked storage */ }
@@ -99,8 +112,8 @@ export function saveWorkout(payload: WorkoutPayload): Promise<boolean> {
       return true
     })
     .catch((err: unknown) => {
-      if (sentFor === owner) patch(id, { sending: false, error: optimisticErrorMessage(err).replace(', so your change was undone', '') })
-      toast.error('Your workout is not saved yet. It is kept on this phone: tap Retry.')
+      if (sentFor === owner) patch(id, { sending: false, error: notSentText(err) })
+      toast.error(`Your workout is not saved yet. ${unsentKeptText()} Tap Retry.`)
       return false
     })
     .finally(() => inFlight.delete(id))

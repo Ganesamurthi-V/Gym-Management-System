@@ -8,7 +8,7 @@ import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
 import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { GymFlowAPIError } from '@/lib/api/client'
-import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { tempId } from '@/lib/optimistic/core'
 import { addPendingTicket, SUPPORT_SCOPE, type SupportData, type SupportTicket } from './supportState'
 
@@ -55,16 +55,7 @@ const feedbackKey: IdempotencySlot = { current: null }
 
 /** Throws our own message on an error answer; a dropped connection rejects as it is. */
 async function postTicket(slot: IdempotencySlot, body: object, fallback: string) {
-  const res = await fetch('/api/support/ticket', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-      'Idempotency-Key': idempotencyKeyFor(slot, body),
-    },
-    body: JSON.stringify(body),
-  })
-  if (outcomeKnown(res.status)) slot.current = null
+  const res = await postSettled(slot, '/api/support/ticket', body)
   if (res.ok || await isDuplicateResponse(res)) return
   const data = await res.json().catch(() => null)
   throw new GymFlowAPIError(res.status, 'SUPPORT_FAILED', typeof data?.error === 'string' ? data.error : fallback)

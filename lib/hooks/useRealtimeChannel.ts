@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { isTourActive } from '@/lib/tours/tour-state'
+import { refreshRunning } from '@/lib/net/resilientRefresh'
 
 /**
  * Connection states — kept for API compatibility with consumers that read it,
@@ -122,6 +123,9 @@ export function useRealtimeChannel({
       // For owner pages this is `router.refresh()`. Without a connection Next.js turns that into
       // a full page load, replacing the app and any half-filled form with the browser's offline page.
       if (navigator.onLine === false) return
+
+      // One is still on its way (slow link): another would only queue behind it and delay the fresh data.
+      if (refreshRunning()) return
 
       void onResyncRef.current?.()
     }

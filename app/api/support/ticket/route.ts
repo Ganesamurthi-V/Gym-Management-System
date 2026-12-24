@@ -4,9 +4,9 @@ import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 
-export async function POST(req: NextRequest) {
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('SUPPORT_TICKET')
   try {
     if (!passesCsrf(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -104,4 +104,4 @@ export async function POST(req: NextRequest) {
     log.error('Unhandled exception in POST /api/support/ticket', error)
     return NextResponse.json({ error: 'Failed to submit ticket' }, { status: 500 })
   }
-}
+})

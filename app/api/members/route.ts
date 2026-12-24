@@ -9,7 +9,7 @@ import { memberCapReached, MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
 
 export const dynamic = 'force-dynamic'
 
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { getGymForUser } from '@/lib/supabase/queries'
 import { mapSupabaseError, passesCsrf, csrfRejected, boundedInt, boundedText, MAX_MONEY } from '@/app/api/_guard'
@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('MEMBERS_API_POST')
   try {
     if (!passesCsrf(req)) return csrfRejected()
@@ -264,4 +264,4 @@ export async function POST(req: NextRequest) {
     log.summary(500)
     return NextResponse.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } }, { status: 500 })
   }
-}
+})

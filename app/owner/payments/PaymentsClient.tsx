@@ -327,13 +327,13 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     const payload = { member_id: member.id }
     // A fresh key every tap. Repeating Mark Paid is already safe (a cleared balance records nothing), while a key kept
     // after a lost response would refuse the member's next due as a duplicate and still report it as recorded.
-    const key = crypto.randomUUID()
+    const slot = { current: null }
     const hadAllTime = fullPayments !== null
 
     void mutate({
       key: member.id,
       apply: list => removeById(list, member.id),
-      commit: () => postMoney('/api/dues/mark-paid', payload, key, () => {}),
+      commit: () => postMoney('/api/dues/mark-paid', payload, slot),
       onSuccess: () => {
         toast.success(`Payment recorded for ${member.name}`)
         // The All Time data is a client copy that router.refresh() does not touch.

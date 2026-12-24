@@ -11,7 +11,7 @@ import type { Member, Membership, Attendance, Plan, PaymentMode } from '@/types'
 import { formatMemberId } from '@/types'
 import { WhatsAppTemplateModal } from '@/components/whatsapp/WhatsAppTemplateModal'
 import type { TemplateId } from '@/lib/whatsapp/sender'
-import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, postSettled } from '@/lib/api/idempotency-client'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { isTempId, tempId } from '@/lib/optimistic/core'
@@ -128,12 +128,7 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
     const idemSlot = slot
 
     const save = once(async (): Promise<string | undefined> => {
-      const res = await fetch('/api/memberships', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      if (outcomeKnown(res.status)) idemSlot.current = null
+      const res = await postSettled(idemSlot, '/api/memberships', payload)
       // 409 DUPLICATE_REQUEST: already saved, carry on as success.
       if (await isDuplicateResponse(res)) return undefined
       const result = await res.json().catch(() => null)
@@ -151,7 +146,8 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
       commit: save,
       confirm: (id) => (d) => ({
         ...d,
-        memberships: id ? addRenewal(d.memberships, { ...row, id }, knownIds) : d.memberships,
+        // No id: an earlier try had saved it. The placeholder stays until the refresh brings the real row.
+        memberships: addRenewal(d.memberships, id ? { ...row, id } : row, knownIds),
       }),
       onSuccess: () => {
         // Auto-send renewal confirmation + cancel old expiry reminder cycles
@@ -173,7 +169,8 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
       },
       onRollback: (err) => {
         const why = optimisticErrorMessage(err)
-        const message = `The renewal for ${name} was not saved. ${why}`
+        const unsure = err instanceof GymFlowAPIError && (err.code === 'OUTCOME_UNKNOWN' || err.code === 'EARLIER_SAVED')
+        const message = unsure ? why : `The renewal for ${name} was not saved. ${why}`
         if (!mounted.current) {
           renewDrafts.set(memberId, { form, error: message })
           toast.error(`${message} Tap Renew on their page to retry.`)

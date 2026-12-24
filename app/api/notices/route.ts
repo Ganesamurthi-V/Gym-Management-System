@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { withAuth, apiSuccess, apiError } from '@/lib/api/withAuth'
 import { createNoticeSchema, mapNoticeRow, NOTICE_COLUMNS } from '@/lib/notices/validate'
 import { publishPushJob } from '@/lib/push/publish'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { PUSH_COPY } from '@/lib/push/payload'
 import { todayIST } from '@/lib/utils'
 
@@ -14,7 +14,7 @@ const TOO_MANY_MESSAGE = 'You can have up to 20 active notices. Hide or delete a
  * POST /api/notices
  * Body: { kind, title, body, expires_on? }  ->  201 { notice: GymNotice }
  */
-export const POST = withAuth(
+export const POST = settlesIdempotencyKey(withAuth(
   'NOTICES_CREATE',
   async (req: NextRequest, { supabase, gym, log }) => {
     let raw: unknown
@@ -53,4 +53,4 @@ export const POST = withAuth(
     return apiSuccess({ notice: mapNoticeRow(data) }, 201)
   },
   { rateLimit: 30 },
-)
+))

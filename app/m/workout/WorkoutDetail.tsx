@@ -11,7 +11,7 @@ import { Stagger, StaggerItem } from '@/components/ui/motion'
 import { cn, formatIST } from '@/lib/utils'
 import { normaliseExerciseName } from '@/types/progress'
 import FocusOverlay from './FocusOverlay'
-import { isWorkoutSaved, saveWorkout, useUnsentWorkouts } from './outbox'
+import { isWorkoutSaved, saveWorkout, unsentKeptText, useUnsentWorkouts } from './outbox'
 import WorkoutSession, { lastTimeText, newClientId } from './WorkoutSession'
 
 interface ExerciseSet {
@@ -97,7 +97,8 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
       started_at: new Date().toISOString(),
       duration_seconds: 0,
       exercises: exercises.map(ex => ({
-        name: ex.name,
+        // Same limits as a finished session: the server refuses a longer name, and Retry could never succeed.
+        name: ex.name.trim().slice(0, 80) || 'Exercise',
         sets: (getExerciseSets(ex).length > 0 ? getExerciseSets(ex) : [{ reps: '10' }]).map(s => {
           const reps = parseInt(s.reps ?? '', 10)
           return { reps: Number.isFinite(reps) ? reps : null, weight_kg: null, done: true }
@@ -196,7 +197,7 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
             </p>
           ) : selfEntry ? (
             <p role="alert" className="mt-3 text-center text-sm font-semibold text-red-600">
-              Not saved yet. It is kept on this phone.{' '}
+              Not saved yet. {unsentKeptText()}{' '}
               <button type="button" onClick={() => void saveWorkout(selfEntry.payload)} className="min-h-11 px-3 font-bold underline">
                 Retry
               </button>

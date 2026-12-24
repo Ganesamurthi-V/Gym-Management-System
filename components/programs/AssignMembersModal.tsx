@@ -61,6 +61,8 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   const [loadFailed, setLoadFailed] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  /** Counts confirmed saves, so a list requested before one of them is not shown after it. */
+  const changes = useRef(0)
 
   // Scoped by program: a save still in flight when the dialog closes is still shown when it reopens.
   const { value, mutate } = useOptimistic(stored, `program-assignments:${programId}`)
@@ -78,6 +80,14 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
     }
   }, [])
 
+  const loadAssigned = useCallback(async (): Promise<string[]> => {
+    for (;;) {
+      const before = changes.current
+      const json = await getJson(`/api/programs/assignments?programId=${programId}`)
+      if (before === changes.current) return json?.memberIds ?? []
+    }
+  }, [programId])
+
   // Load members + current assignments on open
   useEffect(() => {
     let cancelled = false
@@ -88,12 +98,12 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
       try {
         // Fetch all members via API (limit 500 for the modal)
         const membersJson = await getJson('/api/members?limit=500&offset=0')
-        const json = await getJson(`/api/programs/assignments?programId=${programId}`)
+        const assigned = await loadAssigned()
 
         if (cancelled) return
 
         setMembers(membersJson?.data ?? [])
-        setStored({ assigned: json?.memberIds ?? [], saving: [] })
+        setStored({ assigned, saving: [] })
       } catch {
         if (!cancelled) setLoadFailed(true)
       } finally {
@@ -103,19 +113,20 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
 
     void load()
     return () => { cancelled = true }
-  }, [programId, attempt])
+  }, [loadAssigned, attempt])
 
   useEffect(() => {
     listeners.set(programId, change => {
-      if (change !== 'reload') return setStored(change)
-      getJson(`/api/programs/assignments?programId=${programId}`)
-        .then(json => setStored({ assigned: json?.memberIds ?? [], saving: [] }))
-        .catch(() => {})
+      if (change !== 'reload') {
+        changes.current++
+        return setStored(change)
+      }
+      loadAssigned().then(assigned => setStored({ assigned, saving: [] })).catch(() => {})
     })
     return () => {
       listeners.delete(programId)
     }
-  }, [programId])
+  }, [programId, loadAssigned])
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => {

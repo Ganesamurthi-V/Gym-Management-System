@@ -82,7 +82,8 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
     const payload = { member_id: member.id, amount: plan.collect, payment_mode: mode }
     // Keyed on what was typed, not the capped amount sent: if the first try was saved and only its response was
     // lost, the refreshed balance can lower the cap, and a new key would record the same cash twice.
-    const claim = claimMoneyKey(idemSlots, member.id, { ...payload, amount: entered }, plan.newPending)
+    const typed = { ...payload, amount: entered }
+    const claim = claimMoneyKey(idemSlots, member.id, typed, plan.newPending)
 
     setPaying(null)
     setPayAmount('')
@@ -92,11 +93,11 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
     void mutate({
       key: member.id,
       apply: list => setBalance(list, member.id, claim.newPending),
-      commit: () => postMoney<{ collected: number; new_pending: number }>('/api/dues/collect', payload, claim.key, claim.release),
+      commit: () => postMoney<{ collected: number; new_pending: number }>('/api/dues/collect', payload, claim.slot, typed),
       onSuccess: ({ data }) => {
         toast.success(data
           ? `Payment recorded: ${formatCurrency(data.collected)} from ${member.name}`
-          : `This payment from ${member.name} was already recorded`)
+          : `This payment from ${member.name} was already recorded. If this is another one, collect it again.`)
         // If dues are fully cleared, stop any active due-reminder cycle.
         if ((data?.new_pending ?? claim.newPending) === 0 && member.phone?.replace(/\D/g, '').length >= 10) {
           fetch('/api/whatsapp/automation/due-cleared', {

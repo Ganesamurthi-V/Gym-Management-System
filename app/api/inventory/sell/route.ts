@@ -1,6 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { NextRequest, NextResponse } from 'next/server'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { invalidateInventoryItemCache } from '@/app/owner/inventory/actions'
 import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
@@ -9,7 +9,7 @@ import { deleteCache } from '@/lib/cache'
 import { passesCsrf, UUID_RE, boundedInt, boundedNumber, MAX_MONEY } from '@/app/api/_guard'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 
-export async function POST(req: NextRequest) {
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('INVENTORY_SELL')
   try {
     if (!passesCsrf(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -179,4 +179,4 @@ export async function POST(req: NextRequest) {
     log.error('Unhandled exception in POST /api/inventory/sell', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
-}
+})

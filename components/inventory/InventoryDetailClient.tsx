@@ -10,8 +10,8 @@ import {
   CheckCircle2, ShieldAlert, Tag, ArrowLeft, Clock
 } from 'lucide-react'
 import Link from 'next/link'
-import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, postOnce } from '@/lib/api/idempotency-client'
-import { api } from '@/lib/api/client'
+import { isDuplicateResponse, newSubmission, postOnce, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
+import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { isTempId, removeById, tempId } from '@/lib/optimistic/core'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
@@ -109,6 +109,8 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
 
   // Edit form
   const [editForm, setEditForm] = useState(() => formFrom(product))
+  /** The stock shown when the edit dialog was opened. */
+  const openedStock = useRef('')
 
   // Add Variant form
   const [addVariantForm, setAddVariantForm] = useState(EMPTY_VARIANT)
@@ -117,7 +119,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   const [sellQty, setSellQty] = useState('1')
   const [sellUnitPrice, setSellUnitPrice] = useState(String(product.selling_price))
   const [sellPaymentMode, setSellPaymentMode] = useState('cash')
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const idemSlot: IdempotencySlot = useRef(null)
   const variantSlot = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const mounted = useRef(true)
@@ -130,6 +132,8 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
 
   /** A failed save may reopen its dialog only if the user is still here and not in another one. */
   const canReopen = () => mounted.current && !modalOpen.current
+  /** Deleted on another device: this page is about to go, and a dialog on it would take the message with it. */
+  const productGone = (err: unknown) => err instanceof GymFlowAPIError && err.status === 404
 
   const flash = (message: string, ms = 3000) => {
     setSuccess(message)
@@ -140,6 +144,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
 
   const openEdit = () => {
     setEditForm(formFrom(product))
+    openedStock.current = String(product.initial_stock)
     setEditError('')
     setShowEditModal(true)
   }
@@ -147,7 +152,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   const openSell = () => {
     // Opened afresh, so this is a new sale: a key left over from a lost response would make the
     // server call it a duplicate and drop it. The dialog reopened by a failed save keeps its key.
-    idemSlot.current = null
+    newSubmission(idemSlot)
     setSellUnitPrice(String(product.selling_price))
     setSellError('')
     setShowSellModal(true)
@@ -164,10 +169,11 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
       cost_price: parseFloat(editForm.cost_price),
       selling_price: parseFloat(editForm.selling_price),
       member_price: editForm.member_price ? parseFloat(editForm.member_price) : null,
-      initial_stock: parseInt(editForm.initial_stock, 10),
+      // Only when the owner changed it: sending the old number back wiped out a sale made meanwhile on another phone.
+      ...(editForm.initial_stock !== openedStock.current && { initial_stock: parseInt(editForm.initial_stock, 10) }),
       low_stock_threshold: editForm.low_stock_threshold ? parseInt(editForm.low_stock_threshold, 10) : null,
     }
-    if (![body.cost_price, body.selling_price, body.initial_stock].every(n => n >= 0)) {
+    if (![body.cost_price, body.selling_price, body.initial_stock ?? 0].every(n => n >= 0)) {
       setEditError('Enter the cost price, selling price and stock as 0 or more.')
       return
     }
@@ -183,7 +189,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
       },
       onSuccess: () => flash('Product updated successfully'),
       onRollback: err => {
-        if (!canReopen()) return false
+        if (!canReopen() || productGone(err)) return false
         setEditError(optimisticErrorMessage(err))
         setShowEditModal(true)
         return true
@@ -221,12 +227,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
       key: 'stock',
       apply: v => withSale(v, row, stock),
       commit: async () => {
-        const res = await fetch('/api/inventory/sell', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-          body: JSON.stringify(payload),
-        })
-        if (outcomeKnown(res.status)) idemSlot.current = null
+        const res = await postSettled(idemSlot, '/api/inventory/sell', payload)
 
         // 409 DUPLICATE_REQUEST: this sale is already saved. Not an error; the refresh shows it.
         let saved: { remaining_stock: number; sale: { total_price: number } } | null = null
@@ -245,7 +246,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
         flash(saved ? `Sold ${qty} unit${qty > 1 ? 's' : ''} — ₹${saved.sale.total_price}` : 'Sale recorded', 4000)
       },
       onRollback: err => {
-        if (!canReopen()) return false
+        if (!canReopen() || productGone(err)) return false
         setSellError(optimisticErrorMessage(err))
         setShowSellModal(true)
         return true

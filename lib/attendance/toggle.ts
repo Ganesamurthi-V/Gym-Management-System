@@ -40,6 +40,18 @@ export async function toggleAttendance(
       })
       .select('id')
       .single()
+    if (insertError?.code === '23505') {
+      // Two kiosks at the same instant: the other one just checked them in, which is what was asked.
+      const { data: other } = await db
+        .from('attendance')
+        .select('id, created_at')
+        .eq('gym_id', gymId)
+        .eq('member_id', memberId)
+        .eq('date', date)
+        .eq('session', session)
+        .maybeSingle()
+      if (other) return { ok: true, action: 'already_in', attendanceId: other.id, checkInTime: other.created_at, checkOutTime: null }
+    }
     if (insertError) return { ok: false, step: 'insert', error: insertError }
     return { ok: true, action: 'check_in', attendanceId: inserted?.id ?? null, checkInTime: at.toISOString(), checkOutTime: null }
   }

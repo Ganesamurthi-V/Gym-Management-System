@@ -61,7 +61,8 @@ function durationText(mins: number) {
   return `${hrs > 0 ? `${hrs}hr ` : ''}${mins % 60}min`
 }
 
-function resultCard({ data }: CheckResponse): Card {
+/** `retried`: this number was entered a moment ago and no answer came, so an `already_in` is that entry. */
+function resultCard({ data }: CheckResponse, retried: boolean): Card {
   const { action, member, expiry_date, check_in_time, check_out_time, duration_minutes, attendance_id } = data
   const memberInfo = {
     name: member.name,
@@ -80,7 +81,14 @@ function resultCard({ data }: CheckResponse): Card {
     }
   }
   if (action === 'already_in') {
-    return { type: 'info', text: 'Already checked IN. Check-out opens after 2 minutes.', memberInfo, attendanceInfo: { checkInTime } }
+    return {
+      type: 'info',
+      text: 'Already checked IN. Check-out opens after 2 minutes.',
+      memberInfo,
+      // Otherwise a wrong number whose answer was lost could never be taken back.
+      undo: retried && attendance_id ? { attendanceId: attendance_id, action: 'check_in' } : undefined,
+      attendanceInfo: { checkInTime },
+    }
   }
   const out = new Date(check_out_time!)
   const attendanceInfo = {
@@ -206,6 +214,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
       return
     }
     setNotice('')
+    const retried = unconfirmed.some(u => u.number === number && u.session === session)
     setUnconfirmed(list => list.filter(u => u.number !== number || u.session !== session))
     const id = ++nextId.current
     changeEntries(list => [...list, { id, key, label, card: null }])
@@ -216,13 +225,19 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
       // Who this is, and whether it is in or out, only the server knows: nothing changes until it answers.
       apply: p => p,
       commit: async () => {
-        await undoing.current.get(key)
         let timer: ReturnType<typeof setTimeout> | undefined
+        let gaveUp = false
+        const send = async () => {
+          // Inside the time limit: an undo that never answers used to hold up everyone behind it.
+          await undoing.current.get(key)
+          if (gaveUp) throw new GymFlowAPIError(0, 'TIMEOUT', 'No answer')
+          return api.post<CheckResponse>('/api/attendance/check', { member_number: number, session, date: today })
+        }
         try {
           return await Promise.race([
-            api.post<CheckResponse>('/api/attendance/check', { member_number: number, session, date: today }),
+            send(),
             new Promise<never>((_, reject) => {
-              timer = setTimeout(() => reject(new GymFlowAPIError(0, 'TIMEOUT', 'No answer')), CHECK_TIMEOUT_MS)
+              timer = setTimeout(() => { gaveUp = true; reject(new GymFlowAPIError(0, 'TIMEOUT', 'No answer')) }, CHECK_TIMEOUT_MS)
             }),
           ])
         } finally {
@@ -231,7 +246,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
       },
       confirm: ({ data }) => p =>
         data.action === 'check_in' && data.attendance_id ? addPresent(p, data.attendance_id) : p,
-      onSuccess: res => show(resultCard(res)),
+      onSuccess: res => show(resultCard(res, retried)),
       onRollback: err => {
         if (err instanceof GymFlowAPIError && err.status > 0 && err.code !== 'UNKNOWN') {
           const text =

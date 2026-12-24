@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withAuth, isValidUUID } from '@/lib/api/withAuth'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { deleteCache } from '@/lib/cache'
 import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
  * Create a new membership (renewal or initial).
  * Server verifies the member belongs to the authenticated user's gym.
  */
-export const POST = withAuth('MEMBERSHIPS_POST', async (req: NextRequest, { supabase, gym, log }) => {
+export const POST = settlesIdempotencyKey(withAuth('MEMBERSHIPS_POST', async (req: NextRequest, { supabase, gym, log }) => {
   let body: Record<string, unknown>
   try { body = await req.json() } catch {
     return NextResponse.json(
@@ -156,4 +156,4 @@ export const POST = withAuth('MEMBERSHIPS_POST', async (req: NextRequest, { supa
     { success: true, data },
     { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
   )
-})
+}))

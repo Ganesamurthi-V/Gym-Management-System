@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertCircle } from 'lucide-react'
-import { discardWorkout, onWorkoutSaved, openOutbox, saveWorkout, useUnsentWorkouts } from '@/app/m/workout/outbox'
+import { discardWorkout, isOutboxOf, onWorkoutSaved, openOutbox, saveWorkout, useUnsentWorkouts } from '@/app/m/workout/outbox'
 import { longDate, istDateOf } from '@/lib/progress/chart'
 
 /**
@@ -18,7 +18,8 @@ export function UnsavedWorkouts({ memberId }: { memberId: string }) {
   // History, streak and "done today" come from the server: fetch them again once it has the workout.
   useEffect(() => onWorkoutSaved(() => router.refresh()), [router])
 
-  if (failed.length === 0) return null
+  // Until the effect above has run these belong to whoever was signed in before.
+  if (failed.length === 0 || !isOutboxOf(memberId)) return null
   return (
     <div className="space-y-2 px-4 pt-3">
       {failed.map(({ payload, sending, error }) => (

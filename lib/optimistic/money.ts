@@ -3,7 +3,7 @@
  * All amounts are whole rupees.
  */
 import { GymFlowAPIError } from '@/lib/api/client'
-import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
+import { idempotencyKeyFor, isDuplicateResponse, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { patchById, removeById, upsertBy } from '@/lib/optimistic/core'
 import type { OwnerRenewalRequest } from '@/types/renewal'
 
@@ -24,7 +24,7 @@ export function sumPending(rows: { pending_amount: number }[]): number {
 }
 
 /** One idempotency slot per member, so two collections in flight cannot overwrite each other's keys. */
-export type MoneySlots = Map<string, { current: { fingerprint: string; key: string } | null; newPending: number }>
+export type MoneySlots = Map<string, IdempotencySlot & { newPending: number }>
 
 /**
  * The key for this submission. A retry of the same payload gets the same key AND the balance expected on the
@@ -36,22 +36,12 @@ export function claimMoneyKey(slots: MoneySlots, memberId: string, payload: unkn
   const key = idempotencyKeyFor(slot, payload)
   if (key !== previous) slot.newPending = newPending
   slots.set(memberId, slot)
-  return {
-    key,
-    newPending: slot.newPending,
-    /** Call once the outcome is known: the next payment is a new one. */
-    release: () => { if (slot.current?.key === key) slot.current = null },
-  }
+  return { key, slot, newPending: slot.newPending }
 }
 
 /** POST to an Idempotency-Key route. Throws on failure; DUPLICATE_REQUEST means it is already saved. */
-export async function postMoney<T>(url: string, payload: unknown, key: string, onResponse: () => void) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': key },
-    body: JSON.stringify(payload),
-  })
-  if (outcomeKnown(res.status)) onResponse()
+export async function postMoney<T>(url: string, payload: unknown, slot: IdempotencySlot, fingerprint: unknown = payload) {
+  const res = await postSettled(slot, url, payload, fingerprint)
   // Clones the body, so it must run before res.json().
   if (await isDuplicateResponse(res)) return { duplicate: true as const, data: null }
   const body = await res.json().catch(() => null)

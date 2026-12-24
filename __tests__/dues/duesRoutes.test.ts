@@ -16,7 +16,7 @@ vi.mock('@/lib/api/withAuth', () => ({
   withAuth: (_name: string, handler: (req: NextRequest, ctx: unknown) => Promise<Response>) =>
     (req: NextRequest) => handler(req, { supabase: { rpc: h.rpc }, gym: { id: 'gym-server' }, log: h.log }),
 }))
-vi.mock('@/lib/api/idempotency', () => ({ claimIdempotencyKey: () => h.claim() }))
+vi.mock('@/lib/api/idempotency', () => ({ claimIdempotencyKey: () => h.claim(), settlesIdempotencyKey: (f: unknown) => f }))
 vi.mock('@/lib/cache', () => ({ deleteCache: (...a: unknown[]) => (h.deleteCache as (...x: unknown[]) => unknown)(...a) }))
 
 import { POST as collect } from '@/app/api/dues/collect/route'

@@ -161,6 +161,7 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
       success: true,
       data: {
         action: 'already_in',
+        attendance_id: result.attendanceId,
         member: memberInfo,
         expiry_date: latestEndDate || null,
         check_in_time: result.checkInTime,

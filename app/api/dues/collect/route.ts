@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withAuth, isValidUUID } from '@/lib/api/withAuth'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { deleteCache } from '@/lib/cache'
 import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
  *
  * Body: { member_id, amount, payment_mode }
  */
-export const POST = withAuth('DUES_COLLECT', async (req: NextRequest, { supabase, gym, log }) => {
+export const POST = settlesIdempotencyKey(withAuth('DUES_COLLECT', async (req: NextRequest, { supabase, gym, log }) => {
   let body: { member_id?: string; amount?: number; payment_mode?: string }
   try { body = await req.json() } catch {
     return NextResponse.json(
@@ -99,4 +99,4 @@ export const POST = withAuth('DUES_COLLECT', async (req: NextRequest, { supabase
     { success: true, data: { collected, new_pending: newPending } },
     { headers: { 'Cache-Control': 'private, no-store' } }
   )
-})
+}))

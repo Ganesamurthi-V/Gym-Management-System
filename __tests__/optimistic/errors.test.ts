@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { GymFlowAPIError } from '@/lib/api/client'
 import { ActionError, optimisticErrorMessage, unwrapAction, whenReachable } from '@/lib/optimistic/errors'
 
@@ -12,7 +12,17 @@ describe('optimistic errors', () => {
     for (const err of [
       new TypeError('Failed to fetch'), new GymFlowAPIError(0, 'NETWORK_ERROR', 'x'), new GymFlowAPIError(502, 'UNKNOWN', 'HTTP 502'),
       new Error('An unexpected response was received from the server.'), 'boom', undefined,
-    ]) expect(optimisticErrorMessage(err)).toMatch(/your change was undone/)
+    ]) expect(optimisticErrorMessage(err)).toMatch(/your change (was undone|may not be saved)/)
+  })
+
+  it('does not claim "undone" when the change may have been saved', () => {
+    for (const err of [new TypeError('Failed to fetch'), new GymFlowAPIError(0, 'NETWORK_ERROR', 'x'), new GymFlowAPIError(502, 'UNKNOWN', 'HTTP 502')]) {
+      expect(optimisticErrorMessage(err)).toMatch(/may not be saved/)
+    }
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(optimisticErrorMessage(new TypeError('Failed to fetch'))).toMatch(/Could not connect/)
+    vi.unstubAllGlobals()
+    expect(optimisticErrorMessage(new GymFlowAPIError(500, 'UNKNOWN', 'HTTP 500'))).toMatch(/was undone/)
   })
 
   it('turns a failed action result into a throw and passes a good one through', () => {

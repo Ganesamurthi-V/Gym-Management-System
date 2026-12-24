@@ -2,6 +2,8 @@ import { GymFlowAPIError } from '@/lib/api/client'
 
 const FALLBACK = 'Could not save, so your change was undone. Please try again.'
 const OFFLINE = 'Could not connect, so your change was undone. Check your internet and try again.'
+/** The request may have arrived although its answer did not. The page refreshes and shows which. */
+const DROPPED = 'The connection dropped, so your change may not be saved. Check it, then try again if needed.'
 
 /** A failure message written by our own server action, safe to show as is. */
 export class ActionError extends Error {
@@ -17,15 +19,17 @@ export function unwrapAction<R extends { success?: boolean; ok?: boolean; error?
   throw new ActionError(result?.error || FALLBACK)
 }
 
+const noAnswer = () => (typeof navigator !== 'undefined' && navigator.onLine === false ? OFFLINE : DROPPED)
+
 /** Only our own messages reach the user. Browser and Next.js internals become plain words. */
 export function optimisticErrorMessage(err: unknown): string {
   if (err instanceof ActionError) return err.message
   if (err instanceof GymFlowAPIError) {
-    if (err.status === 0) return OFFLINE
-    return err.code === 'UNKNOWN' ? FALLBACK : err.message
+    if (err.status === 0) return err.code === 'OUTCOME_UNKNOWN' ? err.message : noAnswer()
+    return err.code !== 'UNKNOWN' ? err.message : err.status >= 502 ? noAnswer() : FALLBACK
   }
   // What fetch and server actions throw when the connection drops.
-  return err instanceof TypeError ? OFFLINE : FALLBACK
+  return err instanceof TypeError ? noAnswer() : FALLBACK
 }
 
 /**

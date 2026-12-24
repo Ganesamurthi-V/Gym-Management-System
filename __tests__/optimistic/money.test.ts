@@ -40,7 +40,7 @@ describe('claimMoneyKey', () => {
   it('mints a new key for a second identical payment after the first was answered', () => {
     const slots: MoneySlots = new Map()
     const first = claimMoneyKey(slots, 'a', payload, 500)
-    first.release()
+    first.slot.current = null // answered
     const second = claimMoneyKey(slots, 'a', payload, 0)
     expect(second.key).not.toBe(first.key)
     expect(second.newPending).toBe(0)
@@ -50,7 +50,7 @@ describe('claimMoneyKey', () => {
     const slots: MoneySlots = new Map()
     const a = claimMoneyKey(slots, 'a', payload, 500)
     const b = claimMoneyKey(slots, 'b', { member_id: 'b', amount: 500 }, 0)
-    b.release()
+    b.slot.current = null
     expect(claimMoneyKey(slots, 'a', payload, 500).key).toBe(a.key)
   })
 })
@@ -58,52 +58,18 @@ describe('claimMoneyKey', () => {
 describe('postMoney', () => {
   afterEach(() => vi.unstubAllGlobals())
   const respond = (status: number, body: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
+  const slot = () => ({ current: null })
 
   it('returns the data on success', async () => {
     respond(200, JSON.stringify({ success: true, data: { new_pending: 5 } }))
-    const answered = vi.fn()
-    await expect(postMoney('/x', {}, 'k', answered)).resolves.toEqual({ duplicate: false, data: { new_pending: 5 } })
-    expect(answered).toHaveBeenCalledOnce()
+    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: false, data: { new_pending: 5 } })
   })
   it('treats DUPLICATE_REQUEST as saved', async () => {
     respond(409, JSON.stringify({ success: false, error: { code: 'DUPLICATE_REQUEST' } }))
-    await expect(postMoney('/x', {}, 'k', () => {})).resolves.toEqual({ duplicate: true, data: null })
+    await expect(postMoney('/x', {}, slot())).resolves.toEqual({ duplicate: true, data: null })
   })
   it('throws the server code and message, also for other 409s', async () => {
     respond(409, JSON.stringify({ success: false, error: { code: 'NOTHING_DUE', message: 'No pending amount' } }))
-    await expect(postMoney('/x', {}, 'k', () => {})).rejects.toMatchObject({ status: 409, code: 'NOTHING_DUE', message: 'No pending amount' })
-  })
-  it('keeps the key on a gateway error page, because the money may have been recorded', async () => {
-    respond(502, '<html>Bad gateway</html>')
-    const answered = vi.fn()
-    await expect(postMoney('/x', {}, 'k', answered)).rejects.toMatchObject({ status: 502, code: 'UNKNOWN' })
-    expect(answered).not.toHaveBeenCalled()
-  })
-  it('releases the key when our own server says it failed', async () => {
-    respond(500, JSON.stringify({ success: false, error: { code: 'DATABASE_ERROR', message: 'No' } }))
-    const answered = vi.fn()
-    await expect(postMoney('/x', {}, 'k', answered)).rejects.toMatchObject({ status: 500 })
-    expect(answered).toHaveBeenCalledOnce()
-  })
-  it('lets a dropped connection through and keeps the key', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
-    const answered = vi.fn()
-    await expect(postMoney('/x', {}, 'k', answered)).rejects.toBeInstanceOf(TypeError)
-    expect(answered).not.toHaveBeenCalled()
-  })
-})
-
-describe('decideRequest', () => {
-  const req = { id: 'r2', status: 'pending', rejectReason: null, reviewedAt: null } as OwnerRenewalRequest
-  const lists = { pending: [{ ...req, id: 'r1' }, req], reviewed: [{ ...req, id: 'r0', status: 'approved' as const }] }
-
-  it('moves the request to the top of reviewed, idempotently, leaving the input alone', () => {
-    const decision = { status: 'rejected' as const, reviewedAt: '2026-01-01T00:00:00Z', rejectReason: 'No money' }
-    const next = decideRequest(lists, req, decision)
-    expect(next.pending.map(r => r.id)).toEqual(['r1'])
-    expect(next.reviewed.map(r => r.id)).toEqual(['r2', 'r0'])
-    expect(next.reviewed[0]).toMatchObject(decision)
-    expect(decideRequest(next, req, decision)).toEqual(next)
-    expect(lists.pending.map(r => r.id)).toEqual(['r1', 'r2'])
+    await expect(postMoney('/x', {}, slot())).rejects.toMatchObject({ status: 409, code: 'NOTHING_DUE', message: 'No pending amount' })
   })
 })

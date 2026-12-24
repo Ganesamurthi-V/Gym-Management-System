@@ -10,7 +10,7 @@ import { format } from 'date-fns'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import UPIPaymentModal from '@/components/upi/UPIPaymentModal'
-import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 import { MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
 import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
@@ -65,8 +65,8 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
 
   const [step, setStep] = useState<Step>('personal')
   const [loading, setLoading] = useState(false)
-  const memberSlot = useRef<{ fingerprint: string; key: string } | null>(null)
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const memberSlot: IdempotencySlot = useRef(null)
+  const idemSlot: IdempotencySlot = useRef(null)
   const [error, setError] = useState('')
   // On a phone the message sits above the tapped button, off screen.
   const errorRef = useRef<HTMLDivElement>(null)
@@ -74,8 +74,8 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   // Set once the member exists but their membership does not yet: a retry only redoes the membership.
   const [created, setCreated] = useState<{ id: string; number: number } | null>(null)
   const savingRef = useRef(false)
-  // The member number of a create whose outcome we never learned.
-  const unsureRef = useRef<number | null>(null)
+  // The details of a create whose outcome we never learned.
+  const unsureRef = useRef<string | null>(null)
   const [planError, setPlanError] = useState('')
   const [nextMemberNumber, setNextMemberNumber] = useState<number | null>(null)
   const [numError, setNumError] = useState('')
@@ -276,14 +276,11 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
           // True only when the row was shown, enabled and ticked.
           send_to_device: !!deviceStatus?.connected && sendToDevice,
         }
-        const retrying = unsureRef.current === memberNumber
-        unsureRef.current = memberNumber
-        const memberRes = await fetch('/api/members', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(memberSlot, memberPayload) },
-          body: JSON.stringify(memberPayload),
-        })
-        memberSlot.current = null
+        // Only the very same details: a member saved earlier with another due must not pass as this one.
+        const details = JSON.stringify(memberPayload)
+        const retrying = unsureRef.current === details
+        unsureRef.current = details
+        const memberRes = await postSettled(memberSlot, '/api/members', memberPayload)
         // 409 DUPLICATE_REQUEST: an earlier tap reached the server, so look the member up and
         // carry on with their membership.
         const duplicate = await isDuplicateResponse(memberRes)
@@ -327,12 +324,7 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
         due_amount: parseInt(form.pending_amount, 10) || 0,
         payment_mode: form.payment_mode,
       }
-      const membershipRes = await fetch('/api/memberships', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      if (outcomeKnown(membershipRes.status)) idemSlot.current = null
+      const membershipRes = await postSettled(idemSlot, '/api/memberships', payload)
       const membershipJson = await membershipRes.json()
       // 409 DUPLICATE_REQUEST: already saved, carry on as success.
       if (!membershipRes.ok && membershipJson.error?.code !== 'DUPLICATE_REQUEST') {
@@ -356,7 +348,12 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
       router.push('/owner/members')
       router.refresh()
     } catch (err) {
-      if (saved) {
+      const code = err instanceof GymFlowAPIError ? err.code : ''
+      if (code === 'EARLIER_SAVED') {
+        setError(`${form.name.trim()} was already saved by your first try, with the details you entered then. Open them in the Members list to check${saved ? '' : ' and add their membership'}.`)
+      } else if (saved && code === 'OUTCOME_UNKNOWN') {
+        setError(`${form.name.trim()} is saved as ${formatMemberId(saved.number)}. ${plainError(err)}`)
+      } else if (saved) {
         setError(`${form.name.trim()} is saved as ${formatMemberId(saved.number)}, but their membership is not. ${plainError(err)} Tap Approve to try the membership again.`)
       } else {
         setError(plainError(err))

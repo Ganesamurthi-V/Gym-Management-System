@@ -176,13 +176,13 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
             {filteredMembers.map(member => (
               <div key={member.id} aria-busy={isPending(member.id)} className="card p-4 hover:shadow-md transition-shadow">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-red-50 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <div className="hidden xs:flex w-10 h-10 bg-red-50 rounded-xl items-center justify-center flex-shrink-0">
                     <span className="text-red-600 font-bold text-sm">
                       {member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
                     </span>
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2">
                       <p className="font-bold text-slate-900 text-sm">{member.name}</p>
                       <span className="text-xs text-slate-400">#{member.member_number}</span>
                     </div>

@@ -380,7 +380,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
     <div className="w-full flex flex-col gap-4 pb-4 xs:pb-2">
       {/* Header */}
       <div className="flex-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 xs:gap-3">
+        <div className="flex items-center gap-2 xs:gap-3 min-w-0">
           <Link href="/owner/inventory" className="w-8 h-8 xs:w-9 xs:h-9 flex items-center justify-center rounded-xl bg-surface border border-slate-200 text-slate-500 hover:bg-slate-50 transition-all flex-shrink-0">
             <ArrowLeft className="w-4 h-4 xs:w-5 xs:h-5" />
           </Link>
@@ -427,9 +427,9 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
         </div>
       )}
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 xs:gap-6">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-4 xs:gap-6">
         {/* Left Col: Product Details */}
-        <div className="md:col-span-1 flex flex-col gap-4 min-h-0">
+        <div className="lg:col-span-1 flex flex-col gap-4 min-h-0">
           {/* Sales Summary Card */}
           <div className="card p-5 space-y-3 border-slate-100">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Sales Summary</h3>
@@ -536,7 +536,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
         </div>
 
         {/* Right Col: Sales History */}
-        <div className="md:col-span-2 xl:col-span-3 flex flex-col min-h-0 h-full">
+        <div className="lg:col-span-2 xl:col-span-3 flex flex-col min-h-0 h-full">
           <div className="card flex flex-col h-full overflow-hidden">
             <div className="flex-none px-5 py-4 border-b border-slate-100 bg-surface flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -549,7 +549,7 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
                 </div>
               </div>
               
-              <div className="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-1.5 bg-surface text-sm text-slate-600">
+              <div className="flex flex-wrap items-center gap-2 border border-slate-200 rounded-lg px-3 py-1.5 bg-surface text-sm text-slate-600">
                 <Clock className="w-4 h-4 text-slate-400" />
                 <input 
                   type="date" 

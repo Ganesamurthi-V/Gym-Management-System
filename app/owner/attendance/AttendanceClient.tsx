@@ -318,7 +318,7 @@ export function AttendanceClient({ gymId, gymName, today, present: serverPresent
 
       <div className="w-full max-w-5xl flex flex-col items-center z-10">
         
-        <div className="text-center mb-8 xs:mb-10 md:mb-12 pt-14 lg:pt-0">
+        <div className="text-center mb-8 xs:mb-10 md:mb-12 pt-14">
           <h1 className="text-2xl xs:text-3xl sm:text-4xl md:text-5xl font-black text-slate-900 tracking-tight mb-2">
             {gymName}
           </h1>

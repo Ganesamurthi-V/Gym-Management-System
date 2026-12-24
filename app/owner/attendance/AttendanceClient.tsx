@@ -43,7 +43,7 @@ type Session = 'morning' | 'evening'
 type Card = NonNullable<MessageState>
 type CheckResponse = {
   data: {
-    action: 'check_in' | 'check_out' | 'already_out'
+    action: 'check_in' | 'check_out' | 'already_in' | 'already_out'
     attendance_id?: string
     member: { name: string; member_number: number }
     expiry_date: string | null
@@ -78,6 +78,9 @@ function resultCard({ data }: CheckResponse): Card {
       undo: attendance_id ? { attendanceId: attendance_id, action: 'check_in' } : undefined,
       attendanceInfo: { checkInTime },
     }
+  }
+  if (action === 'already_in') {
+    return { type: 'info', text: 'Already checked IN. Check-out opens after 2 minutes.', memberInfo, attendanceInfo: { checkInTime } }
   }
   const out = new Date(check_out_time!)
   const attendanceInfo = {

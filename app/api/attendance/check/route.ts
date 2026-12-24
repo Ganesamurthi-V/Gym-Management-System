@@ -9,11 +9,14 @@ import { scheduleLeaderboardPush } from '@/lib/push/leaderboardEvents'
 
 export const dynamic = 'force-dynamic'
 
+/** Keep the kiosk's "Check-out opens after 2 minutes" text in step with this. */
+const MIN_STAY_MS = 2 * 60 * 1000
+
 /**
  * POST /api/attendance/check
  *
  * Handles the full check-in/check-out flow for a member by member_number.
- * Returns the action taken (check_in, check_out, already_out) and member info.
+ * Returns the action taken (check_in, check_out, already_in, already_out) and member info.
  *
  * Body: { member_number: number, session: 'morning' | 'evening', date: string }
  */
@@ -93,7 +96,7 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
   // 2. Check today's attendance for this session and toggle (shared with biometric device punches)
   const now = new Date()
   const result = await toggleAttendance(supabase, {
-    gymId: gym.id, memberId: memberData.id, date, session: session as 'morning' | 'evening', at: now,
+    gymId: gym.id, memberId: memberData.id, date, session: session as 'morning' | 'evening', at: now, minStayMs: MIN_STAY_MS,
   })
 
   if (!result.ok) {
@@ -151,6 +154,16 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
         check_in_time: result.checkInTime,
         check_out_time: now.toISOString(),
         duration_minutes: diffMins,
+      },
+    })
+  } else if (result.action === 'already_in') {
+    return NextResponse.json({
+      success: true,
+      data: {
+        action: 'already_in',
+        member: memberInfo,
+        expiry_date: latestEndDate || null,
+        check_in_time: result.checkInTime,
       },
     })
   } else {

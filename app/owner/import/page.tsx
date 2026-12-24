@@ -37,6 +37,8 @@ export interface ImportedRow {
   start_date: string;
   /** Exact plan length in months when the sheet states one that differs from the plan label ("18 months" is labelled annual). */
   duration_months?: number;
+  /** The owner says this is a different person from the member with the same name and phone. */
+  add_anyway?: boolean;
   /** Name of the gym's own saved plan the owner linked this row to (the server re-checks it). */
   plan_name?: string;
   /** True when the sheet had no start date column, so today was filled in. The owner must confirm before importing. */

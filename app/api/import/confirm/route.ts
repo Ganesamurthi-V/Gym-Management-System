@@ -18,6 +18,8 @@ import { applyGymPlans, gymPlansFromOnboarding } from '@/lib/import/gymPlans'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 import { syncMemberToDevices } from '@/lib/devices/commands'
 import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { personKey } from '@/lib/import/existing'
+import { loadMemberKeys } from '@/lib/import/existing-members'
 
 const GENERIC_DB_MESSAGE = 'The import could not be saved. Please try again.'
 const PLAN_LIMIT_MESSAGE = `Your plan allows ${PLAN_MEMBER_LIMIT} members, and your gym has reached that limit. Upgrade to a paid plan to import more members.`
@@ -125,6 +127,29 @@ export async function POST(req: NextRequest) {
       allRows = applied.rows
     }
 
+    // A retry after a lost answer carries the same key, so the same list is not added twice. Asked
+    // before the member check below, which would answer "all in your gym" about the first try's own rows.
+    const duplicate = await claimIdempotencyKey(req, gym.id, 'import-confirm')
+    if (duplicate) return duplicate
+
+    // People the gym already has are left out unless the owner chose "Add anyway". The preview shows
+    // the same, but an old tab may not know them yet, so this is what decides.
+    const { keys: memberKeySet, error: existingErr } = await loadMemberKeys(supabase, gym.id)
+    if (!memberKeySet) {
+      log.error('import existing members lookup failed', existingErr)
+      alertFailure('existing_lookup')
+      return NextResponse.json({ success: false, error: { code: 'DATABASE_ERROR', message: GENERIC_DB_MESSAGE } }, { status: 500 })
+    }
+    const sent = allRows.length
+    allRows = allRows.filter(r => r.add_anyway || !memberKeySet.has(personKey(r) ?? ''))
+    const alreadyInGym = sent - allRows.length
+    if (allRows.length === 0) {
+      return NextResponse.json({
+        success: true,
+        data: { imported_count: 0, member_ids: [], memberships_created: 0, imported: 0, skipped: 0, already_in_gym: alreadyInGym },
+      })
+    }
+
     // Plan limits are decided here from the database, never from the request: a trial gym
     // imports only as many rows as fit under the plan member limit in total, same as a Free gym.
     const [planRes, countRes] = await Promise.all([
@@ -190,10 +215,6 @@ export async function POST(req: NextRequest) {
       legacy_member_id: r.legacy_member_id || null,
       is_imported:      true,
     }))
-
-    // A retry after a lost answer carries the same key, so the same list is not added twice.
-    const duplicate = await claimIdempotencyKey(req, gym.id, 'import-confirm')
-    if (duplicate) return duplicate
 
     // ── Step 4: insert ────────────────────────────────────────────────────────
     const { data, error: insertErr } = await supabase
@@ -289,6 +310,7 @@ export async function POST(req: NextRequest) {
         memberships_created: membershipRows.length,
         imported: memberIds.length,
         skipped,
+        already_in_gym: alreadyInGym,
       },
       meta: { duration_ms: Date.now() - startTime },
     })

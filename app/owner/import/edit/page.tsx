@@ -3,12 +3,14 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Check, AlertTriangle, Search, Loader2, MapPin, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, AlertTriangle, Search, Loader2, MapPin, Trash2, Users } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { monthsForPlan, parseStartDate, resolveImportedMembership } from "@/lib/import/membershipDates";
 import { todayIST } from "@/lib/utils";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
+import { findExisting } from "@/lib/import/pipeline";
+import { personKey } from "@/lib/import/existing";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
@@ -16,7 +18,7 @@ import { api } from "@/lib/api/client";
 import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from "@/lib/api/idempotency-client";
 
 type Step = "edit" | "preview" | "done";
-interface DoneResult { success: number; skipped: number; planSkipped: number }
+interface DoneResult { success: number; skipped: number; planSkipped: number; alreadyIn: number }
 
 const EDIT_FIELDS: (keyof ImportedRow)[] = [
   "member_number", "name", "phone", "plan", "category", "start_date",
@@ -59,7 +61,7 @@ export default function ImportEditPage() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  const [doneResult, setDoneResult] = useState<DoneResult>({ success: 0, skipped: 0, planSkipped: 0 });
+  const [doneResult, setDoneResult] = useState<DoneResult>({ success: 0, skipped: 0, planSkipped: 0, alreadyIn: 0 });
   const [activeAreaIdx, setActiveAreaIdx] = useState<number | null>(null);
   const [areaSuggestions] = useState<Record<number, Array<{ id: string; name: string; district: string }>>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -126,6 +128,20 @@ export default function ImportEditPage() {
     }
     loadDbNums();
   }, []);
+
+  // People this gym already has. Asked again when a name, phone or ID is edited; if it cannot be
+  // asked nothing is marked here, and the server still leaves them out on save.
+  const [existing, setExisting] = useState<Set<string>>(new Set());
+  const peopleKey = JSON.stringify(rows.map(r => personKey(r)));
+  useEffect(() => {
+    if (rows.length === 0 || step === "done") return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      findExisting(rows).then(found => { if (!cancelled) setExisting(found); }).catch(() => {});
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- peopleKey is the part of rows that matters here
+  }, [peopleKey, step]);
 
   // Sync rows to sessionStorage on every edit so navigating steps never loses data
   useEffect(() => {
@@ -208,6 +224,7 @@ export default function ImportEditPage() {
       const next: ImportedRow = { ...r, [field]: value, _status: undefined, _error: undefined };
       // A new plan label means its standard length, not the length the sheet stated for the old one.
       if (field === "plan") { next.duration_months = undefined; next.plan_name = undefined; }
+      if (field === "name" || field === "phone") next.add_anyway = undefined;
       if (field === "start_date") {
         next._start_defaulted = false;
         const parsed = parseStartDate(value, today);
@@ -245,6 +262,10 @@ export default function ImportEditPage() {
     return EDIT_FIELDS.some(f => row[f] !== orig[f]);
   }
 
+  const isExisting = (r: ImportedRow) => r._status !== "error" && r._status !== "duplicate" && existing.has(personKey(r) ?? "");
+  const isLeftOut = (r: ImportedRow) => isExisting(r) && !r.add_anyway;
+  const leftOutCount = rows.filter(isLeftOut).length;
+
   const skippedRows = rows.filter(r => r._status === "error" || r._status === "duplicate");
   // Valid rows past the plan cap are hidden and never sent, so the preview shows exactly what will
   // be imported. Derived from row order, so deleting a row pulls the next one back in.
@@ -252,12 +273,12 @@ export default function ImportEditPage() {
   if (importCap !== null) {
     let seen = 0;
     rows.forEach((r, i) => {
-      if (r._status === "error" || r._status === "duplicate") return;
+      if (r._status === "error" || r._status === "duplicate" || isLeftOut(r)) return;
       if (seen >= importCap) overCapIdx.add(i);
       seen++;
     });
   }
-  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && r._status !== "error" && r._status !== "duplicate");
+  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r) && r._status !== "error" && r._status !== "duplicate");
   const noStartCount = importRows.filter(r => r._start_defaulted).length;
   const expiredCount = importRows.filter(r => membershipOf(r)?.status === "expired").length;
   const editedCount = rows.reduce((count, row) => count + (isRowChanged(row) ? 1 : 0), 0);
@@ -269,7 +290,7 @@ export default function ImportEditPage() {
     if (anyOriginallySkipped) {
       const orig = originalRows.find(o => o._rowId === r._rowId);
       const originallySkipped = orig && (orig._status === "error" || orig._status === "duplicate");
-      if (!originallySkipped) return false;
+      if (!originallySkipped && !isExisting(r)) return false;
     }
     
     return r.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -277,7 +298,7 @@ export default function ImportEditPage() {
            r.member_number.includes(search);
   });
 
-  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i)).length;
+  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i) && !isLeftOut(r)).length;
   const missingIdCount = importRows.filter(r => !r.member_number || !parseInt(r.member_number)).length;
 
   function goBackToReview() {
@@ -302,7 +323,7 @@ export default function ImportEditPage() {
       // the membership insert itself with a client-supplied gym_id.
       const stored = sessionStorage.getItem("import_confirm_key");
       if (stored) confirmKey.current = JSON.parse(stored);
-      // Fingerprint the list before the plan cap: the cap moves once an earlier try has saved.
+      // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
       const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error" && r._status !== "duplicate"));
       sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
 
@@ -322,7 +343,7 @@ export default function ImportEditPage() {
       const result = await readImportResponse<{
         success?: boolean;
         error?: { code?: string; message?: string };
-        data?: { member_ids?: string[]; imported?: number; skipped?: number };
+        data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number };
       }>(res);
       if (!res.ok || !result.success) {
         // We know nothing was saved, so the next try is a new one. Members saved without
@@ -352,7 +373,7 @@ export default function ImportEditPage() {
       // ── Immediately fire expiry/expired reminders for the imported batch ───
       // Fire-and-forget: the "Import Complete" screen must not wait on sends.
       // The daily cron is the backstop. Welcome messages are never sent here.
-      void fetch("/api/whatsapp/automation/import-batch", {
+      if (memberIds.length > 0) void fetch("/api/whatsapp/automation/import-batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ memberIds }),
@@ -370,7 +391,7 @@ export default function ImportEditPage() {
       // router.refresh() discards the whole client cache, not just this route.
       router.refresh();
 
-      setDoneResult({ success: imported, skipped, planSkipped });
+      setDoneResult({ success: imported, skipped, planSkipped, alreadyIn: leftOutCount + (result.data?.already_in_gym ?? 0) });
       setStep("done");
     } catch (err: any) {
       // No answer at all: the server may still have imported, so a blind retry could double up.
@@ -395,6 +416,9 @@ export default function ImportEditPage() {
             <span className="text-slate-600"> members imported successfully</span>
             {doneResult.skipped > 0 && (
               <><br /><span className="text-rose-500 font-bold text-xs mt-1 inline-block">{doneResult.skipped} rows skipped due to errors</span></>
+            )}
+            {doneResult.alreadyIn > 0 && (
+              <><br /><span className="text-slate-600 font-bold text-xs mt-1 inline-block">{doneResult.alreadyIn} already in your gym, not added again</span></>
             )}
           </p>
           {doneResult.planSkipped > 0 && (
@@ -454,7 +478,7 @@ export default function ImportEditPage() {
               {editedCount} edited
             </span>
           )}
-          <button onClick={() => { handleSave(); }} disabled={conflictCount > 0 || missingIdCount > 0 || (noStartCount > 0 && !startAck) || loading}
+          <button onClick={() => { handleSave(); }} disabled={importRows.length === 0 || conflictCount > 0 || missingIdCount > 0 || (noStartCount > 0 && !startAck) || loading}
             className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-brand-500 to-brand-600 text-white text-sm font-semibold rounded-lg shadow-sm hover:from-brand-600 hover:to-brand-700 transition-all disabled:opacity-40"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
@@ -469,6 +493,15 @@ export default function ImportEditPage() {
         <span className="text-red-500 font-semibold">{skippedRows.length} will be skipped</span>
         {expiredCount > 0 && (<><span>·</span><span className="text-amber-600 font-semibold">{expiredCount} already expired</span></>)}
       </div>
+
+      {leftOutCount > 0 && (
+        <div className="flex items-start gap-3 bg-brand-50 border border-brand-200 rounded-xl px-4 py-3">
+          <Users className="w-4 h-4 text-brand-600 flex-shrink-0 mt-0.5" />
+          <p className="text-sm font-semibold text-brand-700">
+            {leftOutCount} {leftOutCount === 1 ? "person is" : "people are"} already in your gym (same name and phone), so they will not be added again. If someone is really a different person, tap Add anyway on their row.
+          </p>
+        </div>
+      )}
 
       {noStartCount > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 space-y-2">
@@ -574,11 +607,13 @@ export default function ImportEditPage() {
               {filtered.map(row => {
                 const idx = row._idx;
                 const isSkipped = row._status === "error" || row._status === "duplicate";
+                const known = isExisting(row);
+                const leftOut = isLeftOut(row);
                 const changed = isRowChanged(row);
                 const suggestions = areaSuggestions[idx] ?? [];
 
                 return (
-                  <tr key={idx} className={isSkipped ? "bg-red-50 opacity-60" : selected.has(idx) ? "bg-red-50/60" : changed ? "bg-brand-50/20" : "hover:bg-slate-50"}>
+                  <tr key={idx} className={isSkipped ? "bg-red-50 opacity-60" : leftOut ? "bg-slate-50" : selected.has(idx) ? "bg-red-50/60" : changed ? "bg-brand-50/20" : "hover:bg-slate-50"}>
                     <td className="px-3 py-2">
                       <input type="checkbox"
                         checked={selected.has(idx)}
@@ -588,6 +623,7 @@ export default function ImportEditPage() {
                     </td>
                     <td className="px-3 py-2">
                       {isSkipped ? <AlertTriangle className="w-4 h-4 text-red-400" />
+                        : leftOut ? <Users className="w-4 h-4 text-slate-400" />
                         : (row._id_conflict || row._id_missing) ? <AlertTriangle className="w-4 h-4 text-amber-400" />
                         : <Check className="w-4 h-4 text-emerald-500" />}
                     </td>
@@ -625,7 +661,16 @@ export default function ImportEditPage() {
                       <input type="text" value={row.name}
                         onChange={e => updateRow(idx, "name", e.target.value)}
                         className={`w-36 ${cls}`} />
-                      {row._error && <p className="text-[10px] text-amber-600 mt-0.5">{row._error}</p>}
+                      {known && (
+                        <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold">
+                          <span className="text-slate-600">{leftOut ? "Already in your gym" : "Will be added again"}</span>
+                          <button type="button" className="py-1 text-brand-600 underline"
+                            onClick={() => setRows(prev => prev.map((r, i) => i === idx ? { ...r, add_anyway: leftOut } : r))}>
+                            {leftOut ? "Add anyway" : "Leave out"}
+                          </button>
+                        </div>
+                      )}
+                      {row._error && !leftOut && <p className="text-[10px] text-amber-600 mt-0.5">{row._error}</p>}
                       {!isSkipped && row.phone && row.phone.length !== 10 && (
                         <p className="text-[9px] text-amber-600 font-semibold mt-0.5 leading-tight">⚠ WhatsApp won't work</p>
                       )}

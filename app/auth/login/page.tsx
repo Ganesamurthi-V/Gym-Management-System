@@ -203,6 +203,11 @@ export default function LoginPage() {
        * next attempt starts clean.
        */
       void signOutViaApi('local')
+    } else if (errorParam === 'suspended') {
+      // Same words as the login route, and the same session clean-up as above.
+      setRole('member')
+      setError('Your app access is currently suspended. Please contact your gym.')
+      void signOutViaApi('local')
     }
 
     if (params.get('registered') === '1') {

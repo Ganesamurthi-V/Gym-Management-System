@@ -15,6 +15,9 @@
 /** Landing route for an authenticated member. */
 export const MEMBER_HOME = '/m/home'
 
+/** Where a member the owner has blocked is sent: the login page shows why and ends the session. */
+export const MEMBER_SUSPENDED_LOGIN = '/auth/login?role=member&error=suspended'
+
 /** True for any route inside the member experience (including bare `/m`). */
 export function isMemberPath(pathname: string) {
   return pathname === '/m' || pathname.startsWith('/m/')

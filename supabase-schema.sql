@@ -1938,18 +1938,20 @@ AS $$
 DECLARE
   v_member_id UUID;
   v_gym_id    UUID;
+  v_suspended BOOLEAN;
   v_plan      TEXT;
   v_active    BOOLEAN;
   v_status    TEXT;
   v_sub_end   TIMESTAMPTZ;
   v_trial_end TIMESTAMPTZ;
 BEGIN
-  SELECT m.id, m.gym_id INTO v_member_id, v_gym_id
+  SELECT m.id, m.gym_id, m.portal_suspended INTO v_member_id, v_gym_id, v_suspended
     FROM public.members m
    WHERE m.auth_user_id = auth.uid()
    LIMIT 1;
 
-  IF v_member_id IS NULL THEN
+  -- The owner blocked this member: a session opened before that must stop working too.
+  IF v_member_id IS NULL OR v_suspended THEN
     RETURN false;
   END IF;
 

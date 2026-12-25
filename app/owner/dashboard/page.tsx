@@ -84,21 +84,36 @@ async function getDashboardData(gymId: string, logger: RequestLogger) {
   })
 }
 
+/** All members of the gym, the same count the Members page shows. Fresh, not cached, so a member just added shows. */
+async function countMembers(gymId: string): Promise<number> {
+  const supabase = await createClient()
+  const { count, error } = await supabase
+    .from('members')
+    .select('id', { count: 'exact', head: true })
+    .eq('gym_id', gymId)
+  if (error) {
+    console.warn('Dashboard: could not count members', error.message)
+    return 0
+  }
+  return count ?? 0
+}
+
 async function DashboardData({ gym }: { gym: { id: string; name: string } }) {
   const logger = apiLogger('DASHBOARD')
   try {
     logger.start('CACHE')
-    // Independent queries: the cached stats and the fresh (never cached) pending-renewals count.
-    const [dashboardData, pendingRenewals] = await Promise.all([
+    // Independent queries: the cached stats and the fresh (never cached) pending-renewals and member counts.
+    const [dashboardData, pendingRenewals, totalMembers] = await Promise.all([
       getDashboardData(gym.id, logger),
       countPendingRenewals(gym.id),
+      countMembers(gym.id),
     ])
     logger.end('CACHE')
 
     logger.summary(200)
 
     return (
-      <DashboardClient gymName={gym.name} stats={dashboardData.stats} expiringMembers={dashboardData.expiringMembers} gymId={gym.id} pendingRenewals={pendingRenewals} />
+      <DashboardClient gymName={gym.name} stats={dashboardData.stats} expiringMembers={dashboardData.expiringMembers} gymId={gym.id} pendingRenewals={pendingRenewals} totalMembers={totalMembers} />
     )
   } catch (error: any) {
     logger.error('ERROR', error)

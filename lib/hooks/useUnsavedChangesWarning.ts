@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { isInAppNavigationAway } from '@/lib/owner/leave-guard'
+import { isInAppNavigationAway, isLeaveGuardState, LEAVE_GUARD_STATE_KEY } from '@/lib/owner/leave-guard'
 
 /**
  * Asks before the owner leaves a half-filled form.
@@ -10,6 +10,12 @@ import { isInAppNavigationAway } from '@/lib/owner/leave-guard'
  * one capture-phase click listener on the document. It runs before React's root listener, so cancelling here also
  * stops next/link from navigating. Closing the tab, reloading or leaving the site goes through beforeunload, where
  * the browser shows its own wording.
+ *
+ * The browser back button and the phone's back gesture fire no click, so while the form is dirty one extra history
+ * entry for this same page sits on top. Back lands on the real entry underneath (same URL, so nothing visible
+ * changes) and fires popstate: staying puts the extra entry back, leaving steps back once more. The entry keeps
+ * Next's own history.state, so the router treats it as this page. It is left in place when the form is saved or
+ * cleared, which costs at most one extra Back later.
  */
 export function useUnsavedChangesWarning(active: boolean, message: string) {
   useEffect(() => {
@@ -32,10 +38,27 @@ export function useUnsavedChangesWarning(active: boolean, message: string) {
       }
     }
 
+    let leaving = false
+    function pushGuard() {
+      window.history.pushState({ ...(window.history.state ?? {}), [LEAVE_GUARD_STATE_KEY]: true }, '', window.location.href)
+    }
+    function onPopState() {
+      if (leaving) return
+      if (window.confirm(message)) {
+        leaving = true
+        window.history.back()
+      } else {
+        pushGuard()
+      }
+    }
+
+    if (!isLeaveGuardState(window.history.state)) pushGuard()
     window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('popstate', onPopState)
     document.addEventListener('click', onClick, true)
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('popstate', onPopState)
       document.removeEventListener('click', onClick, true)
     }
   }, [active, message])

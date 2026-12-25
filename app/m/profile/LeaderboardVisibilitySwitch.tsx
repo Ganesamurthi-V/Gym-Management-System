@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { Trophy } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { spring } from '@/lib/motion'
 import toast from 'react-hot-toast'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { unwrapAction } from '@/lib/optimistic/errors'
 import { setLeaderboardVisibility } from './actions'
 
 /**
@@ -16,44 +16,21 @@ import { setLeaderboardVisibility } from './actions'
  * looks broken and gets tapped twice.
  */
 export function LeaderboardVisibilitySwitch({ initialVisible }: { initialVisible: boolean }) {
-  const router = useRouter()
   const reduce = useReducedMotion()
-  const [visible, setVisible] = useState(initialVisible)
-  const [saving, setSaving] = useState(false)
-  // A ref as well as state: two taps in the same frame both see `saving` as false.
-  const savingRef = useRef(false)
+  const { value: visible, mutate, isPending } = useOptimistic(initialVisible)
+  const saving = isPending('visibility')
 
-  // The server value can change under us (background refresh, another device).
-  // Adopt it, except mid-save, where it would undo the optimistic state.
-  useEffect(() => {
-    if (!savingRef.current) setVisible(initialVisible)
-  }, [initialVisible])
-
-  async function toggle() {
-    if (savingRef.current) return
-    const previous = visible
-    const next = !previous
-
-    savingRef.current = true
-    setSaving(true)
-    setVisible(next)
-
-    try {
-      const result = await setLeaderboardVisibility(next)
-      if (!result.success) throw new Error(result.error)
-
-      setVisible(result.visible)
-      toast.success(result.visible ? 'You are shown on the leaderboard' : 'You are hidden from the leaderboard')
-      // The Router Cache keeps other tabs' payloads for up to 180 s; without
-      // this the leaderboard would keep showing the old "hidden" state.
-      router.refresh()
-    } catch (err) {
-      setVisible(previous)
-      toast.error(err instanceof Error && err.message ? err.message : 'Could not save. Please try again.')
-    } finally {
-      savingRef.current = false
-      setSaving(false)
-    }
+  function toggle() {
+    const next = !visible
+    // The hook refreshes afterwards: the Router Cache would keep showing the old state for 180 s.
+    void mutate({
+      key: 'visibility',
+      apply: () => next,
+      serverAction: true,
+      commit: async () => unwrapAction(await setLeaderboardVisibility(next)),
+      confirm: (result) => () => (result.success ? result.visible : next),
+      onSuccess: () => { toast.success(next ? 'You are shown on the leaderboard' : 'You are hidden from the leaderboard') },
+    })
   }
 
   return (

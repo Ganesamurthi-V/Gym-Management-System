@@ -6,6 +6,7 @@ import { getMemberAccessState } from '@/lib/member/member-data'
 import { getAuthUser } from '@/lib/dal'
 import { roleFromClaims } from '@/lib/auth/roles'
 import { OWNER_HOME } from '@/lib/protected-routes'
+import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
@@ -90,6 +91,9 @@ export default async function MemberLayout({
     redirect('/auth/login?role=member&error=not_member')
   }
 
+  // Blocked by the owner. The login page says so and clears the session.
+  if (access.state === 'suspended') redirect(MEMBER_SUSPENDED_LOGIN)
+
   // Plan gate: Free gyms have no member app and trial gyms cover their first 50 members. Fresh
   // read, fails closed. This only renders the notice; the data itself is withheld by the gated
   // getMemberWithGym(), since pages render in parallel with this layout and client-side
@@ -115,7 +119,7 @@ export default async function MemberLayout({
     <>
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
-      <MemberShell>{children}</MemberShell>
+      <MemberShell memberId={user?.id}>{children}</MemberShell>
       <ClarityScript app="member" />
       <PostHogProvider app="member" userId={user?.id} />
     </>

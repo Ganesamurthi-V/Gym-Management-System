@@ -8,7 +8,7 @@ import { pushHelpText } from './PushPrompt'
 
 /** Compact reminder on /m/home. Shown after 3 visits, at most once a week after "Not now". */
 export function PushReminderBanner({ publicKey }: { publicKey: string }) {
-  const { state, busy, enable } = usePushState(publicKey)
+  const { state, busy, error, enable } = usePushState(publicKey)
   const [hidden, setHidden] = useState(false)
   const [variant, setVariant] = useState<ReminderVariant | null>(null)
 
@@ -35,9 +35,10 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
               type="button"
               onClick={enable}
               disabled={busy}
+              aria-busy={busy}
               className="inline-flex min-h-[44px] items-center rounded-full bg-brand-500 px-5 text-sm font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
             >
-              Enable
+              {busy ? 'Please wait' : 'Enable'}
             </button>
           )}
           <button
@@ -48,6 +49,7 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
             Not now
           </button>
         </div>
+        {error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}
       </div>
     </div>
   )

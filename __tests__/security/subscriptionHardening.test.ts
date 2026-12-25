@@ -110,6 +110,14 @@ for (const [label, raw] of Object.entries(FILES)) {
   })
 }
 
+describe('a member blocked by the owner', () => {
+  it('is refused by the one gate every member policy and RPC uses', () => {
+    const body = fnSource(SCHEMA, 'member_app_allowed')
+    expect(body).toContain('IF v_member_id IS NULL OR v_suspended THEN')
+    expect(fnSource(read('supabase/migrations/20261224100000_blocked_member_gate.sql'), 'member_app_allowed')).toBe(body)
+  })
+})
+
 describe('canonical bodies carry no bare 50 limit', () => {
   for (const name of ['enforce_free_plan_member_cap', 'owner_switch_to_free', 'member_app_allowed']) {
     it(name, () => {

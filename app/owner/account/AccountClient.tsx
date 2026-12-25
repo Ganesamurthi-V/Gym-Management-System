@@ -1,7 +1,7 @@
 'use client'
 
 import { tourAttr } from '@/lib/tours/anchors'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Settings, Copy, Lock, Trash2, AlertTriangle, Eye, EyeOff,
@@ -18,6 +18,10 @@ import { computeSubscriptionState } from '@/lib/subscription-utils'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import { CodeSlots } from '@/components/ui/CodeSlots'
 import HoldButton from '@/components/ui/HoldButton'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { profileFromPatch, toOnboardingPatch, type GymProfile } from './profileState'
 
 // Account-deletion OTP length. Fixed at 6 because the app now MINTS the code
 // itself as exactly 6 digits (see lib/account/delete-otp.ts issueDeleteOtp), so
@@ -53,10 +57,15 @@ interface Props {
 
 type ModalType = 'gym-name' | 'gym-info' | 'password' | 'delete-data' | 'delete-gym' | null
 
+/** Pending-only actions: show our server's own words, otherwise a plain fallback. */
+function failureText(err: unknown, fallback: string) {
+  return err instanceof GymFlowAPIError && err.code !== 'UNKNOWN' ? err.message : fallback
+}
+
 export function AccountClient({
   email,
   gymId,
-  gymName: initialGymName,
+  gymName: serverGymName,
   gymCreatedAt,
   memberCount,
   membershipCount,
@@ -74,8 +83,17 @@ export function AccountClient({
 }: Props) {
   const router = useRouter()
 
-  // Editable state
-  const [gymName, setGymName] = useState(initialGymName)
+  const serverProfile = useMemo<GymProfile>(() => ({
+    name:        serverGymName,
+    gymType:     gymType     ?? '',
+    gymCity:     gymCity     ?? '',
+    gymPhone:    gymPhone    ?? '',
+    gymAddress:  gymAddress  ?? '',
+    openingYear: openingYear ? String(openingYear) : '',
+    branchCount: branchCount ? String(branchCount) : '1',
+  }), [serverGymName, gymType, gymCity, gymPhone, gymAddress, openingYear, branchCount])
+  const { value: profile, mutate, isPending } = useOptimistic(serverProfile)
+  const gymName = profile.name
   const [activeModal, setActiveModal] = useState<ModalType>(null)
 
   // Real-time subscription state
@@ -85,10 +103,15 @@ export function AccountClient({
   const [liveSubEndsAt, setLiveSubEndsAt] = useState(subscriptionEndsAt)
 
   const syncGymSubscription = useCallback(async () => {
-    const res = await fetch('/api/account/status')
-    const json = await res.json()
-    if (!res.ok || !json.data) return
-    const gymRow = json.data
+    let gymRow
+    try {
+      const res = await fetch('/api/account/status')
+      const json = await res.json()
+      if (!res.ok || !json.data) return
+      gymRow = json.data
+    } catch {
+      return // Offline during a background poll: keep what is on screen, try again next tick.
+    }
 
     setLiveSubStatus(gymRow.subscription_status ?? 'active')
     setLivePlanType(gymRow.plan_type)
@@ -109,17 +132,10 @@ export function AccountClient({
   })
 
   // Gym name form
-  const [newGymName, setNewGymName] = useState(initialGymName)
+  const [newGymName, setNewGymName] = useState(serverGymName)
 
   // Gym info form (editable onboarding fields)
-  const [gymInfo, setGymInfo] = useState({
-    gymType:     gymType     ?? '',
-    gymCity:     gymCity     ?? '',
-    gymPhone:    gymPhone    ?? '',
-    gymAddress:  gymAddress  ?? '',
-    openingYear: openingYear ? String(openingYear) : '',
-    branchCount: branchCount ? String(branchCount) : '1',
-  })
+  const [gymInfo, setGymInfo] = useState(() => profileFromPatch(toOnboardingPatch(serverProfile)))
 
   // Toast notification
   const [toast, setToast] = useState<{ text: string; visible: boolean }>({ text: '', visible: false })
@@ -163,14 +179,8 @@ export function AccountClient({
     setNewPassword('')
     setConfirmPassword('')
     // Reset gym info form to current values
-    setGymInfo({
-      gymType:     gymType     ?? '',
-      gymCity:     gymCity     ?? '',
-      gymPhone:    gymPhone    ?? '',
-      gymAddress:  gymAddress  ?? '',
-      openingYear: openingYear ? String(openingYear) : '',
-      branchCount: branchCount ? String(branchCount) : '1',
-    })
+    const { name: _name, ...info } = profile
+    setGymInfo(info)
     setActiveModal(type)
   }
 
@@ -183,62 +193,62 @@ export function AccountClient({
     setDeleteOtpStatus('idle')
   }
 
+  // A save that fails after its form closed reopens that form, unless the owner has
+  // moved on: then it returns false and the hook's toast reports it.
+  const activeModalRef = useRef<ModalType>(null)
+  activeModalRef.current = activeModal
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function reopenWithError(type: ModalType, err: unknown, restoreInput: () => void) {
+    if (!mounted.current || activeModalRef.current !== null) return false
+    restoreInput()
+    setActiveModal(type)
+    setMessage({ type: 'error', text: optimisticErrorMessage(err) })
+    return true
+  }
+
   // ── Update gym name ──────────────────────────────────────────────────────────
-  async function handleUpdateGymName(e: React.FormEvent) {
+  function handleUpdateGymName(e: React.FormEvent) {
     e.preventDefault()
     const trimmed = newGymName.trim()
     if (!/^[a-zA-Z0-9\s.]{2,60}$/.test(trimmed)) {
       setMessage({ type: 'error', text: 'Gym name must be 2–60 characters and contain only letters, numbers, spaces, or dots.' })
       return
     }
-    setIsSaving(true)
-    setMessage(null)
-    const res = await fetch('/api/account/gym', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
+    closeModal()
+    void mutate({
+      key: 'gym-name',
+      apply: p => ({ ...p, name: trimmed }),
+      commit: () => api.patch('/api/account/gym', { name: trimmed }),
+      onSuccess: () => showToast('Gym name updated'),
+      onRollback: err => reopenWithError('gym-name', err, () => setNewGymName(trimmed)),
     })
-    const result = await res.json()
-    if (!res.ok) {
-      setMessage({ type: 'error', text: result.error?.message || 'Failed to update' })
-    } else {
-      setGymName(trimmed)
-      setMessage({ type: 'success', text: 'Gym name updated successfully.' })
-      setTimeout(() => { closeModal(); showToast('Gym name updated') }, 1200)
-    }
-    setIsSaving(false)
   }
 
   // ── Update gym info (onboarding_data patch) ──────────────────────────────────
-  async function handleUpdateGymInfo(e: React.FormEvent) {
+  function handleUpdateGymInfo(e: React.FormEvent) {
     e.preventDefault()
-    setIsSaving(true)
-    setMessage(null)
-
-    const onboardingPatch = {
-      gymType:     gymInfo.gymType     || null,
-      city:        gymInfo.gymCity     || null,
-      phone:       gymInfo.gymPhone    || null,
-      address:     gymInfo.gymAddress  || null,
-      openingYear: gymInfo.openingYear ? parseInt(gymInfo.openingYear) : null,
-      branchCount: gymInfo.branchCount ? parseInt(gymInfo.branchCount) : 1,
-    }
-
-    const res = await fetch('/api/account/gym', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ onboarding_data: onboardingPatch }),
+    const submitted = gymInfo
+    const onboardingPatch = toOnboardingPatch(submitted)
+    const fields = profileFromPatch(onboardingPatch)
+    closeModal()
+    void mutate({
+      key: 'gym-info',
+      apply: p => ({ ...p, ...fields }),
+      commit: () => api.patch('/api/account/gym', { onboarding_data: onboardingPatch }),
+      onSuccess: () => showToast('Gym info saved'),
+      onRollback: err => reopenWithError('gym-info', err, () => setGymInfo(submitted)),
     })
-    const result = await res.json()
+  }
 
-    if (!res.ok) {
-      setMessage({ type: 'error', text: result.error?.message || 'Failed to update' })
-    } else {
-      closeModal()
-      showToast('Gym info saved')
-      router.refresh()
-    }
-    setIsSaving(false)
+  // The X and Cancel buttons. A request in flight cannot be called back, and its result
+  // belongs in this dialog.
+  function requestClose() {
+    if (!isSaving) closeModal()
   }
 
   // ── Update password ──────────────────────────────────────────────────────────
@@ -275,32 +285,35 @@ export function AccountClient({
     setIsSaving(true)
     setDeleteOtpStatus('verifying')
     setMessage(null)
-    const res = await fetch('/api/account/delete-data', {
-      method: 'POST',
-      credentials: 'include',
-      // Satisfies the CSRF guard in withAuth without depending on the browser
-      // sending an Origin header on a same-origin POST.
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: JSON.stringify({ gym_id: gymId, token: code }),
-    })
-    const json = await res.json()
-    if (!json.success) {
-      setDeleteOtpStatus('error')
-      setMessage({ type: 'error', text: json.error?.message ?? 'Something went wrong.' })
-      setIsSaving(false)
-      setTimeout(() => {
-        setDeleteOtp('')
-        setDeleteOtpStatus('idle')
-      }, 800)
+    try {
+      await api.post('/api/account/delete-data', { gym_id: gymId, token: code })
+    } catch (err) {
+      // With no response the server may still have deleted, so do not claim either way.
+      otpFailed(err, 'Could not confirm the deletion. Check your Members page before trying again.')
       return
     }
     setDeleteOtpStatus('success')
     setMessage({ type: 'success', text: 'All member data deleted. Your login is intact.' })
     // Bust all gym-scoped Redis caches so dashboard and members page reflect
     // empty state immediately instead of serving stale cached data.
-    await invalidateAllGymCaches(gymId)
-    setTimeout(() => { closeModal(); router.refresh() }, 2000)
+    try {
+      await invalidateAllGymCaches(gymId)
+    } catch {
+      // The data is already deleted; a failed cache clear must not read as a failed delete.
+    }
+    setTimeout(() => { setIsSaving(false); closeModal(); router.refresh() }, 2000)
+  }
+
+  // Wrong/expired code or no answer: flash the slots red, clear them, let the user retry.
+  function otpFailed(err: unknown, unknownOutcome: string) {
+    const answered = err instanceof GymFlowAPIError && err.status > 0
+    setDeleteOtpStatus('error')
+    setMessage({ type: 'error', text: answered ? failureText(err, 'Something went wrong.') : unknownOutcome })
     setIsSaving(false)
+    setTimeout(() => {
+      setDeleteOtp('')
+      setDeleteOtpStatus('idle')
+    }, 800)
   }
 
   // ── Delete account: step 1 — email a confirmation code ──────────────────────
@@ -308,18 +321,17 @@ export function AccountClient({
   async function handleRequestDeleteOtp(purpose: 'delete-gym' | 'delete-data' = 'delete-gym') {
     setIsSaving(true)
     setMessage(null)
-    const res = await fetch(`/api/account/${purpose}/request-otp`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-    })
-    const json = await res.json()
-    setIsSaving(false)
-    if (!json.success) {
-      setMessage({ type: 'error', text: json.error?.message ?? 'Could not send the code. Please try again.' })
+    let sentTo = ''
+    try {
+      const json = await api.post<{ data?: { email?: string } }>(`/api/account/${purpose}/request-otp`)
+      sentTo = json?.data?.email ?? ''
+    } catch (err) {
+      setMessage({ type: 'error', text: failureText(err, 'Could not send the code. Please try again.') })
       return
+    } finally {
+      setIsSaving(false)
     }
-    setMaskedEmail(json.data?.email ?? '')
+    setMaskedEmail(sentTo)
     setDeleteOtp('')
     setDeleteOtpStatus('idle')
     setDeleteStep('otp')
@@ -341,22 +353,10 @@ export function AccountClient({
     setIsSaving(true)
     setDeleteOtpStatus('verifying')
     setMessage(null)
-    const res = await fetch('/api/account/delete-gym', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: JSON.stringify({ gym_id: gymId, token: code }),
-    })
-    const json = await res.json()
-    if (!json.success) {
-      // Wrong/expired code: flash the slots red, clear them, let the user retry.
-      setDeleteOtpStatus('error')
-      setMessage({ type: 'error', text: json.error?.message ?? 'Something went wrong.' })
-      setIsSaving(false)
-      setTimeout(() => {
-        setDeleteOtp('')
-        setDeleteOtpStatus('idle')
-      }, 800)
+    try {
+      await api.post('/api/account/delete-gym', { gym_id: gymId, token: code })
+    } catch (err) {
+      otpFailed(err, 'Could not confirm the deletion. Reload the page to see whether your gym is still there.')
       return
     }
     setDeleteOtpStatus('success')
@@ -417,6 +417,7 @@ export function AccountClient({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 group cursor-pointer w-fit" onClick={() => openModal('gym-name')}>
               <h2 className="text-lg font-bold text-slate-900 truncate">{gymName}</h2>
+              {(isPending('gym-name') || isPending('gym-info')) && <span className="text-xs text-slate-400" role="status">Saving</span>}
               <div className="w-6 h-6 rounded-md flex items-center justify-center text-slate-300 hover:bg-slate-100 hover:text-brand-600 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
                 <Edit3 className="w-3.5 h-3.5" />
               </div>
@@ -483,44 +484,44 @@ export function AccountClient({
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {(gymType || gymInfo.gymType) && (
+            {profile.gymType && (
               <div className="bg-slate-50 rounded-xl px-3 py-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Type</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.gymType || gymType || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.gymType}</p>
               </div>
             )}
-            {(gymCity || gymInfo.gymCity) && (
+            {profile.gymCity && (
               <div className="bg-slate-50 rounded-xl px-3 py-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">City</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.gymCity || gymCity || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.gymCity}</p>
               </div>
             )}
-            {(gymPhone || gymInfo.gymPhone) && (
+            {profile.gymPhone && (
               <div className="bg-slate-50 rounded-xl px-3 py-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Phone</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.gymPhone || gymPhone || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.gymPhone}</p>
               </div>
             )}
-            {(openingYear || gymInfo.openingYear) && (
+            {profile.openingYear && (
               <div className="bg-slate-50 rounded-xl px-3 py-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Est.</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.openingYear || openingYear || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.openingYear}</p>
               </div>
             )}
-            {(Number(gymInfo.branchCount) > 1 || (branchCount && branchCount > 1)) && (
+            {Number(profile.branchCount) > 1 && (
               <div className="bg-slate-50 rounded-xl px-3 py-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Branches</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.branchCount || branchCount || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.branchCount}</p>
               </div>
             )}
-            {(gymAddress || gymInfo.gymAddress) && (
+            {profile.gymAddress && (
               <div className="bg-slate-50 rounded-xl px-3 py-2 sm:col-span-2">
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Address</p>
-                <p className="text-sm font-semibold text-slate-800 mt-0.5">{gymInfo.gymAddress || gymAddress || '—'}</p>
+                <p className="text-sm font-semibold text-slate-800 mt-0.5">{profile.gymAddress}</p>
               </div>
             )}
             {/* Show edit prompt if no info yet */}
-            {!gymType && !gymCity && !gymPhone && !gymAddress && !openingYear && !gymInfo.gymType && !gymInfo.gymCity && (
+            {!profile.gymType && !profile.gymCity && !profile.gymPhone && !profile.gymAddress && !profile.openingYear && (
               <div className="sm:col-span-2 text-center py-4">
                 <p className="text-sm text-slate-400">No gym info added yet.</p>
                 <button onClick={() => openModal('gym-info')}
@@ -728,7 +729,7 @@ export function AccountClient({
 
       {/* Edit Gym Info Modal */}
       {activeModal === 'gym-info' && (
-        <Modal title="Edit Gym Info" onClose={closeModal}>
+        <Modal title="Edit Gym Info" onClose={requestClose}>
           <form onSubmit={handleUpdateGymInfo} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -807,9 +808,9 @@ export function AccountClient({
 
             <MessageBanner message={message} />
             <div className="flex gap-2">
-              <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={isSaving} className="btn-primary">
-                {isSaving ? 'Saving…' : 'Save Changes'}
+              <button type="button" onClick={requestClose} disabled={isSaving} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={isPending('gym-info')} aria-busy={isPending('gym-info')} className="btn-primary">
+                {isPending('gym-info') ? 'Saving…' : 'Save Changes'}
               </button>
             </div>
           </form>
@@ -818,7 +819,7 @@ export function AccountClient({
 
       {/* Edit Gym Name Modal */}
       {activeModal === 'gym-name' && (
-        <Modal title="Edit Gym Name" onClose={closeModal}>
+        <Modal title="Edit Gym Name" onClose={requestClose}>
           <form onSubmit={handleUpdateGymName} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -837,9 +838,9 @@ export function AccountClient({
             </div>
             <MessageBanner message={message} />
             <div className="flex gap-2">
-              <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={isSaving} className="btn-primary">
-                {isSaving ? 'Saving…' : 'Save Changes'}
+              <button type="button" onClick={requestClose} disabled={isSaving} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={isPending('gym-name')} aria-busy={isPending('gym-name')} className="btn-primary">
+                {isPending('gym-name') ? 'Saving…' : 'Save Changes'}
               </button>
             </div>
           </form>
@@ -848,7 +849,7 @@ export function AccountClient({
 
       {/* Change Password Modal */}
       {activeModal === 'password' && (
-        <Modal title="Change Password" onClose={closeModal}>
+        <Modal title="Change Password" onClose={requestClose}>
           <form onSubmit={handleUpdatePassword} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -888,8 +889,8 @@ export function AccountClient({
             </div>
             <MessageBanner message={message} />
             <div className="flex gap-2">
-              <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
-              <button type="submit" disabled={isSaving} className="btn-primary">
+              <button type="button" onClick={requestClose} disabled={isSaving} className="btn-secondary">Cancel</button>
+              <button type="submit" disabled={isSaving || message?.type === 'success'} aria-busy={isSaving} className="btn-primary">
                 {isSaving ? 'Updating…' : 'Update Password'}
               </button>
             </div>
@@ -899,7 +900,7 @@ export function AccountClient({
 
       {/* Delete Data Modal */}
       {activeModal === 'delete-data' && (
-        <Modal title="Delete All Member Data" onClose={closeModal} danger>
+        <Modal title="Delete All Member Data" onClose={requestClose} danger>
           <div className="space-y-4">
             <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 flex gap-3">
               <AlertTriangle className="w-5 h-5 text-orange-500 flex-shrink-0 mt-0.5" />
@@ -949,7 +950,7 @@ export function AccountClient({
                 <MessageBanner message={message} />
 
                 <div className="flex gap-2">
-                  <button type="button" onClick={closeModal} className="btn-secondary">Cancel</button>
+                  <button type="button" onClick={requestClose} disabled={isSaving} className="btn-secondary">Cancel</button>
                   <button
                     onClick={() => { void handleRequestDeleteOtp('delete-data') }}
                     disabled={isSaving || !deleteDataReady}
@@ -977,7 +978,7 @@ export function AccountClient({
                 </div>
 
                 {/* Auto-verifies once all digits are entered (no submit button). */}
-                {isSaving ? (
+                {isSaving && deleteOtpStatus !== 'success' ? (
                   <p className="flex items-center justify-center gap-2 text-sm font-semibold text-orange-600">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Verifying & deleting…
@@ -1004,7 +1005,7 @@ export function AccountClient({
 
       {/* Delete Entire Gym Modal — OTP-gated, two steps */}
       {activeModal === 'delete-gym' && (
-        <Modal title="Delete Entire Gym Account" onClose={closeModal} danger>
+        <Modal title="Delete Entire Gym Account" onClose={requestClose} danger>
           <div className="space-y-4">
             <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex gap-3">
               <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
@@ -1057,7 +1058,7 @@ export function AccountClient({
                 </div>
 
                 {/* Auto-verifies once all digits are entered (no submit button). */}
-                {isSaving ? (
+                {isSaving && deleteOtpStatus !== 'success' ? (
                   <p className="flex items-center justify-center gap-2 text-sm font-semibold text-red-600">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Verifying & deleting…
@@ -1116,7 +1117,7 @@ function Modal({
 function MessageBanner({ message }: { message: { type: 'success' | 'error'; text: string } | null }) {
   if (!message) return null
   return (
-    <div className={`flex items-start gap-2.5 text-sm p-3 rounded-xl font-medium ${
+    <div role={message.type === 'error' ? 'alert' : 'status'} className={`flex items-start gap-2.5 text-sm p-3 rounded-xl font-medium ${
       message.type === 'success'
         ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
         : 'bg-red-50 text-red-700 border border-red-100'

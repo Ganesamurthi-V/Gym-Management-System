@@ -1,18 +1,17 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { api } from '@/lib/api/client'
 import { Check, Dumbbell, Play, RotateCcw } from 'lucide-react'
 import type { WorkoutProgram } from '@/types/member-db'
 import type { Json } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
 import { Stagger, StaggerItem } from '@/components/ui/motion'
-import { cn } from '@/lib/utils'
+import { cn, formatIST } from '@/lib/utils'
 import { normaliseExerciseName } from '@/types/progress'
 import FocusOverlay from './FocusOverlay'
+import { isWorkoutSaved, saveWorkout, unsentKeptText, useUnsentWorkouts } from './outbox'
 import WorkoutSession, { lastTimeText, newClientId } from './WorkoutSession'
 
 interface ExerciseSet {
@@ -39,8 +38,6 @@ interface Props {
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
-const TODAY_INDEX = new Date().getDay() // 0=Sun, 1=Mon...
-const TODAY_KEY = DAYS[TODAY_INDEX === 0 ? 6 : TODAY_INDEX - 1] // Reindex: Mon=0
 
 function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -53,13 +50,16 @@ function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
 }
 
 export default function WorkoutDetail({ program, lastWeights, doneToday }: Props) {
+  // The Indian weekday, worked out per visit: a module constant went stale on a warm server.
+  const [TODAY_KEY] = useState(() => formatIST(new Date(), 'EEE'))
   const [activeDay, setActiveDay] = useState<string>(TODAY_KEY)
   const [sessionStarted, setSessionStarted] = useState(false)
   // "Do it by myself": the member trained without the phone, so the day is saved as done in one tap.
-  const [selfLog, setSelfLog] = useState<'idle' | 'confirm' | 'saving' | 'saved' | 'error'>('idle')
+  const [confirmSelf, setConfirmSelf] = useState(false)
+  // Day -> client_id of the self-logged session sent from this screen.
+  const [selfIds, setSelfIds] = useState<Record<string, string>>({})
+  const unsent = useUnsentWorkouts()
   const [confirmRepeat, setConfirmRepeat] = useState(false)
-  const selfClientId = useRef<string | null>(null)
-  const router = useRouter()
 
   const schedule = useMemo(() => parseSchedule(program.schedule), [program.schedule])
   const exercises = schedule[activeDay] ?? []
@@ -76,29 +76,35 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
   // Days that have at least one exercise
   const activeDays = DAYS.filter(d => (schedule[d] ?? []).length > 0)
 
-  async function markDoneByMyself() {
-    setSelfLog('saving')
-    selfClientId.current ??= newClientId()
-    try {
-      await api.post('/api/member/workout-sessions', {
-        client_id: selfClientId.current,
-        program_name: program.name,
-        day_label: activeDay,
-        started_at: new Date().toISOString(),
-        duration_seconds: 0,
-        exercises: exercises.map(ex => ({
-          name: ex.name,
-          sets: (getExerciseSets(ex).length > 0 ? getExerciseSets(ex) : [{ reps: '10' }]).map(s => {
-            const reps = parseInt(s.reps ?? '', 10)
-            return { reps: Number.isFinite(reps) ? reps : null, weight_kg: null, done: true }
-          }),
-        })),
-      })
-      setSelfLog('saved')
-      router.refresh()
-    } catch {
-      setSelfLog('error')
-    }
+  // The one sent from here, or one for this day still waiting from an earlier visit.
+  const selfId = selfIds[activeDay]
+  const selfEntry = unsent.find(({ payload: p }) => selfId
+    ? p.client_id === selfId
+    : p.duration_seconds === 0 && p.program_name === program.name && p.day_label === activeDay)
+  const selfLog = selfEntry
+    ? (selfEntry.sending ? 'saving' : 'error')
+    : selfId && isWorkoutSaved(selfId) ? 'saved' : 'idle'
+
+  // Marked at once; the outbox holds it until the server confirms, and keeps it if that fails.
+  function markDoneByMyself() {
+    const clientId = newClientId()
+    setConfirmSelf(false)
+    setSelfIds(ids => ({ ...ids, [activeDay]: clientId }))
+    void saveWorkout({
+      client_id: clientId,
+      program_name: program.name,
+      day_label: activeDay,
+      started_at: new Date().toISOString(),
+      duration_seconds: 0,
+      exercises: exercises.map(ex => ({
+        // Same limits as a finished session: the server refuses a longer name, and Retry could never succeed.
+        name: ex.name.trim().slice(0, 80) || 'Exercise',
+        sets: (getExerciseSets(ex).length > 0 ? getExerciseSets(ex) : [{ reps: '10' }]).map(s => {
+          const reps = parseInt(s.reps ?? '', 10)
+          return { reps: Number.isFinite(reps) ? reps : null, weight_kg: null, done: true }
+        }),
+      })),
+    })
   }
 
   const inSession = sessionStarted && exercises.length > 0
@@ -115,7 +121,7 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
               type="button"
               role="tab"
               aria-selected={activeDay === day}
-              onClick={() => { setActiveDay(day); setSelfLog('idle'); selfClientId.current = null }}
+              onClick={() => setActiveDay(day)}
               className={cn(
                 'flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-full text-xs font-bold transition-colors active:scale-95',
                 activeDay === day ? 'bg-brand-500 text-white' : 'bg-surface-secondary text-slate-600',
@@ -173,7 +179,7 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
             <button
               type="button"
               // Only today's plan counts as "already done"; other days are a deliberate choice.
-              onClick={() => (doneToday && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true))}
+              onClick={() => ((doneToday || selfIds[TODAY_KEY]) && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true))}
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 text-sm font-bold text-white shadow-lg shadow-brand-500/30 transition-transform active:scale-[0.97] hover:bg-brand-600"
             >
               <Play className="h-5 w-5" fill="currentColor" />
@@ -185,10 +191,21 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
             <p role="status" className="mt-3 text-center text-sm font-semibold text-emerald-600">
               Marked as completed. <Link href="/m/progress/workouts" className="underline">See your history</Link>
             </p>
+          ) : selfEntry && selfLog === 'saving' ? (
+            <p role="status" aria-busy="true" className="mt-3 text-center text-sm font-semibold text-slate-500">
+              Marked as completed. Saving…
+            </p>
+          ) : selfEntry ? (
+            <p role="alert" className="mt-3 text-center text-sm font-semibold text-red-600">
+              Not saved yet. {unsentKeptText()}{' '}
+              <button type="button" onClick={() => void saveWorkout(selfEntry.payload)} className="min-h-11 px-3 font-bold underline">
+                Retry
+              </button>
+            </p>
           ) : (
             <button
               type="button"
-              onClick={() => setSelfLog('confirm')}
+              onClick={() => setConfirmSelf(true)}
               className="mt-2 min-h-[44px] w-full text-center text-sm font-semibold text-slate-500"
             >
               Do it by myself
@@ -196,11 +213,11 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
           )}
 
           {/* Portalled so the blur covers the top bar and bottom nav too. */}
-          {selfLog !== 'idle' && selfLog !== 'saved' && createPortal(
+          {confirmSelf && createPortal(
             <div
               className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-ink-950/60 p-5 backdrop-blur-md"
-              onClick={() => { if (selfLog !== 'saving') setSelfLog('idle') }}
-              onKeyDown={(e) => { if (e.key === 'Escape' && selfLog !== 'saving') setSelfLog('idle') }}
+              onClick={() => setConfirmSelf(false)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSelf(false) }}
             >
               <div
                 role="dialog" aria-modal="true" aria-labelledby="self-log-title"
@@ -214,26 +231,21 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
                 <p className="mt-2 text-sm text-slate-500">
                   All sets are saved as done, without weights. Use this when you trained without the app.
                 </p>
-                {selfLog === 'error' && (
-                  <p role="alert" className="mt-3 text-sm font-semibold text-red-600">Could not save. Try again.</p>
-                )}
                 <div className="mt-5 grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     autoFocus
-                    disabled={selfLog === 'saving'}
-                    onClick={() => setSelfLog('idle')}
+                    onClick={() => setConfirmSelf(false)}
                     className="min-h-[44px] rounded-full bg-slate-100 text-sm font-bold text-slate-700"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    disabled={selfLog === 'saving'}
-                    onClick={() => void markDoneByMyself()}
-                    className="min-h-[44px] rounded-full bg-emerald-600 text-sm font-bold text-white disabled:opacity-60"
+                    onClick={markDoneByMyself}
+                    className="min-h-[44px] rounded-full bg-emerald-600 text-sm font-bold text-white"
                   >
-                    {selfLog === 'saving' ? 'Saving…' : 'Mark done'}
+                    Mark done
                   </button>
                 </div>
               </div>

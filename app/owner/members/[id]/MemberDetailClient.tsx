@@ -1,49 +1,79 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import { ArrowLeft, MessageCircle, Plus, Trash2, Check, Calendar, CreditCard, Edit2, Sun, Moon } from 'lucide-react'
-import { formatDate, formatCurrency, calcEndDate, cn, isValidPhone, todayIST } from '@/lib/utils'
+import { formatDate, formatIST, formatCurrency, calcEndDate, cn, isValidPhone, todayIST, getMemberStatus, getDaysRemaining } from '@/lib/utils'
 import { renewalStartDate } from '@/lib/renewal/dates'
-import type { Member, Membership, Attendance, MemberStatus, Plan, PaymentMode } from '@/types'
+import type { Member, Membership, Attendance, Plan, PaymentMode } from '@/types'
 import { formatMemberId } from '@/types'
-import { format } from 'date-fns'
 import { WhatsAppTemplateModal } from '@/components/whatsapp/WhatsAppTemplateModal'
 import type { TemplateId } from '@/lib/whatsapp/sender'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, postSettled } from '@/lib/api/idempotency-client'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { isTempId, tempId } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import {
+  addRenewal, MEMBERS_SCOPE, memberScope, once, removeMembers, renewDrafts, renewMemberRow, renewSlots,
+  type MemberData, type MembersData,
+} from '@/lib/optimistic/members'
 
 interface Props {
   member: Member
   memberships: Membership[]
   attendance: Attendance[]
-  status: MemberStatus
-  daysRemaining: number
   gymName?: string
 }
 
-export function MemberDetailClient({ member, memberships, attendance, status, daysRemaining, gymName }: Props) {
+function renewStartFrom(memberships: Membership[]) {
+  // Renewing while covered continues from the day after the latest end date, so no paid day is lost.
+  return renewalStartDate(
+    memberships.reduce<string | null>((max, m) => (max === null || m.end_date > max ? m.end_date : max), null),
+    todayIST(),
+  )
+}
+
+function emptyRenewForm(memberships: Membership[]) {
+  return {
+    plan: 'monthly' as Plan,
+    custom_months: '',
+    start_date: renewStartFrom(memberships),
+    amount: '',
+    payment_mode: 'cash' as PaymentMode,
+  }
+}
+
+export function MemberDetailClient({ member: serverMember, memberships: serverMemberships, attendance, gymName }: Props) {
+  const serverData = useMemo<MemberData>(
+    () => ({ member: serverMember, memberships: serverMemberships }),
+    [serverMember, serverMemberships],
+  )
+  const { value, mutate, isPending } = useOptimistic(serverData, memberScope(serverMember.id))
+  const mutateList = useOptimisticMutate<MembersData>(MEMBERS_SCOPE)
+  const { member, memberships } = value
+  const busy = isPending(member.id)
+
   const [showRenewForm, setShowRenewForm] = useState(false)
   const [showWhatsApp, setShowWhatsApp] = useState(false)
   const [whatsAppTemplate, setWhatsAppTemplate] = useState<TemplateId>('_gymflow_welcome_member')
-  const [renewForm, setRenewForm] = useState({
-    plan: 'monthly' as Plan,
-    custom_months: '',
-    // Renewing while covered continues from the day after the latest end date, so no paid day is lost.
-    start_date: renewalStartDate(
-      memberships.reduce<string | null>((max, m) => (max === null || m.end_date > max ? m.end_date : max), null),
-      todayIST(),
-    ),
-    amount: '',
-    payment_mode: 'cash' as PaymentMode,
-  })
-  const [loading, setLoading] = useState(false)
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const [renewForm, setRenewForm] = useState(() => emptyRenewForm(serverMemberships))
   const [error, setError] = useState('')
+  // A failed renewal reopens the form; on a phone its message can be off screen.
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error, showRenewForm])
   const router = useRouter()
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const latestMembership = memberships[0] ?? null
+  const status = latestMembership ? getMemberStatus(latestMembership.end_date) : 'expired'
+  const daysRemaining = latestMembership ? getDaysRemaining(latestMembership.end_date) : -999
 
   const statusConfig = {
     active:   { label: 'Active',        className: 'bg-emerald-100 text-emerald-700', bar: 'from-emerald-400 to-emerald-600' },
@@ -51,76 +81,137 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
     expired:  { label: 'Expired',       className: 'bg-red-100 text-red-700',         bar: 'from-red-400 to-red-600' },
   }
 
-  async function handleRenew(e: React.FormEvent) {
-    e.preventDefault()
-    setLoading(true)
-    setError('')
-    try {
-      const end_date = calcEndDate(renewForm.start_date, renewForm.plan, renewForm.plan === 'custom' ? parseInt(renewForm.custom_months) || 1 : undefined)
-      
-      const payload = {
-        member_id: member.id,
-        plan: renewForm.plan,
-        start_date: renewForm.start_date,
-        end_date,
-        amount: parseInt(renewForm.amount),
-        payment_mode: renewForm.payment_mode,
-      }
-      const res = await fetch('/api/memberships', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      idemSlot.current = null
-      const result = await res.json()
-      // 409 DUPLICATE_REQUEST: already saved, carry on as success.
-      if (!res.ok && !(await isDuplicateResponse(res))) throw new Error(result.error?.message || 'Failed to renew')
-
-      // Auto-send renewal confirmation + cancel old expiry reminder cycles
-      // (fire-and-forget — never blocks the save).
-      if (isValidPhone(member.phone)) {
-        fetch('/api/whatsapp/automation/renewal', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-          body: JSON.stringify({
-            memberId:        member.id,
-            plan:            renewForm.plan,
-            validUntil:      end_date,
-            previousEndDate: latestMembership?.end_date ?? undefined,
-          }),
-        }).catch(() => {}) // fire-and-forget
-      }
-
-      setShowRenewForm(false)
-      toast.success('Membership renewed successfully!')
-      router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to renew')
-    } finally {
-      setLoading(false)
+  function toggleRenewForm() {
+    // A renewal that failed after this page was left comes back with what was typed.
+    const draft = renewDrafts.get(member.id)
+    if (draft) {
+      renewDrafts.delete(member.id)
+      setRenewForm(draft.form as ReturnType<typeof emptyRenewForm>)
+      setError(draft.error)
+      setShowRenewForm(true)
+      return
     }
+    setShowRenewForm(!showRenewForm)
   }
 
-  async function handleDelete() {
-    if (!confirm(`Delete ${member.name}? This cannot be undone.`)) return
-    try {
-      const res = await fetch(`/api/members/${member.id}`, { method: 'DELETE' })
-      const result = await res.json()
-      if (!res.ok) throw new Error(result.error?.message || 'Failed to delete')
-      
-      toast.success('Member deleted successfully')
-      router.push('/owner/members')
-      router.refresh()
-    } catch (err: any) {
-      toast.error('Failed to delete member: ' + (err.message || 'Unknown error'))
+  function handleRenew(e: React.FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const form = renewForm
+    const amount = parseInt(form.amount, 10)
+    if (!Number.isInteger(amount) || amount < 0) { setError('Enter a valid amount'); return }
+    setError('')
+
+    const memberId = member.id
+    const name = member.name
+    const phone = member.phone
+    const previousEndDate = latestMembership?.end_date
+    const end_date = calcEndDate(form.start_date, form.plan, form.plan === 'custom' ? parseInt(form.custom_months) || 1 : undefined)
+    const payload = {
+      member_id: memberId,
+      plan: form.plan,
+      start_date: form.start_date,
+      end_date,
+      amount,
+      payment_mode: form.payment_mode,
     }
+    const row: Membership = {
+      ...payload,
+      id: tempId(),
+      gym_id: member.gym_id,
+      admission_fee: 0,
+      created_at: new Date().toISOString(),
+    }
+    const knownIds = memberships.map((m) => m.id)
+    let slot = renewSlots.get(memberId)
+    if (!slot) renewSlots.set(memberId, (slot = { current: null }))
+    const idemSlot = slot
+
+    const save = once(async (): Promise<string | undefined> => {
+      const res = await postSettled(idemSlot, '/api/memberships', payload)
+      // 409 DUPLICATE_REQUEST: already saved, carry on as success.
+      if (await isDuplicateResponse(res)) return undefined
+      const result = await res.json().catch(() => null)
+      if (!res.ok || !result) {
+        throw new GymFlowAPIError(res.status, result?.error?.code ?? 'UNKNOWN', result?.error?.message ?? 'Failed to renew')
+      }
+      return result.data?.id
+    })
+
+    renewDrafts.delete(memberId)
+    setShowRenewForm(false)
+    mutate({
+      key: memberId,
+      apply: (d) => ({ ...d, memberships: addRenewal(d.memberships, row, knownIds) }),
+      commit: save,
+      confirm: (id) => (d) => ({
+        ...d,
+        // No id: an earlier try had saved it. The placeholder stays until the refresh brings the real row.
+        memberships: addRenewal(d.memberships, id ? { ...row, id } : row, knownIds),
+      }),
+      onSuccess: () => {
+        // Auto-send renewal confirmation + cancel old expiry reminder cycles
+        // (fire-and-forget — never blocks the save).
+        if (isValidPhone(phone)) {
+          fetch('/api/whatsapp/automation/renewal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify({
+              memberId,
+              plan:       payload.plan,
+              validUntil: end_date,
+              previousEndDate,
+            }),
+          }).catch(() => {}) // fire-and-forget
+        }
+        setRenewForm(emptyRenewForm([row, ...memberships]))
+        toast.success(`Membership renewed for ${name}`)
+      },
+      onRollback: (err) => {
+        const why = optimisticErrorMessage(err)
+        const unsure = err instanceof GymFlowAPIError && (err.code === 'OUTCOME_UNKNOWN' || err.code === 'EARLIER_SAVED')
+        const message = unsure ? why : `The renewal for ${name} was not saved. ${why}`
+        if (!mounted.current) {
+          renewDrafts.set(memberId, { form, error: message })
+          toast.error(`${message} Tap Renew on their page to retry.`)
+          return true
+        }
+        setError(message)
+        setShowRenewForm(true)
+        return true
+      },
+    })
+    mutateList({
+      key: memberId,
+      apply: (d) => renewMemberRow(d, memberId, row),
+      commit: save,
+      onRollback: () => true,
+    })
+  }
+
+  function handleDelete() {
+    if (busy) return
+    if (!confirm(`Delete ${member.name}? This cannot be undone.`)) return
+    const memberId = member.id
+    const name = member.name
+    mutateList({
+      key: memberId,
+      apply: (d) => removeMembers(d, [memberId]),
+      commit: () => api.delete(`/api/members/${memberId}`),
+      onSuccess: () => toast.success(`${name} deleted`),
+      onRollback: (err) => {
+        toast.error(`${name} was not deleted. ${optimisticErrorMessage(err)}`)
+        return true
+      },
+    })
+    router.push('/owner/members')
   }
 
   const initials = member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
 
   return (
     <div className="max-w-4xl mx-auto space-y-4 xs:space-y-5">
-      <div className="flex flex-col xs:flex-row xs:items-center justify-between gap-3">
+      <div className="flex flex-col xs:flex-row xs:flex-wrap xs:items-center justify-between gap-3">
         <div className="flex items-center gap-2 md:gap-3">
           <Link href="/owner/members" className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors">
             <ArrowLeft className="w-4 h-4" />Members
@@ -133,7 +224,7 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
             className="flex items-center gap-2 text-sm text-brand-600 hover:text-brand-700 px-3 py-2 rounded-lg hover:bg-brand-50 transition-all font-semibold">
             <Edit2 className="w-4 h-4" />Edit
           </Link>
-          <button onClick={handleDelete} className="flex items-center gap-2 text-sm text-red-500 hover:text-red-700 px-3 py-2 rounded-lg hover:bg-red-50 transition-all">
+          <button onClick={handleDelete} disabled={busy} aria-busy={busy} className="flex items-center gap-2 text-sm text-red-500 hover:text-red-700 px-3 py-2 rounded-lg hover:bg-red-50 transition-all disabled:opacity-50">
             <Trash2 className="w-4 h-4" />Delete
           </button>
         </div>
@@ -194,7 +285,8 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
                 setWhatsAppTemplate(t)
                 setShowWhatsApp(true)
               }}
-              className="flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 text-white py-3.5 rounded-2xl font-semibold text-sm shadow-md shadow-emerald-200 active:scale-[0.98] transition-all"
+              disabled={busy}
+              className="disabled:opacity-60 flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-600 text-white py-3.5 rounded-2xl font-semibold text-sm shadow-md shadow-emerald-200 active:scale-[0.98] transition-all"
             >
               <MessageCircle className="w-4 h-4" />WhatsApp
             </button>
@@ -208,10 +300,10 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
             </div>
           )
         )}
-        <button onClick={() => setShowRenewForm(!showRenewForm)}
-          className="flex items-center justify-center gap-2 bg-gradient-to-r from-brand-500 to-brand-600 text-white py-3.5 rounded-2xl font-semibold text-sm shadow-md shadow-brand-200 active:scale-[0.98] transition-all"
+        <button onClick={toggleRenewForm} disabled={busy} aria-busy={busy}
+          className="disabled:opacity-60 flex items-center justify-center gap-2 bg-gradient-to-r from-brand-500 to-brand-600 text-white py-3.5 rounded-2xl font-semibold text-sm shadow-md shadow-brand-200 active:scale-[0.98] transition-all"
         >
-          <Plus className="w-4 h-4" />Renew
+          <Plus className="w-4 h-4" />{busy ? 'Saving...' : 'Renew'}
         </button>
       </div>
 
@@ -238,7 +330,7 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
       {showRenewForm && (
         <div className="card p-4">
           <h3 className="font-bold text-slate-900 mb-4">Renew Membership</h3>
-          {error && <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">{error}</div>}
+          {error && <div ref={errorRef} role="alert" className="mb-3 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">{error}</div>}
           <form onSubmit={handleRenew} className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Plan</label>
@@ -287,8 +379,8 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
                 ))}
               </div>
             </div>
-            <button type="submit" disabled={loading} className="btn-primary">
-              {loading ? 'Saving...' : <><Check className="w-4 h-4" /> Confirm Renewal</>}
+            <button type="submit" disabled={busy} className="btn-primary">
+              <Check className="w-4 h-4" /> Confirm Renewal
             </button>
           </form>
         </div>
@@ -306,7 +398,7 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
         ) : (
           <div className="divide-y divide-slate-50">
             {memberships.map((m) => (
-              <div key={m.id} className="p-4 flex items-center justify-between">
+              <div key={m.id} className={cn('p-4 flex items-center justify-between', isTempId(m.id) && 'opacity-60')}>
                 <div>
                   <div className="flex items-center gap-2">
                     <p className="font-bold text-slate-900">{formatCurrency(m.amount + (m.admission_fee ?? 0))}</p>
@@ -316,7 +408,7 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">{m.payment_mode.toUpperCase()} · {formatDate(m.start_date)}</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{m.payment_mode.toUpperCase()} · {formatDate(m.start_date)}{isTempId(m.id) && ' · Saving'}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-sm font-semibold text-slate-700 capitalize">
@@ -355,11 +447,11 @@ export function MemberDetailClient({ member, memberships, attendance, status, da
                 </div>
                 <div className="text-right flex flex-col items-end">
                   <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
-                    In: {format(new Date(a.created_at), 'hh:mm a')}
+                    In: {formatIST(a.created_at, 'hh:mm a')}
                   </span>
                   {a.check_out_time && (
                     <span className="text-xs font-medium text-slate-500 mt-1">
-                      Out: {format(new Date(a.check_out_time), 'hh:mm a')}
+                      Out: {formatIST(a.check_out_time, 'hh:mm a')}
                     </span>
                   )}
                 </div>

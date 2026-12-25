@@ -1,13 +1,16 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, Dumbbell, Flag, Flame, HeartPulse, Lightbulb, MoveVertical,
   Plus, Ruler, Scale, SlidersHorizontal, Target, Trash2, TrendingUp, Utensils, type LucideIcon,
 } from 'lucide-react'
-import { api, GymFlowAPIError } from '@/lib/api/client'
+import { api } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { isTempId, removeById, tempId } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { logFromBody, logProblem, profileFromBody, profileProblem, upsertLog, type BodyState } from './optimistic'
 import { WeightChart } from '@/components/member/WeightChart'
 import { dayNumber, fmtNum, longDate, mediumDate } from '@/lib/progress/chart'
 import {
@@ -64,10 +67,6 @@ function tapeBody(t: Tape): Record<string, number> {
   const out: Record<string, number> = {}
   for (const [k, v] of Object.entries(t)) if (v.trim() !== '') out[k] = Number(v)
   return out
-}
-
-function errText(err: unknown, fallback: string): string {
-  return err instanceof GymFlowAPIError ? err.message : fallback
 }
 
 function Field({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
@@ -285,17 +284,23 @@ function SetupArt({ icon: Icon, compact }: { icon: LucideIcon; compact?: boolean
 
 const outside = (v: string, min: number, max: number) => v.trim() === '' || !(Number(v) >= min && Number(v) <= max)
 
+interface BaselineDraft {
+  height: string; goal: BodyGoal | null; weight: string; targetWeight: string; targetDays: string; tape: Tape
+  index: number; error: string | null
+}
+
 /** First-time setup: a Start button, then one question at a time, saved once as the baseline. */
-function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; today: string; onSaved: () => void }) {
-  const [height, setHeight] = useState(profile ? String(profile.heightCm) : '')
-  const [goal, setGoal] = useState<BodyGoal | null>(profile?.goal ?? null)
-  const [weight, setWeight] = useState('')
-  const [targetWeight, setTargetWeight] = useState('')
-  const [targetDays, setTargetDays] = useState('')
-  const [tape, setTape] = useState<Tape>(EMPTY_TAPE)
-  const [index, setIndex] = useState<number | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+function Baseline({ profile, today, draft, onSave }: {
+  profile: BodyProfile | null; today: string; draft: BaselineDraft | null; onSave: (d: BaselineDraft) => void
+}) {
+  const [height, setHeight] = useState(draft?.height ?? (profile ? String(profile.heightCm) : ''))
+  const [goal, setGoal] = useState<BodyGoal | null>(draft?.goal ?? profile?.goal ?? null)
+  const [weight, setWeight] = useState(draft?.weight ?? '')
+  const [targetWeight, setTargetWeight] = useState(draft?.targetWeight ?? '')
+  const [targetDays, setTargetDays] = useState(draft?.targetDays ?? '')
+  const [tape, setTape] = useState<Tape>(draft?.tape ?? EMPTY_TAPE)
+  const [index, setIndex] = useState<number | null>(draft?.index ?? null)
+  const [error, setError] = useState<string | null>(draft?.error ?? null)
 
   if (index == null) {
     return (
@@ -339,24 +344,14 @@ function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; to
     setIndex(to)
   }
 
-  async function save(tapeValues: Tape) {
+  function save(tapeValues: Tape) {
     const target = targetBody(goal as BodyGoal, targetWeight, targetDays, today)
     if ('error' in target) {
       setError(target.error)
       return
     }
     setError(null)
-    setSaving(true)
-    try {
-      // Profile first: if the log fails, a retry simply saves the same profile again.
-      await api.post('/api/member/body-profile', { height_cm: Number(height), goal, ...target.fields })
-      await api.post('/api/member/body-logs', { logged_on: today, weight_kg: Number(weight), ...tapeBody(tapeValues) })
-      onSaved()
-    } catch (err) {
-      setError(errText(err, 'Could not save. Try again.'))
-    } finally {
-      setSaving(false)
-    }
+    onSave({ height, goal, weight, targetWeight, targetDays, tape: tapeValues, index: index as number, error: null })
   }
 
   /** Tapping a goal is the answer, so it moves on by itself after a beat that lets the selection show. */
@@ -380,7 +375,7 @@ function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; to
     <form onSubmit={next} className="flex flex-1 flex-col gap-4" noValidate>
       <div className="flex items-center gap-3">
         <button
-          type="button" onClick={() => go(index === 0 ? null : index - 1)} disabled={saving} aria-label="Back"
+          type="button" onClick={() => go(index === 0 ? null : index - 1)} aria-label="Back"
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700"
         >
           <ChevronLeft aria-hidden="true" className="h-5 w-5" />
@@ -455,13 +450,13 @@ function Baseline({ profile, today, onSaved }: { profile: BodyProfile | null; to
         // A fixed, modest gap: pinning to the bottom left a large hole under the input on tall screens.
         <div className="mt-8 flex flex-col items-center gap-2">
           {/* w-56 is needed: .btn-primary is full width by default. */}
-          <button type="submit" disabled={saving} className="btn-primary min-h-[44px] w-56 rounded-full">
-            {saving ? 'Saving…' : isLast ? 'Save' : empty ? 'Skip' : 'Next'}
+          <button type="submit" className="btn-primary min-h-[44px] w-56 rounded-full">
+            {isLast ? 'Save' : empty ? 'Skip' : 'Next'}
           </button>
           {tapeStep && !isLast && (
             // Keeps what was already entered; an invalid value on this screen is dropped.
             <button
-              type="button" disabled={saving}
+              type="button"
               onClick={() => save(stepError() ? { ...tape, [tapeStep.key]: '' } : tape)}
               className="min-h-[44px] w-full text-sm font-semibold text-brand-600"
             >
@@ -725,83 +720,115 @@ function ReportCard({ logs, profile }: { logs: BodyLog[]; profile: BodyProfile }
   )
 }
 
-function EditProfile({ profile, basis, today, open, setOpen, onDone }: {
-  profile: BodyProfile; basis: Omit<PlanBasis, 'heightCm'>; today: string
-  open: boolean; setOpen: (v: boolean) => void; onDone: () => void
-}) {
-  const [height, setHeight] = useState(String(profile.heightCm))
-  const [goal, setGoal] = useState<BodyGoal>(profile.goal)
-  const [targetWeight, setTargetWeight] = useState(profile.targetWeightKg != null ? String(profile.targetWeightKg) : '')
-  const left = profile.targetDate != null ? dayNumber(profile.targetDate) - dayNumber(today) : null
-  const passed = left != null && left < 1
-  const [targetDays, setTargetDays] = useState(left != null && left >= 1 ? String(left) : '')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+interface EditDraft { height: string; goal: BodyGoal; targetWeight: string; targetDays: string }
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-    const target = targetBody(goal, targetWeight, targetDays, today)
-    if ('error' in target) {
-      setError(target.error)
-      return
-    }
-    setSaving(true)
-    try {
-      await api.post('/api/member/body-profile', { height_cm: Number(height), goal, ...target.fields })
-      setOpen(false)
-      onDone()
-    } catch (err) {
-      setError(errText(err, 'Could not save. Try again.'))
-    } finally {
-      setSaving(false)
-    }
+function daysLeft(profile: BodyProfile, today: string): number | null {
+  return profile.targetDate != null ? dayNumber(profile.targetDate) - dayNumber(today) : null
+}
+
+function editDraftFrom(profile: BodyProfile, today: string): EditDraft {
+  const left = daysLeft(profile, today)
+  return {
+    height: String(profile.heightCm),
+    goal: profile.goal,
+    targetWeight: profile.targetWeightKg != null ? String(profile.targetWeightKg) : '',
+    targetDays: left != null && left >= 1 ? String(left) : '',
   }
+}
+
+function EditProfile({ draft, setDraft, passed, basis, today, open, setOpen, error, onSubmit }: {
+  draft: EditDraft; setDraft: (d: EditDraft) => void; passed: boolean
+  basis: Omit<PlanBasis, 'heightCm'>; today: string
+  open: boolean; setOpen: (v: boolean) => void; error: string | null; onSubmit: () => void
+}) {
+  const { height, goal, targetWeight, targetDays } = draft
+  const set = (fields: Partial<EditDraft>) => setDraft({ ...draft, ...fields })
 
   return (
     <Sheet open={open} onOpenChange={setOpen} title="Body profile" description="Height, goal and target weight">
-      <form onSubmit={save} className="space-y-4 pt-2" noValidate>
+      <form onSubmit={(e) => { e.preventDefault(); onSubmit() }} className="space-y-4 pt-2" noValidate>
         <Field label="Height (cm)">
           <input
             type="number" inputMode="decimal" step="0.1" min="100" max="230"
-            value={height} onChange={(e) => setHeight(e.target.value)} className={numberInput}
+            value={height} onChange={(e) => set({ height: e.target.value })} className={numberInput}
           />
         </Field>
         <div>
           <span className="text-xs font-semibold text-slate-500">Goal</span>
-          <div className="mt-1"><GoalPicker value={goal} onChange={setGoal} /></div>
+          <div className="mt-1"><GoalPicker value={goal} onChange={(g) => set({ goal: g })} /></div>
         </div>
         <TargetFields
           goal={goal} today={today} basis={{ ...basis, heightCm: Number(height) }}
           editing passed={passed}
-          weight={targetWeight} days={targetDays} onWeight={setTargetWeight} onDays={setTargetDays}
+          weight={targetWeight} days={targetDays}
+          onWeight={(v) => set({ targetWeight: v })} onDays={(v) => set({ targetDays: v })}
         />
         {error && <p role="alert" className="text-sm font-semibold text-red-600">{error}</p>}
         <div className="flex gap-2">
           <button type="button" onClick={() => setOpen(false)} className="btn-secondary min-h-[44px] rounded-full flex-1">Cancel</button>
-          <button type="submit" disabled={saving} className="btn-primary min-h-[44px] rounded-full flex-1">{saving ? 'Saving…' : 'Save'}</button>
+          <button type="submit" className="btn-primary min-h-[44px] rounded-full flex-1">Save</button>
         </div>
       </form>
     </Sheet>
   )
 }
 
-export function BodyClient({ logs, profile, today, memberName }: {
+const STILL_SAVING = 'Still saving your last change. Try again in a moment.'
+
+export function BodyClient({ logs: serverLogs, profile: serverProfile, today, memberName }: {
   logs: BodyLog[]; profile: BodyProfile | null; today: string; memberName: string
 }) {
-  const router = useRouter()
+  const server = useMemo<BodyState>(() => ({ logs: serverLogs, profile: serverProfile }), [serverLogs, serverProfile])
+  const { value, mutate, isPending } = useOptimistic(server)
+  const { logs, profile } = value
   const [weight, setWeight] = useState('')
   const [tape, setTape] = useState<Tape>(EMPTY_TAPE)
   const [date, setDate] = useState(today)
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
   const [tab, setTab] = useState<'weight' | 'details'>('weight')
-  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [editOpen, setEditOpen] = useState(false)
+  const [editDraft, setEditDraft] = useState<EditDraft>(() => serverProfile
+    ? editDraftFrom(serverProfile, today)
+    : { height: '', goal: 'stay_fit', targetWeight: '', targetDays: '' })
+  const [editError, setEditError] = useState<string | null>(null)
   const [logOpen, setLogOpen] = useState(false)
+  const [baselineDraft, setBaselineDraft] = useState<BaselineDraft | null>(null)
 
-  const refresh = () => router.refresh()
+  // A rollback runs after the tap's render: it needs what is on screen NOW, and whether we still are.
+  const now = useRef({ logOpen, editOpen, weight, tape, editDraft })
+  now.current = { logOpen, editOpen, weight, tape, editDraft }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function saveBaseline(d: BaselineDraft) {
+    const target = targetBody(d.goal as BodyGoal, d.targetWeight, d.targetDays, today)
+    if ('error' in target) return
+    const profileBody = { height_cm: Number(d.height), goal: d.goal as BodyGoal, ...target.fields }
+    const logBody = { logged_on: today, weight_kg: Number(d.weight), ...tapeBody(d.tape) }
+    const entry = logFromBody(tempId(), logBody)
+    const nextProfile = profileFromBody(profileBody)
+    setBaselineDraft(null)
+    void mutate({
+      key: 'baseline',
+      apply: (v) => ({ profile: nextProfile, logs: upsertLog(v.logs, entry) }),
+      commit: async () => {
+        // Profile first: if the log fails, a retry simply saves the same profile again.
+        await api.post('/api/member/body-profile', profileBody)
+        return api.post<{ data: { id: string } }>('/api/member/body-logs', logBody)
+      },
+      confirm: (res) => (v) => ({ profile: nextProfile, logs: upsertLog(v.logs, { ...entry, id: res.data.id }) }),
+      onRollback: (err) => {
+        if (!mounted.current) return false
+        setLogOpen(false)
+        setEditOpen(false)
+        setBaselineDraft({ ...d, error: optimisticErrorMessage(err) })
+        return true
+      },
+    })
+  }
 
   if (!profile || logs.length === 0) {
     return (
@@ -809,61 +836,110 @@ export function BodyClient({ logs, profile, today, memberName }: {
         <MemberTopBar variant="root" title="Progress" memberName={memberName} />
         {/* Fills what is left between the top bar and the bottom nav, so the setup uses the whole screen without a forced scroll. */}
         <div className="page-container flex min-h-[calc(100dvh-var(--bottom-nav-height)-var(--pwa-safe-bottom)-6.5rem)] flex-col py-4">
-          <Baseline profile={profile} today={today} onSaved={refresh} />
+          <Baseline profile={profile} today={today} draft={baselineDraft} onSave={saveBaseline} />
         </div>
       </>
     )
   }
 
+  const settingUp = isPending('baseline')
   const monthlyDue = measurementsDue(logs, today)
   const weighDue = weighInDue(logs, today)
   const latestWeight = logs.find((l) => l.weightKg != null)?.weightKg ?? null
   const firstWeighed = logs.filter((l) => l.weightKg != null).pop()
   const previewBmi = weight.trim() !== '' && Number(weight) > 0 ? bmi(Number(weight), profile.heightCm) : null
 
-  const setTapeField = (k: TapeKey, v: string) => {
-    setTape((t) => ({ ...t, [k]: v }))
-    setSaved(false)
+  const setTapeField = (k: TapeKey, v: string) => setTape((t) => ({ ...t, [k]: v }))
+
+  function openEdit() {
+    setEditDraft(editDraftFrom(profile as BodyProfile, today))
+    setEditError(null)
+    setEditOpen(true)
   }
 
-  async function save(e: React.FormEvent) {
+  function save(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
-    setSaved(false)
     const body: Record<string, unknown> = { logged_on: date || today, ...tapeBody(tape) }
     if (weight.trim() !== '') body.weight_kg = Number(weight)
     if (Object.keys(body).length === 1) {
       setError('Enter your weight or a measurement.')
       return
     }
-    setSaving(true)
-    try {
-      await api.post('/api/member/body-logs', body)
-      setWeight('')
-      setTape(EMPTY_TAPE)
-      setSaved(true)
-      setLogOpen(false)
-      refresh()
-    } catch (err) {
-      setError(errText(err, 'Could not save. Try again.'))
-    } finally {
-      setSaving(false)
+    const key = `day:${body.logged_on}`
+    const problem = logProblem(body, yearAgo(today), today) ?? (isPending(key) ? STILL_SAVING : null)
+    if (problem) {
+      setError(problem)
+      return
     }
+    const sent = { weight, tape, date }
+    const entry = logFromBody(tempId(), body)
+    setLogOpen(false)
+    void mutate({
+      key,
+      apply: (v) => ({ ...v, logs: upsertLog(v.logs, entry) }),
+      commit: () => api.post<{ data: { id: string } }>('/api/member/body-logs', body),
+      confirm: (res) => (v) => ({ ...v, logs: upsertLog(v.logs, { ...entry, id: res.data.id }) }),
+      // Cleared only now, and only if the member has not started typing the next entry.
+      onSuccess: () => {
+        setWeight((w) => (w === sent.weight ? '' : w))
+        setTape((t) => (t === sent.tape ? EMPTY_TAPE : t))
+      },
+      onRollback: (err) => {
+        const ui = now.current
+        // Gone, or busy with something else: leave their screen alone and let the toast say it.
+        if (!mounted.current || ui.editOpen || (ui.logOpen && (ui.weight !== sent.weight || ui.tape !== sent.tape))) return false
+        setWeight(sent.weight)
+        setTape(sent.tape)
+        setDate(sent.date)
+        setError(optimisticErrorMessage(err))
+        setLogOpen(true)
+        return true
+      },
+    })
   }
 
-  async function remove(l: BodyLog) {
-    if (!window.confirm(`Delete the entry for ${longDate(l.loggedOn)}?`)) return
-    setError(null)
-    setDeletingId(l.id)
-    try {
-      await api.delete(`/api/member/body-logs/${l.id}`)
-      refresh()
-    } catch (err) {
-      setError(errText(err, 'Could not delete. Try again.'))
-    } finally {
-      setDeletingId(null)
+  function saveProfile() {
+    const sent = editDraft
+    setEditError(null)
+    const target = targetBody(sent.goal, sent.targetWeight, sent.targetDays, today)
+    if ('error' in target) {
+      setEditError(target.error)
+      return
     }
+    const body = { height_cm: Number(sent.height), goal: sent.goal, ...target.fields }
+    const problem = profileProblem(body) ?? (isPending('profile') ? STILL_SAVING : null)
+    if (problem) {
+      setEditError(problem)
+      return
+    }
+    const next = profileFromBody(body)
+    setEditOpen(false)
+    void mutate({
+      key: 'profile',
+      apply: (v) => ({ ...v, profile: next }),
+      commit: () => api.post('/api/member/body-profile', body),
+      onRollback: (err) => {
+        const ui = now.current
+        if (!mounted.current || ui.logOpen || (ui.editOpen && ui.editDraft !== sent)) return false
+        setEditDraft(sent)
+        setEditError(optimisticErrorMessage(err))
+        setEditOpen(true)
+        return true
+      },
+    })
   }
+
+  function remove(l: BodyLog) {
+    if (!window.confirm(`Delete the entry for ${longDate(l.loggedOn)}?`)) return
+    void mutate({
+      key: `day:${l.loggedOn}`,
+      apply: (v) => ({ ...v, logs: removeById(v.logs, l.id) }),
+      commit: () => api.delete(`/api/member/body-logs/${l.id}`),
+    })
+  }
+
+  const passedTarget = (daysLeft(profile, today) ?? 1) < 1
 
   return (
     <>
@@ -872,14 +948,14 @@ export function BodyClient({ logs, profile, today, memberName }: {
         actions={
           <>
             <button
-              type="button" onClick={() => { setSaved(false); setLogOpen(true) }}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 text-sm font-bold text-white"
+              type="button" onClick={() => { setError(null); setLogOpen(true) }} disabled={settingUp}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-brand-500 px-4 text-sm font-bold text-white disabled:opacity-60"
             >
               <Plus aria-hidden="true" className="h-4 w-4" /> Log
             </button>
             <button
-              type="button" onClick={() => setEditOpen(true)} aria-label="Edit body profile"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700"
+              type="button" onClick={openEdit} disabled={settingUp} aria-label="Edit body profile"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-secondary text-slate-700 disabled:opacity-60"
             >
               <SlidersHorizontal aria-hidden="true" className="h-5 w-5" />
             </button>
@@ -888,7 +964,7 @@ export function BodyClient({ logs, profile, today, memberName }: {
       />
 
       <div className="page-container pb-6 pt-4">
-        <GoalCard logs={logs} profile={profile} today={today} onSetTarget={() => setEditOpen(true)} />
+        <GoalCard logs={logs} profile={profile} today={today} onSetTarget={openEdit} />
 
         <FadeIn delay={40}>
           <section className="mb-6">
@@ -908,8 +984,9 @@ export function BodyClient({ logs, profile, today, memberName }: {
           <ul className="divide-y divide-surface-border">
             {logs.map((l) => {
               const extra = measurementText(l)
+              const saving = isTempId(l.id) || isPending(`day:${l.loggedOn}`)
               return (
-                <li key={l.id} className="flex items-center gap-3 py-3">
+                <li key={l.loggedOn} aria-busy={saving} className={cn('flex items-center gap-3 py-3', saving && 'opacity-60')}>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold text-slate-900">
                       {l.weightKg != null ? `${fmtNum(l.weightKg)} kg` : 'Measurements'}
@@ -917,13 +994,17 @@ export function BodyClient({ logs, profile, today, memberName }: {
                     </p>
                     {extra && <p className="mt-0.5 text-xs text-slate-500">{extra}</p>}
                   </div>
-                  <button
-                    type="button" onClick={() => remove(l)} disabled={deletingId === l.id}
-                    aria-label={`Delete entry for ${longDate(l.loggedOn)}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-red-600"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  {saving ? (
+                    <span className="text-xs font-semibold text-slate-500">Saving</span>
+                  ) : (
+                    <button
+                      type="button" onClick={() => remove(l)}
+                      aria-label={`Delete entry for ${longDate(l.loggedOn)}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </li>
               )
             })}
@@ -957,7 +1038,7 @@ export function BodyClient({ logs, profile, today, memberName }: {
               <Field label="Weight (kg)">
                 <input
                   type="number" inputMode="decimal" step="0.1" min="20" max="300"
-                  value={weight} onChange={(e) => { setWeight(e.target.value); setSaved(false) }}
+                  value={weight} onChange={(e) => setWeight(e.target.value)}
                   placeholder={latestWeight != null ? `Last: ${fmtNum(latestWeight)}` : undefined}
                   className={cn(numberInput, 'text-lg font-bold')}
                 />
@@ -992,17 +1073,16 @@ export function BodyClient({ logs, profile, today, memberName }: {
           </Field>
 
           {error && <p role="alert" className="text-sm font-semibold text-red-600">{error}</p>}
-          {saved && <p role="status" className="text-sm font-semibold text-emerald-600">Saved</p>}
 
-          <button type="submit" disabled={saving} className="btn-primary min-h-[44px] rounded-full w-full">
-            {saving ? 'Saving…' : 'Save'}
+          <button type="submit" className="btn-primary min-h-[44px] rounded-full w-full">
+            Save
           </button>
         </form>
       </Sheet>
 
       <EditProfile
-        key={`${profile.heightCm}-${profile.goal}-${profile.targetWeightKg}-${profile.targetDate}`}
-        profile={profile} today={today} open={editOpen} setOpen={setEditOpen} onDone={refresh}
+        draft={editDraft} setDraft={setEditDraft} passed={passedTarget} error={editError}
+        today={today} open={editOpen} setOpen={setEditOpen} onSubmit={saveProfile}
         basis={{
           startWeightKg: firstWeighed?.weightKg ?? 0, startDate: firstWeighed?.loggedOn ?? today,
           currentWeightKg: latestWeight ?? 0,

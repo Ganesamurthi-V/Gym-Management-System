@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
 import { Bot, Check, Copy, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { setAiConnectorEnabled } from './ai-connector-actions'
 import { tourAttr } from '@/lib/tours/anchors'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage, unwrapAction } from '@/lib/optimistic/errors'
 
 export default function AiConnectorCard({
   enabled: serverEnabled,
@@ -14,35 +15,31 @@ export default function AiConnectorCard({
   enabled: boolean
   mcpUrl: string
 }) {
-  const router = useRouter()
-  const [enabled, setEnabled] = useState(serverEnabled)
-  const [prevServerEnabled, setPrevServerEnabled] = useState(serverEnabled)
-  const [busy, setBusy] = useState(false)
+  // Scoped: the switch still shows as changing if the owner leaves and comes back mid-save.
+  const { value: enabled, mutate, isPending } = useOptimistic(serverEnabled, 'ai-connector')
+  const busy = isPending('ai-connector')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  // Resync when router.refresh() brings a new server value (a copied prop would otherwise go stale).
-  if (serverEnabled !== prevServerEnabled) {
-    setPrevServerEnabled(serverEnabled)
-    setEnabled(serverEnabled)
-  }
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
-  async function toggle() {
+  function toggle() {
     const next = !enabled
-    setBusy(true)
     setError(null)
-    try {
-      const res = await setAiConnectorEnabled({ enabled: next })
-      if (!res.ok) {
-        setError(res.error ?? 'Could not save. Please try again.')
-        return
-      }
-      setEnabled(next)
-      router.refresh()
-    } catch {
-      setError('Could not save. Please try again.')
-    } finally {
-      setBusy(false)
-    }
+    void mutate({
+      key: 'ai-connector',
+      apply: () => next,
+      serverAction: true,
+      commit: async () => unwrapAction(await setAiConnectorEnabled({ enabled: next })),
+      onRollback: err => {
+        if (!mounted.current) return false
+        setError(optimisticErrorMessage(err))
+        return true
+      },
+    })
   }
 
   async function copyUrl() {
@@ -78,6 +75,7 @@ export default function AiConnectorCard({
           aria-checked={enabled}
           aria-label="Turn the AI assistant on or off"
           disabled={busy}
+          aria-busy={busy}
           onClick={toggle}
           className={cn(
             'relative inline-flex h-7 w-12 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-60',
@@ -95,8 +93,11 @@ export default function AiConnectorCard({
         </button>
       </div>
 
-      <p className={cn('text-xs font-semibold', enabled ? 'text-emerald-600' : 'text-slate-500')}>
-        {enabled ? 'On. Connected assistants can use your gym data.' : 'Off. No assistant can see your gym data.'}
+      {/* A privacy claim, so it is only made once the server has confirmed. */}
+      <p role="status" className={cn('text-xs font-semibold', enabled && !busy ? 'text-emerald-600' : 'text-slate-500')}>
+        {busy
+          ? enabled ? 'Turning on…' : 'Turning off…'
+          : enabled ? 'On. Connected assistants can use your gym data.' : 'Off. No assistant can see your gym data.'}
       </p>
       {error && (
         <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-700">

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import posthog from 'posthog-js'
 import { Star, X, Send, Loader2, MessageSquareHeart } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { api } from '@/lib/api/client'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { postOnce, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { isTourActive } from '@/lib/tours/tour-state'
 import { cn } from '@/lib/utils'
 
@@ -43,6 +44,7 @@ export default function FeedbackPrompt() {
   const [comment, setComment] = useState('')
   const [sending, setSending] = useState(false)
   const asked = useRef(false)
+  const sendKey: IdempotencySlot = useRef(null)
 
   // Ask once per page load, after the delay.
   useEffect(() => {
@@ -72,7 +74,7 @@ export default function FeedbackPrompt() {
     if (rating < 1 || sending) return
     setSending(true)
     try {
-      await api.post('/api/support/ticket', {
+      await postOnce(sendKey, '/api/support/ticket', {
         type: 'feedback',
         rating,
         message: comment.trim(),
@@ -84,7 +86,9 @@ export default function FeedbackPrompt() {
       toast.success('Thank you! Your feedback really helps us improve.')
       setOpen(false)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not send your feedback')
+      // Only a dropped connection has wording of ours here: this route's errors are plain strings.
+      toast.error(err instanceof GymFlowAPIError && err.status === 0 ? err.message : 'Could not send your feedback. Please try again.')
+      setOpen(true) // closed while sending: bring it back with the rating and comment intact
     } finally {
       setSending(false)
     }
@@ -164,6 +168,7 @@ export default function FeedbackPrompt() {
             type="button"
             onClick={() => { void send() }}
             disabled={rating < 1 || sending}
+            aria-busy={sending}
             className="inline-flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-brand-600 disabled:opacity-40"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}

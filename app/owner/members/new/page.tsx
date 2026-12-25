@@ -10,11 +10,14 @@ import { format } from 'date-fns'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import UPIPaymentModal from '@/components/upi/UPIPaymentModal'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
 import { useMemberCapped } from '@/components/layout/MemberCap'
 import { MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
 import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
 import { hasUnsavedMemberInput, UNSAVED_MEMBER_MESSAGE } from '@/lib/owner/leave-guard'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { plainError } from '@/lib/optimistic/members'
 
 type Step = 'personal' | 'membership' | 'preview'
 
@@ -43,17 +46,37 @@ function MemberCapCard() {
 export default function NewMemberPage() {
   const capped = useMemberCapped()
   const [capHit, setCapHit] = useState(false)
-  return capped || capHit ? <MemberCapCard /> : <NewMemberForm onCapHit={() => setCapHit(true)} />
+  // Once the member row exists, the cap must not replace the form: its membership is still to be saved.
+  const [memberSaved, setMemberSaved] = useState(false)
+  return !memberSaved && (capped || capHit)
+    ? <MemberCapCard />
+    : <NewMemberForm onCapHit={() => setCapHit(true)} onMemberSaved={() => setMemberSaved(true)} />
 }
 
-function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
+/** The member from an earlier attempt whose response was lost. */
+async function findSavedMember(memberNumber: number, name: string, phone: string): Promise<{ id: string; number: number } | null> {
+  const res = await api.get<{ data: { id: string; member_number: number; name: string; phone: string }[] }>('/api/members?limit=100')
+  const found = res.data.find(m => m.member_number === memberNumber && m.name === name && m.phone === phone)
+  return found ? { id: found.id, number: memberNumber } : null
+}
+
+function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMemberSaved: () => void }) {
   const router = useRouter()
 
   const [step, setStep] = useState<Step>('personal')
   const [loading, setLoading] = useState(false)
-  const memberSlot = useRef<{ fingerprint: string; key: string } | null>(null)
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const memberSlot: IdempotencySlot = useRef(null)
+  const idemSlot: IdempotencySlot = useRef(null)
   const [error, setError] = useState('')
+  // On a phone the message sits above the tapped button, off screen.
+  const errorRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error])
+  // Set once the member exists but their membership does not yet: a retry only redoes the membership.
+  const [created, setCreated] = useState<{ id: string; number: number } | null>(null)
+  const savingRef = useRef(false)
+  // The details of a create whose outcome we never learned.
+  const unsureRef = useRef<string | null>(null)
+  const [planError, setPlanError] = useState('')
   const [nextMemberNumber, setNextMemberNumber] = useState<number | null>(null)
   const [numError, setNumError] = useState('')
   const [checkingNum, setCheckingNum] = useState(false)
@@ -91,7 +114,20 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
   // A new owner opened this form several times and left through the sidebar without saving (PostHog, Dec 2026).
   // Losing typed details to a stray tap is easy on a phone, so ask first.
   // Off while saving, so the redirect to the members list after a successful save is never interrupted.
-  useUnsavedChangesWarning(!loading && (step !== 'personal' || hasUnsavedMemberInput(form)), UNSAVED_MEMBER_MESSAGE)
+  useUnsavedChangesWarning(
+    !loading && (!!created || step !== 'personal' || hasUnsavedMemberInput(form)),
+    created ? 'This member is saved but their membership is not. Leave this page?' : UNSAVED_MEMBER_MESSAGE,
+  )
+
+  // Plans are local to this page, so the hook rolls back an added plan the server refused.
+  const plans = useOptimistic(gymPlans)
+  const stepRef = useRef(step)
+  stepRef.current = step
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => {
     async function fetchInitialData() {
@@ -132,7 +168,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
         }))
       }
     }
-    fetchInitialData()
+    fetchInitialData().catch(() => setError('Could not load your gym details. Check your internet and reload this page.'))
   }, [])
 
   // Biometric status drives the "send to device" row on the confirm step. null = not loaded (or failed), so the
@@ -157,20 +193,25 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
     if (!num || !gymId) { setNumError(form.member_number ? '' : 'Member ID is required'); return }
     setCheckingNum(true)
     setNumError('')
+    let stale = false
     const timer = setTimeout(async () => {
-      const res = await fetch(`/api/members/check-number?number=${num}`)
-      const json = await res.json()
-      setNumError(json.data?.exists ? `${formatMemberId(num)} is already taken` : '')
-      setCheckingNum(false)
+      try {
+        const res = await fetch(`/api/members/check-number?number=${num}`)
+        const json = await res.json()
+        if (!stale) setNumError(json.data?.exists ? `${formatMemberId(num)} is already taken` : '')
+      } catch {
+        // Could not check: the save itself still refuses a taken number.
+      }
+      if (!stale) setCheckingNum(false)
     }, 400)
-    return () => clearTimeout(timer)
+    return () => { stale = true; clearTimeout(timer) }
   }, [form.member_number, gymId])
 
   function update(field: string, value: string) {
     setForm(prev => {
       const next = { ...prev, [field]: value }
       if (field === 'plan' || field === 'category') {
-        const matched = gymPlans.find(p => p.duration === next.plan && (p.category || 'both') === next.category)
+        const matched = plans.value.find(p => p.duration === next.plan && (p.category || 'both') === next.category)
         if (matched) {
           next.amount = String(matched.price)
           next.admission_fee = matched.joiningFee ? String(matched.joiningFee) : ''
@@ -211,52 +252,64 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
 
   async function handleApprove() {
     if (!gymId) { setError('Gym data not loaded. Please wait and try again.'); return }
+    if (savingRef.current) return
+    savingRef.current = true
     setLoading(true)
     setError('')
+    let saved = created
 
     try {
-      const memberNumber = parseInt(form.member_number)
-      if (!memberNumber) throw new Error('Member ID is required')
+      if (!saved) {
+        const memberNumber = parseInt(form.member_number)
+        if (!memberNumber) throw new GymFlowAPIError(400, 'BAD_REQUEST', 'Member ID is required')
 
-      // Create member via API
-      const memberPayload = {
-        member_number: memberNumber,
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        pending_amount: parseInt(form.pending_amount) || 0,
-        ...(form.gender && { gender: form.gender }),
-        ...(form.age && { age: parseInt(form.age) }),
-        ...(form.date_of_birth && { date_of_birth: form.date_of_birth }),
-        ...(form.area.trim() && { area: form.area.trim() }),
-        // True only when the row was shown, enabled and ticked.
-        send_to_device: !!deviceStatus?.connected && sendToDevice,
-      }
-      const memberRes = await fetch('/api/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(memberSlot, memberPayload) },
-        body: JSON.stringify(memberPayload),
-      })
-      memberSlot.current = null
-      // 409 DUPLICATE_REQUEST: this member was already created by an earlier tap,
-      // so do not add the membership again; just go to the list.
-      if (await isDuplicateResponse(memberRes)) {
-        router.push('/owner/members')
-        router.refresh()
-        return
-      }
-      const memberJson = await memberRes.json()
-      if (!memberRes.ok) {
-        if (memberJson.error?.code === 'CONFLICT') {
-          throw new Error(`${formatMemberId(memberNumber)} is already taken`)
+        // Create member via API
+        const memberPayload = {
+          member_number: memberNumber,
+          name: form.name.trim(),
+          phone: form.phone.trim(),
+          pending_amount: parseInt(form.pending_amount) || 0,
+          ...(form.gender && { gender: form.gender }),
+          ...(form.age && { age: parseInt(form.age) }),
+          ...(form.date_of_birth && { date_of_birth: form.date_of_birth }),
+          ...(form.area.trim() && { area: form.area.trim() }),
+          // True only when the row was shown, enabled and ticked.
+          send_to_device: !!deviceStatus?.connected && sendToDevice,
         }
-        if (memberJson.error?.code === 'PLAN_MEMBER_LIMIT') {
-          // Lost a race with another add: show the upgrade card instead of a generic error.
-          onCapHit()
-          return
+        // Only the very same details: a member saved earlier with another due must not pass as this one.
+        const details = JSON.stringify(memberPayload)
+        const retrying = unsureRef.current === details
+        unsureRef.current = details
+        const memberRes = await postSettled(memberSlot, '/api/members', memberPayload)
+        // 409 DUPLICATE_REQUEST: an earlier tap reached the server, so look the member up and
+        // carry on with their membership.
+        const duplicate = await isDuplicateResponse(memberRes)
+        const memberJson = duplicate ? null : await memberRes.json()
+        if (duplicate || (retrying && memberJson.error?.code === 'CONFLICT')) {
+          saved = await findSavedMember(memberNumber, memberPayload.name, memberPayload.phone)
+          if (!saved) {
+            throw new GymFlowAPIError(409, 'CONFLICT', duplicate
+              ? 'Could not confirm that this member was saved. Check the Members list, then try again.'
+              : `${formatMemberId(memberNumber)} is already taken`)
+          }
+        } else if (!memberRes.ok) {
+          unsureRef.current = null
+          if (memberJson.error?.code === 'CONFLICT') {
+            throw new GymFlowAPIError(409, 'CONFLICT', `${formatMemberId(memberNumber)} is already taken`)
+          }
+          if (memberJson.error?.code === 'PLAN_MEMBER_LIMIT') {
+            // Lost a race with another add: show the upgrade card instead of a generic error.
+            onCapHit()
+            return
+          }
+          throw new GymFlowAPIError(memberRes.status, memberJson.error?.code ?? 'UNKNOWN', memberJson.error?.message ?? 'Failed to create member')
+        } else {
+          saved = { id: memberJson.data.id, number: memberNumber }
         }
-        throw new Error(memberJson.error?.message || 'Failed to create member')
+        setCreated(saved)
+        onMemberSaved()
       }
-      const member = memberJson.data
+      const member = saved
 
       // Create membership via API
       const end_date = calcEndDate(form.start_date, form.plan, form.plan === 'custom' ? parseInt(form.custom_months) || 1 : undefined)
@@ -271,15 +324,12 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
         due_amount: parseInt(form.pending_amount, 10) || 0,
         payment_mode: form.payment_mode,
       }
-      const membershipRes = await fetch('/api/memberships', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      idemSlot.current = null
+      const membershipRes = await postSettled(idemSlot, '/api/memberships', payload)
       const membershipJson = await membershipRes.json()
       // 409 DUPLICATE_REQUEST: already saved, carry on as success.
-      if (!membershipRes.ok && !(await isDuplicateResponse(membershipRes))) throw new Error(membershipJson.error?.message || 'Failed to create membership')
+      if (!membershipRes.ok && membershipJson.error?.code !== 'DUPLICATE_REQUEST') {
+        throw new GymFlowAPIError(membershipRes.status, membershipJson.error?.code ?? 'UNKNOWN', membershipJson.error?.message ?? 'Failed to create membership')
+      }
 
       // Auto-send welcome WhatsApp message (fire-and-forget, non-blocking).
       if (form.phone && form.phone.replace(/\D/g, '').length >= 10) {
@@ -297,44 +347,66 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
       toast.success('Member added successfully!')
       router.push('/owner/members')
       router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Something went wrong')
-      setStep('personal')
+    } catch (err) {
+      const code = err instanceof GymFlowAPIError ? err.code : ''
+      if (code === 'EARLIER_SAVED') {
+        setError(`${form.name.trim()} was already saved by your first try, with the details you entered then. Open them in the Members list to check${saved ? '' : ' and add their membership'}.`)
+      } else if (saved && code === 'OUTCOME_UNKNOWN') {
+        setError(`${form.name.trim()} is saved as ${formatMemberId(saved.number)}. ${plainError(err)}`)
+      } else if (saved) {
+        setError(`${form.name.trim()} is saved as ${formatMemberId(saved.number)}, but their membership is not. ${plainError(err)} Tap Approve to try the membership again.`)
+      } else {
+        setError(plainError(err))
+        // A taken Member ID is fixed on the first step; anything else can be retried from here.
+        if (err instanceof GymFlowAPIError && err.code === 'CONFLICT') setStep('personal')
+      }
       setLoading(false)
+    } finally {
+      savingRef.current = false
     }
   }
 
-  async function handleSaveNewPlan(e: React.FormEvent) {
+  function handleSaveNewPlan(e: React.FormEvent) {
     e.preventDefault()
-    if (!gymId) return
-    const updatedPlans = [...gymPlans, newPlan]
-    
-    // Update local state
-    setGymPlans(updatedPlans)
-    
+    if (!gymId) { setPlanError('Gym details are still loading. Please try again.'); return }
+    const added = newPlan
+    const previous = { plan: form.plan, category: form.category, amount: form.amount, admission_fee: form.admission_fee }
     // Auto-select the newly added plan
-    setForm(prev => ({
-      ...prev,
-      plan: newPlan.duration as Plan,
-      category: newPlan.category,
-      amount: String(newPlan.price),
-      admission_fee: newPlan.joiningFee ? String(newPlan.joiningFee) : ''
-    }))
-
+    const picked = {
+      plan: added.duration as Plan,
+      category: added.category,
+      amount: String(added.price),
+      admission_fee: added.joiningFee ? String(added.joiningFee) : '',
+    }
+    setForm(prev => ({ ...prev, ...picked }))
     setShowPlanModal(false)
-    toast.success('Plan added successfully!')
+    setPlanError('')
 
-    // Update gym onboarding_data via API
-    const merged = { ...gymOnboardingData, plans: updatedPlans }
-    await fetch('/api/account/gym', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ onboarding_data: { plans: updatedPlans } }),
+    plans.mutate({
+      key: 'new-plan',
+      apply: (list) => (list.includes(added) ? list : [...list, added]),
+      commit: async () => {
+        const updatedPlans = [...gymPlans, added]
+        await api.patch('/api/account/gym', { onboarding_data: { plans: updatedPlans } })
+        setGymPlans(updatedPlans)
+        // Keep the local copy in step so a second plan save does not use the stale original.
+        setGymOnboardingData({ ...gymOnboardingData, plans: updatedPlans })
+      },
+      onSuccess: () => toast.success('Plan added successfully!'),
+      onRollback: (err) => {
+        // Too late to reopen the dialog once the owner has moved on: the toast says it.
+        if (!mounted.current || stepRef.current !== 'membership') return false
+        setForm(prev => (
+          prev.plan === picked.plan && prev.category === picked.category && prev.amount === picked.amount
+            ? { ...prev, ...previous }
+            : prev
+        ))
+        setNewPlan(added)
+        setPlanError(`The plan was not saved. ${plainError(err)}`)
+        setShowPlanModal(true)
+        return true
+      },
     })
-
-    // Keep local cache in sync so a second plan save in the same session
-    // doesn't overwrite merged with the stale original object.
-    setGymOnboardingData(merged)
   }
 
   const endDate = form.start_date
@@ -353,7 +425,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
     return (
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center gap-3 mb-6">
-          <button onClick={() => setStep('personal')} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors">
+          <button onClick={() => setStep(created ? 'membership' : 'personal')} disabled={loading} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors">
             <ArrowLeft className="w-4 h-4" />
             Edit
           </button>
@@ -362,7 +434,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
         </div>
 
         {error && (
-          <div className="mb-4 p-3.5 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">{error}</div>
+          <div ref={errorRef} role="alert" className="mb-4 p-3.5 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">{error}</div>
         )}
 
         <div className="card overflow-hidden mb-4">
@@ -441,19 +513,28 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
         )}
 
         <div className="grid grid-cols-3 gap-3">
-          <Link href="/owner/members"
-            className="flex items-center justify-center gap-2 py-3 bg-red-50 text-red-600 font-semibold text-sm rounded-2xl border border-red-200 hover:bg-red-100 transition-all"
-          >
-            <X className="w-4 h-4" />
-            Decline
-          </Link>
-          <button onClick={() => setStep('personal')}
-            className="flex items-center justify-center gap-2 py-3 bg-slate-100 text-slate-700 font-semibold text-sm rounded-2xl hover:bg-slate-200 transition-all"
+          {created ? (
+            <Link href={`/owner/members/${created.id}`}
+              className="flex items-center justify-center gap-2 py-3 bg-slate-100 text-slate-700 font-semibold text-sm rounded-2xl hover:bg-slate-200 transition-all"
+            >
+              <User className="w-4 h-4" />
+              Open member
+            </Link>
+          ) : (
+            <Link href="/owner/members"
+              className="flex items-center justify-center gap-2 py-3 bg-red-50 text-red-600 font-semibold text-sm rounded-2xl border border-red-200 hover:bg-red-100 transition-all"
+            >
+              <X className="w-4 h-4" />
+              Decline
+            </Link>
+          )}
+          <button onClick={() => setStep(created ? 'membership' : 'personal')} disabled={loading}
+            className="disabled:opacity-60 flex items-center justify-center gap-2 py-3 bg-slate-100 text-slate-700 font-semibold text-sm rounded-2xl hover:bg-slate-200 transition-all"
           >
             <Edit2 className="w-4 h-4" />
             Edit
           </button>
-          <button onClick={handleApprove} disabled={loading}
+          <button onClick={handleApprove} disabled={loading} aria-busy={loading}
             className="flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-emerald-500 to-emerald-600 text-white font-semibold text-sm rounded-2xl shadow-md shadow-emerald-200 hover:from-emerald-600 hover:to-emerald-700 transition-all disabled:opacity-60"
           >
             <Check className="w-4 h-4" />
@@ -486,15 +567,21 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
 
       <div className="card p-6 md:p-8">
         {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
+          <div ref={errorRef} role="alert" className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
         )}
 
         {/* ── Step 1: Personal Details ── */}
         {step === 'personal' && (
           <form onSubmit={handleNextStep} className="space-y-6">
             <h2 className="text-lg font-bold text-slate-800 border-b pb-2 mb-6">Personal Details</h2>
+            {created && (
+              <p className="text-sm text-slate-600">
+                These details are saved.{' '}
+                <Link href={`/owner/members/${created.id}/edit`} className="font-semibold text-brand-600 hover:underline">Change them on the member page</Link>.
+              </p>
+            )}
             
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <fieldset disabled={!!created} className="grid grid-cols-1 md:grid-cols-2 gap-6 min-w-0 disabled:opacity-60">
               {/* Member ID */}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">
@@ -586,7 +673,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
                   placeholder="e.g. Anna Nagar, T. Nagar"
                 />
               </div>
-            </div>
+            </fieldset>
 
             <div className="pt-6">
               <button type="submit" disabled={!!numError || checkingNum || !form.member_number} className="btn-primary w-full py-3.5 text-base shadow-lg shadow-brand-500/20 disabled:opacity-50 disabled:shadow-none">
@@ -606,13 +693,13 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
               <div className="md:col-span-2">
                 <div className="flex items-center justify-between mb-2">
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide">Plan *</label>
-                  <button type="button" onClick={() => setShowPlanModal(true)} className="text-xs font-bold text-brand-600 flex items-center gap-1 hover:text-brand-700">
+                  <button type="button" onClick={() => { setPlanError(''); setShowPlanModal(true) }} disabled={plans.isPending('new-plan')} className="disabled:opacity-50 text-xs font-bold text-brand-600 flex items-center gap-1 hover:text-brand-700">
                     <Plus className="w-3 h-3" /> Add Plan
                   </button>
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                   {(['monthly', 'quarterly', 'annual', 'custom'] as Plan[]).map((plan) => {
-                    const matchedPlan = gymPlans.find(p => p.duration === plan && (p.category || 'both') === form.category)
+                    const matchedPlan = plans.value.find(p => p.duration === plan && (p.category || 'both') === form.category)
                     const priceHint = matchedPlan ? matchedPlan.price : null
                     return (
                       <button key={plan} type="button" onClick={() => selectPlan(plan)}
@@ -698,7 +785,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
                     Pending <span className="text-slate-400 font-normal">opt</span>
                   </label>
                   <input type="number" value={form.pending_amount} onChange={(e) => update('pending_amount', e.target.value)}
-                    className="input-field" placeholder="0" min="0" />
+                    className="input-field" placeholder="0" min="0" disabled={!!created} />
                 </div>
               </div>
 
@@ -746,6 +833,7 @@ function NewMemberForm({ onCapHit }: { onCapHit: () => void }) {
               </button>
             </div>
             <form onSubmit={handleSaveNewPlan} className="p-6 space-y-5">
+              {planError && <p role="alert" className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">{planError}</p>}
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Category</label>
                 <select value={newPlan.category} onChange={e => setNewPlan(p => ({ ...p, category: e.target.value as any }))} className="input-field py-3">

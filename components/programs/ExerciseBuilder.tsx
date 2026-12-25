@@ -1,8 +1,10 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'react-hot-toast'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
 import { Plus, Search, Trash2, Copy, GripVertical, Settings2, Dumbbell } from 'lucide-react'
 
 // --- Mock Data ---
@@ -183,6 +185,8 @@ export interface ExerciseInstance {
 
 interface Props {
   programId?: string;
+  /** Id for a program not created yet. The same on every retry, so a lost reply cannot create it twice. */
+  newId?: string;
   programData: any;
   initialSchedule?: Record<string, ExerciseInstance[]>;
   onBack: () => void;
@@ -190,7 +194,7 @@ interface Props {
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-export default function ExerciseBuilder({ programId, programData, initialSchedule, onBack }: Props) {
+export default function ExerciseBuilder({ programId, newId, programData, initialSchedule, onBack }: Props) {
   const router = useRouter()
   const [activeDay, setActiveDay] = useState('Mon')
   const [activeWeek, setActiveWeek] = useState(1)
@@ -216,8 +220,23 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
 
   const totalExercises = DAYS.reduce((sum, day) => sum + (exercises[day]?.length ?? 0), 0)
 
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const saving = isPublishing || isSavingDraft
+  // Two taps in one frame both see the old state, so the lock is a ref.
+  const savingRef = useRef(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  useUnsavedChangesWarning(saving, 'Your program is still saving. Leave this page?')
+
+  // Not optimistic on purpose: the whole program lives in this component, so leaving before the
+  // server has it would lose it on failure. The page stays put and says it is saving.
   const handleSave = async (isDraft: boolean) => {
-    if (isPublishing || isSavingDraft) return
+    if (savingRef.current) return
 
     // The API rejects publishing an empty schedule; catch it here so the user
     // gets immediate feedback instead of a round-trip error.
@@ -226,33 +245,31 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
       return
     }
 
-    try {
-      if (isDraft) setIsSavingDraft(true)
-      else setIsPublishing(true)
+    savingRef.current = true
+    setSaveError(null)
+    if (isDraft) setIsSavingDraft(true)
+    else setIsPublishing(true)
 
-      const payload = {
+    try {
+      await api.post('/api/programs', {
         id: programId,
+        newId,
         ...programData,
         schedule: exercises,
         isDraft
-      }
-
-      const res = await fetch('/api/programs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
       })
 
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        throw new Error(json?.error?.message ?? 'Failed to save program')
-      }
-
       toast.success(isDraft ? 'Program saved as draft' : 'Program published')
-      router.push('/owner/programs')
+      // If the owner left while it saved, do not pull them back.
+      if (alive.current) router.push('/owner/programs')
       router.refresh()
-    } catch (err: any) {
-      toast.error(err?.message ?? 'Failed to save program')
+    } catch (err) {
+      const message = err instanceof GymFlowAPIError && err.code !== 'UNKNOWN'
+        ? err.message
+        : 'Could not save the program. Please try again.'
+      setSaveError(message)
+      toast.error(message)
+      savingRef.current = false
       setIsSavingDraft(false)
       setIsPublishing(false)
     }
@@ -361,7 +378,8 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
   return (
     <div className="flex-1 w-full flex flex-col lg:flex-row gap-6 max-w-7xl mx-auto min-h-[500px]">
       
-      {/* Left Main Builder */}
+      {/* Left Main Builder. Locked while saving: later edits would not be in what was sent. */}
+      <fieldset disabled={saving} className="contents">
       <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
         
         {/* Top Header & Day Tabs */}
@@ -467,12 +485,14 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
                       </div>
                     </div>
                     
-                    <div className="flex items-center gap-1 opacity-0 group-hover/card:opacity-100 transition-opacity">
+                    {/* Always shown below md: a touch screen has no hover. */}
+                    <div className="flex items-center gap-1 md:opacity-0 md:group-hover/card:opacity-100 md:focus-within:opacity-100 transition-opacity">
                       <button className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="Copy to Day">
                         <Copy className="w-4 h-4" />
                       </button>
                       <button 
                         onClick={() => deleteExercise(ex.id)}
+                        aria-label={`Remove ${ex.name}`}
                         className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -638,6 +658,7 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
           </div>
         </div>
       </div>
+      </fieldset>
 
       {/* Right Sidebar */}
       <div className="w-full lg:w-80 flex flex-col justify-between min-h-0">
@@ -678,9 +699,11 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
           </div>
           
           <div className="p-5 border-t border-slate-100 bg-slate-50/50 space-y-3">
+            {saveError && <p role="alert" className="text-sm font-medium text-red-600">{saveError}</p>}
             <button 
               onClick={() => handleSave(false)}
-              disabled={isPublishing || isSavingDraft}
+              disabled={saving}
+              aria-busy={isPublishing}
               className="btn-primary w-full shadow-md shadow-brand-500/20 disabled:opacity-70 disabled:cursor-not-allowed"
             >
               {isPublishing ? 'Publishing...' : 'Publish Plan'}
@@ -695,7 +718,8 @@ export default function ExerciseBuilder({ programId, programData, initialSchedul
               </button>
               <button 
                 onClick={() => handleSave(true)}
-                disabled={isPublishing || isSavingDraft}
+                disabled={saving}
+                aria-busy={isSavingDraft}
                 className="flex-1 py-2.5 text-sm font-bold text-brand-600 bg-brand-50 rounded-xl hover:bg-brand-100 transition-colors disabled:opacity-50"
               >
                 {isSavingDraft ? 'Saving...' : 'Save Draft'}

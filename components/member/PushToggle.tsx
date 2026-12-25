@@ -30,7 +30,7 @@ export function PushToggle({ publicKey }: { publicKey: string }) {
         </span>
         <div className="min-w-0 flex-1">
           <p id="push-toggle-label" className="text-sm font-semibold text-slate-800">Notifications on this phone</p>
-          <p id="push-toggle-hint" className="mt-0.5 text-xs leading-relaxed text-slate-500">{STATE_TEXT[state]}</p>
+          <p id="push-toggle-hint" className="mt-0.5 text-xs leading-relaxed text-slate-500">{busy ? 'Please wait' : STATE_TEXT[state]}</p>
         </div>
         <button
           type="button"

@@ -33,6 +33,17 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // The connect link leaves for Razorpay; block a second tap while the browser gets there.
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    if (!leaving) return
+    // Back button (page restored from cache) or a stopped navigation: make the link usable again.
+    const reset = () => setLeaving(false)
+    const timer = setTimeout(reset, 10_000)
+    window.addEventListener('pageshow', reset)
+    return () => { clearTimeout(timer); window.removeEventListener('pageshow', reset) }
+  }, [leaving])
+
   // Read the callback result once, then drop it from the URL so a reload does not show it again.
   // window.location (not useSearchParams) because replaceState would otherwise clear the banner immediately.
   useEffect(() => {
@@ -72,9 +83,14 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
 
   const connectLink = (label: string, icon: React.ReactNode) => (
     // A plain link, not fetch: the route redirects the browser to Razorpay's consent page.
-    <a href="/api/owner/razorpay/connect" className={cn(buttonBase, 'w-full bg-brand-500 text-white hover:bg-brand-600 sm:w-auto')}>
-      {icon}
-      {label}
+    <a
+      href="/api/owner/razorpay/connect"
+      aria-busy={leaving}
+      onClick={(e) => { if (leaving) e.preventDefault(); else setLeaving(true) }}
+      className={cn(buttonBase, 'w-full bg-brand-500 text-white hover:bg-brand-600 sm:w-auto', leaving && 'opacity-60')}
+    >
+      {leaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : icon}
+      {leaving ? 'Opening Razorpay…' : label}
     </a>
   )
 
@@ -122,7 +138,7 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
                 Disconnect Razorpay? Members will only be able to pay by UPI and upload proof.
               </p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={disconnect} disabled={busy} className={cn(buttonBase, 'bg-red-500 text-white hover:bg-red-600')}>
+                <button type="button" onClick={disconnect} disabled={busy} aria-busy={busy} className={cn(buttonBase, 'bg-red-500 text-white hover:bg-red-600')}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Yes, disconnect
                 </button>
                 <button
@@ -144,7 +160,7 @@ export default function RazorpayConnect({ status }: { status: RazorpayStatus }) 
               Disconnect
             </button>
           )}
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>
       ) : status.status === 'reauth_required' || status.status === 'revoked' ? (
         <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">

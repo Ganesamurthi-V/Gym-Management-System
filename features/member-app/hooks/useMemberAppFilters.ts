@@ -99,6 +99,11 @@ export function useRowSelection<TId extends string>(allIds: TId[]) {
 
   const clear = useCallback(() => setSelected([]), [])
 
+  // Gives back a selection whose bulk action failed, unless a new one has been started.
+  const restore = useCallback((ids: TId[]) => {
+    setSelected(prev => (prev.length ? prev : ids))
+  }, [])
+
   // Only ids still present in the current view stay selected, so a filter change
   // cannot silently submit a bulk action against hidden rows.
   const visibleSelected = useMemo(
@@ -119,6 +124,7 @@ export function useRowSelection<TId extends string>(allIds: TId[]) {
     toggleAll,
     allVisibleSelected,
     clear,
+    restore,
     count: visibleSelected.length,
   }
 }

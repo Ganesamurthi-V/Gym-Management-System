@@ -235,19 +235,23 @@ export async function POST(req: NextRequest) {
     }
 
     log.start('DB_WRITE')
-    const result = id
-      ? await supabase
-          .from('workout_programs')
-          .update(payload)
-          .eq('id', id)
-          .eq('gym_id', gymId)
-          .select('id, name, is_draft, updated_at')
-          .single()
+    const newId = !id && UUID_RE.test(String(body?.newId ?? '')) ? String(body.newId) : null
+    const update = (rowId: string) => supabase
+      .from('workout_programs')
+      .update(payload)
+      .eq('id', rowId)
+      .eq('gym_id', gymId)
+      .select('id, name, is_draft, updated_at')
+      .single()
+    let result = id
+      ? await update(String(id))
       : await supabase
           .from('workout_programs')
-          .insert(payload)
+          .insert({ ...payload, id: newId ?? undefined })
           .select('id, name, is_draft, updated_at')
           .single()
+    // A retry after a lost reply: the first attempt created it, so save what is on screen now.
+    if (newId && result.error?.code === '23505') result = await update(newId)
     log.end('DB_WRITE')
 
     if (result.error) {

@@ -1,16 +1,21 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Calendar, Check, ChevronDown, Dumbbell, Target, Users } from 'lucide-react'
 import type { WorkoutProgram } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
 import { MY_PROGRAM_COOKIE } from '@/lib/member/todays-workout'
+import { istDateOf, longDate } from '@/lib/progress/chart'
 import { cn } from '@/lib/utils'
 import { Sheet } from '@/components/ui/motion'
+import FocusOverlay from './FocusOverlay'
 import WorkoutDetail from './WorkoutDetail'
+import WorkoutSession from './WorkoutSession'
+import { clearDraft, draftProgress, readDraft, type SessionDraft } from './sessionDraft'
 
 interface Props {
+  memberId: string
   programs: WorkoutProgram[]
   lastWeights: LastWeights
   /** Program to open straight away (from the home screen's Start workout). */
@@ -21,7 +26,7 @@ interface Props {
   doneToday: string[]
 }
 
-export default function WorkoutClient({ programs, lastWeights, openProgramId, myProgramId, doneToday }: Props) {
+export default function WorkoutClient({ memberId, programs, lastWeights, openProgramId, myProgramId, doneToday }: Props) {
   const router = useRouter()
   // Only meaningful with 2+ programs; a stale id (unassigned program) simply matches nothing.
   const [mineId, setMineId] = useState<string | undefined>(myProgramId)
@@ -36,6 +41,26 @@ export default function WorkoutClient({ programs, lastWeights, openProgramId, my
     () => programs.find(p => p.id === openProgramId)?.id ?? programs.find(p => p.id === myProgramId)?.id,
   )
   const [sheetOpen, setSheetOpen] = useState(false)
+  // Read after mount: the server does not have it.
+  const [draft, setDraft] = useState<SessionDraft | null>(null)
+  const [resuming, setResuming] = useState(false)
+  const loadDraft = () => setDraft(readDraft(memberId))
+  useEffect(() => setDraft(readDraft(memberId)), [memberId])
+
+  function discard() {
+    clearDraft(memberId)
+    setDraft(null)
+  }
+  function mayStart() {
+    if (!draft) return true
+    if (!window.confirm('You have a workout in progress. Delete it and start a new one?')) return false
+    discard()
+    return true
+  }
+  function leaveSession() {
+    setResuming(false)
+    loadDraft()
+  }
 
   const program = programs.find(p => p.id === pickedId) ?? programs[0]
 
@@ -50,6 +75,45 @@ export default function WorkoutClient({ programs, lastWeights, openProgramId, my
 
   return (
     <>
+      {draft && (
+        <div className="mb-4 rounded-3xl border border-brand-200 bg-brand-50 p-4">
+          <p className="text-sm font-bold text-slate-900">Workout in progress</p>
+          <p className="mt-1 text-xs text-slate-600">
+            {[draft.programName, draft.dayLabel, longDate(istDateOf(draft.startedAt))].filter(Boolean).join(' · ')}. {draftProgress(draft).done} of {draftProgress(draft).total} sets done.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setResuming(true)}
+              className="min-h-[44px] rounded-full bg-brand-500 px-5 text-sm font-bold text-white"
+            >
+              Continue workout
+            </button>
+            <button
+              type="button"
+              onClick={() => { if (window.confirm('Delete this unfinished workout?')) discard() }}
+              className="min-h-[44px] rounded-full px-4 text-sm font-semibold text-slate-600"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+      {draft && resuming && (
+        <FocusOverlay>
+          <WorkoutSession
+            programName={draft.programName}
+            dayLabel={draft.dayLabel}
+            exercises={draft.log.map(ex => ex.exercise)}
+            lastWeights={lastWeights}
+            memberId={memberId}
+            resume={draft}
+            onFinish={leaveSession}
+            onBack={leaveSession}
+          />
+        </FocusOverlay>
+      )}
+
       <button
         type="button"
         onClick={() => setSheetOpen(true)}
@@ -115,7 +179,7 @@ export default function WorkoutClient({ programs, lastWeights, openProgramId, my
       </Sheet>
 
       {/* Keyed by program so the selected day and the "Do it by myself" state reset when switching */}
-      <WorkoutDetail key={program.id} program={program} lastWeights={lastWeights} doneToday={doneToday.includes(program.name)} />
+      <WorkoutDetail key={program.id} program={program} lastWeights={lastWeights} memberId={memberId} mayStart={mayStart} onLeave={loadDraft} doneToday={doneToday.includes(program.name)} />
     </>
   )
 }

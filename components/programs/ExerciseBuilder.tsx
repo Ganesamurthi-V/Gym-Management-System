@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'react-hot-toast'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useUnsavedChangesWarning } from '@/lib/hooks/useUnsavedChangesWarning'
-import { Plus, Search, Trash2, Copy, GripVertical, Settings2, Dumbbell } from 'lucide-react'
+import { ArrowDown, ArrowUp, Plus, Search, Trash2, Copy, GripVertical, Settings2, Dumbbell } from 'lucide-react'
 
 // --- Mock Data ---
 const EXERCISE_LIBRARY = [
@@ -328,6 +328,26 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
     }))
   }
 
+  const [copyingId, setCopyingId] = useState<string | null>(null)
+
+  const copyToDay = (ex: ExerciseInstance, day: string) => {
+    // A deep copy with its own id: editing one day must not change the other.
+    const copy: ExerciseInstance = { ...JSON.parse(JSON.stringify(ex)), id: Math.random().toString(36).slice(2) }
+    setExercises(prev => ({ ...prev, [day]: [...prev[day], copy] }))
+    setCopyingId(null)
+    toast.success(`${ex.name} copied to ${day}`)
+  }
+
+  /** The arrows do what dragging does; a touch screen cannot drag these cards. */
+  const moveExercise = (index: number, by: -1 | 1) => {
+    setExercises(prev => {
+      const day = [...prev[activeDay]]
+      const [moved] = day.splice(index, 1)
+      day.splice(index + by, 0, moved)
+      return { ...prev, [activeDay]: day }
+    })
+  }
+
   const addSet = (exId: string) => {
     setExercises(prev => {
       const dayExs = [...prev[activeDay]]
@@ -468,17 +488,17 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
                 >
                   {/* Card Header */}
                   <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <div 
                         onMouseDown={() => setDragEnabledId(ex.id)}
                         onMouseUp={() => setDragEnabledId(null)}
-                        className="cursor-grab active:cursor-grabbing p-1.5 -ml-2 text-slate-300 hover:text-slate-600 hover:bg-slate-100 rounded-lg"
+                        className="hidden md:block cursor-grab active:cursor-grabbing p-1.5 -ml-2 text-slate-300 hover:text-slate-600 hover:bg-slate-100 rounded-lg"
                       >
                         <GripVertical className="w-5 h-5" />
                       </div>
-                      <div>
-                        <h4 className="font-bold text-slate-900">{ex.name}</h4>
-                        <div className="flex items-center gap-2 mt-0.5">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-slate-900 break-words">{ex.name}</h4>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
                           <span className="text-[10px] uppercase font-bold tracking-widest text-brand-600 bg-brand-50 px-2 py-0.5 rounded-md">{ex.type}</span>
                           <span className="text-[10px] uppercase font-bold tracking-widest text-slate-500">{ex.target}</span>
                         </div>
@@ -486,8 +506,27 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
                     </div>
                     
                     {/* Always shown below md: a touch screen has no hover. */}
-                    <div className="flex items-center gap-1 md:opacity-0 md:group-hover/card:opacity-100 md:focus-within:opacity-100 transition-opacity">
-                      <button className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="Copy to Day">
+                    <div className="flex flex-shrink-0 items-center md:gap-1 md:opacity-0 md:group-hover/card:opacity-100 md:focus-within:opacity-100 transition-opacity">
+                      {([[-1, 'up', ArrowUp], [1, 'down', ArrowDown]] as const).map(([by, word, Icon]) => (
+                        <button
+                          key={word}
+                          type="button"
+                          onClick={() => moveExercise(index, by)}
+                          disabled={index + by < 0 || index + by >= exercises[activeDay].length}
+                          aria-label={`Move ${ex.name} ${word}`}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                        >
+                          <Icon className="w-4 h-4" />
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setCopyingId(copyingId === ex.id ? null : ex.id)}
+                        aria-expanded={copyingId === ex.id}
+                        aria-label={`Copy ${ex.name} to another day`}
+                        title="Copy to Day"
+                        className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
                         <Copy className="w-4 h-4" />
                       </button>
                       <button 
@@ -499,6 +538,22 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
                       </button>
                     </div>
                   </div>
+
+                  {copyingId === ex.id && (
+                    <div role="group" aria-label={`Copy ${ex.name} to`} className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-slate-100">
+                      <span className="text-xs font-bold text-slate-500">Copy to</span>
+                      {DAYS.filter(day => day !== activeDay).map(day => (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => copyToDay(ex, day)}
+                          className="min-h-[36px] px-3 text-xs font-bold text-slate-700 bg-surface border border-slate-200 rounded-lg hover:bg-slate-50"
+                        >
+                          {day}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Sets / Progression UI */}
                   <div className="p-5">

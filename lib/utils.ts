@@ -61,6 +61,13 @@ export function formatDate(date: string): string {
   return date.length > 10 ? formatIST(date, 'dd MMM yyyy') : format(parseISO(date), 'dd MMM yyyy')
 }
 
+export const WHOLE_RUPEES_MESSAGE = 'Enter whole rupees only, for example 1500'
+
+/** A typed amount, or null when it is not whole rupees. parseInt would save 1500.75 as 1500 and 1e3 as 1. */
+export function parseRupees(text: string): number | null {
+  return /^\d{1,8}(\.0*)?$/.test(text.trim()) ? parseInt(text, 10) : null
+}
+
 export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',

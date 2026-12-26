@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { MessageCircle, Check, IndianRupee, AlertCircle } from 'lucide-react'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, todayIST } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
@@ -107,7 +107,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             body: JSON.stringify({
               memberId: member.id,
-              dueDate:  new Date().toISOString().slice(0, 10),
+              dueDate:  todayIST(),
             }),
           }).catch(() => {})
         }

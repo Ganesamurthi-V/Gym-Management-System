@@ -46,7 +46,7 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
           <p className="mt-1 text-xs text-slate-400">Your gym will assign workout programs to you soon.</p>
         </div>
       ) : (
-        <WorkoutClient programs={programs} lastWeights={lastWeights} doneToday={doneToday} openProgramId={openProgramId} myProgramId={myProgramId} />
+        <WorkoutClient memberId={member.id} programs={programs} lastWeights={lastWeights} doneToday={doneToday} openProgramId={openProgramId} myProgramId={myProgramId} />
       )}
 
       </div>

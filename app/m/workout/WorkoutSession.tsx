@@ -8,7 +8,7 @@ import { spring } from '@/lib/motion'
 import { PROGRESS_LIMITS, normaliseExerciseName, type LastWeights } from '@/types/progress'
 import WorkoutComplete, { type SaveState } from './WorkoutComplete'
 import { saveWorkout } from './outbox'
-import { clearDraft, writeDraft, type SessionDraft } from './sessionDraft'
+import { clearDraft, resumedLog, writeDraft, type SessionDraft } from './sessionDraft'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -120,7 +120,7 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
     })),
   [exercises, lastWeights])
 
-  const [log, setLog] = useState<ExerciseLog[]>(resume?.log ?? initialLog)
+  const [log, setLog] = useState<ExerciseLog[]>(() => (resume ? resumedLog(resume, Date.now()) : initialLog))
   const [currentExIdx, setCurrentExIdx] = useState(resume?.exIdx ?? 0)
   const [currentSetIdx, setCurrentSetIdx] = useState(resume?.setIdx ?? 0)
   // Shifted when carrying on, so the time away is not counted as training.
@@ -183,12 +183,14 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
   const touchedRef = useRef(!!resume)
   useEffect(() => {
     if (!touchedRef.current || isComplete) return
+    const now = Date.now()
     writeDraft(memberId, {
       clientId: clientIdRef.current,
       programName,
       dayLabel,
       startedAt: startedAtRef.current,
-      elapsedMs: Date.now() - sessionStartedAt,
+      savedAt: now,
+      elapsedMs: now - sessionStartedAt,
       exIdx: currentExIdx,
       setIdx: currentSetIdx,
       log,

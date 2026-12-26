@@ -66,6 +66,8 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
   const unsent = useUnsentWorkouts()
   const [confirmRepeat, setConfirmRepeat] = useState(false)
 
+  const startSession = () => { if (mayStart()) setSessionStarted(true) }
+
   const schedule = useMemo(() => parseSchedule(program.schedule), [program.schedule])
   const exercises = schedule[activeDay] ?? []
 
@@ -184,7 +186,7 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
             <button
               type="button"
               // Only today's plan counts as "already done"; other days are a deliberate choice.
-              onClick={() => { if (mayStart()) ((doneToday || selfIds[TODAY_KEY]) && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true)) }}
+              onClick={() => ((doneToday || selfIds[TODAY_KEY]) && activeDay === TODAY_KEY ? setConfirmRepeat(true) : startSession())}
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 text-sm font-bold text-white shadow-lg shadow-brand-500/30 transition-transform active:scale-[0.97] hover:bg-brand-600"
             >
               <Play className="h-5 w-5" fill="currentColor" />
@@ -287,7 +289,7 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
               </button>
               <button
                 type="button"
-                onClick={() => { setConfirmRepeat(false); setSessionStarted(true) }}
+                onClick={() => { setConfirmRepeat(false); startSession() }}
                 className="min-h-[44px] rounded-full bg-brand-500 text-sm font-bold text-white"
               >
                 Continue

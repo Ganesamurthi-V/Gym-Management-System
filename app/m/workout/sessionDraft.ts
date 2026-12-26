@@ -10,6 +10,7 @@ export interface SessionDraft {
   programName: string
   dayLabel: string
   startedAt: string
+  savedAt: number
   elapsedMs: number
   exIdx: number
   setIdx: number
@@ -29,7 +30,7 @@ export function parseDraft(raw: string | null): SessionDraft | null {
     const d = JSON.parse(raw ?? 'null') as SessionDraft | null
     const set = d?.log?.[d.exIdx]?.sets?.[d.setIdx]
     const whole = d?.log.every((ex) => typeof ex.exercise?.name === 'string' && Array.isArray(ex.sets) && ex.sets.length > 0)
-    return d && d.clientId && d.startedAt && set && !set.completed && whole ? d : null
+    return d && d.clientId && d.startedAt && d.savedAt && set && !set.completed && whole ? d : null
   } catch {
     return null
   }
@@ -45,6 +46,11 @@ export function writeDraft(memberId: string, draft: SessionDraft): void {
 
 export function clearDraft(memberId: string): void {
   try { localStorage.removeItem(PREFIX + memberId) } catch { /* nothing was stored */ }
+}
+
+/** The log to carry on with: the exercise that was open does not count the time away as training. */
+export function resumedLog(d: SessionDraft, now: number): SessionDraft['log'] {
+  return d.log.map((ex, i) => (i === d.exIdx && ex.startedAt ? { ...ex, startedAt: ex.startedAt + (now - d.savedAt) } : ex))
 }
 
 export const draftProgress = (d: SessionDraft) => {

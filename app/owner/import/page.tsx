@@ -13,6 +13,7 @@ import {
   normalizeGender,
   normalizePaymentMode,
   normalizeAge,
+  normalizeAmount,
   normalizeDob,
   normalizeMemberNumber,
   isRecognizedPlan,
@@ -878,8 +879,7 @@ export default function ImportPage() {
       if (!['strength', 'cardio', 'both'].includes(category)) category = 'both';
       const rawDate = getCol(row, colMap, "start_date");
       const rawAmount = getCol(row, colMap, "amount");
-      const parsedAmount = parseInt(rawAmount.replace(/[^\d]/g, ""));
-      const amount = (!rawAmount || isNaN(parsedAmount) || parsedAmount === 0) ? "0" : String(parsedAmount);
+      const amount = String(normalizeAmount(rawAmount));
       const payment_mode = normalizePaymentMode(getCol(row, colMap, "payment_mode") || "cash");
       const gender = normalizeGender(getCol(row, colMap, "gender"));
       const age = normalizeAge(getCol(row, colMap, "age"));

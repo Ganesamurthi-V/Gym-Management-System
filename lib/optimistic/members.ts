@@ -67,6 +67,31 @@ export function failedIdsFrom(message: string, ids: string[]): string[] {
   return ids.filter((id) => message.includes(id))
 }
 
+/** The server takes at most this many members in one bulk request. */
+export const BULK_GROUP = 200
+
+/**
+ * Sends a long list in groups, one after the other, and returns the ids that were not saved with the reason
+ * of the first group that failed. The groups after it are not tried: the cause is usually the connection.
+ * Throws when nothing at all was saved, so the whole change is undone like any other failed one.
+ */
+export async function inGroups<R extends { id: string }>(
+  rows: R[],
+  send: (group: R[]) => Promise<string[]>,
+): Promise<{ failed: string[]; reason: unknown }> {
+  const failed: string[] = []
+  for (let i = 0; i < rows.length; i += BULK_GROUP) {
+    try {
+      failed.push(...await send(rows.slice(i, i + BULK_GROUP)))
+    } catch (reason) {
+      const rest = rows.slice(i).map((r) => r.id)
+      if (failed.length + rest.length === rows.length) throw reason
+      return { failed: [...failed, ...rest], reason }
+    }
+  }
+  return { failed, reason: null }
+}
+
 export function namesList(names: string[]): string {
   return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
 }

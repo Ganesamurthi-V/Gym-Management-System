@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Lock, Check, X, Edit2, User, Phone, MapPin, Calendar, CreditCard, Plus } from 'lucide-react'
-import { calcEndDate, formatDate, formatCurrency, isValidPhone } from '@/lib/utils'
+import { calcEndDate, formatDate, formatCurrency, isValidPhone, parseRupees, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
 import type { Plan, PaymentMode } from '@/types'
 import { formatMemberId } from '@/types'
 import { format } from 'date-fns'
@@ -239,6 +239,9 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   function handlePreview(e: React.FormEvent) {
     e.preventDefault()
     if (!form.amount) { setError('Membership Fee is required'); return }
+    const wrong = [['Admission Fee', form.admission_fee], ['Membership Fee', form.amount], ['Pending Amount', form.pending_amount]]
+      .find(([, typed]) => typed && parseRupees(typed) === null)
+    if (wrong) { setError(`${wrong[0]}: ${WHOLE_RUPEES_MESSAGE}`); return }
     setError('')
 
     // If UPI is selected, show the UPI payment modal instead of going to preview

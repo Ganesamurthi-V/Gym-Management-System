@@ -10,7 +10,7 @@ import { todayIST } from "@/lib/utils";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
 import { findExisting } from "@/lib/import/pipeline";
-import { personKey } from "@/lib/import/existing";
+import { personKey, repeatedRows } from "@/lib/import/existing";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
@@ -18,7 +18,7 @@ import { api } from "@/lib/api/client";
 import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from "@/lib/api/idempotency-client";
 
 type Step = "edit" | "preview" | "done";
-interface DoneResult { success: number; skipped: number; planSkipped: number; alreadyIn: number }
+interface DoneResult { success: number; skipped: number; planSkipped: number; alreadyIn: number; repeated: number }
 
 const EDIT_FIELDS: (keyof ImportedRow)[] = [
   "member_number", "name", "phone", "plan", "category", "start_date",
@@ -61,7 +61,7 @@ export default function ImportEditPage() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
-  const [doneResult, setDoneResult] = useState<DoneResult>({ success: 0, skipped: 0, planSkipped: 0, alreadyIn: 0 });
+  const [doneResult, setDoneResult] = useState<DoneResult>({ success: 0, skipped: 0, planSkipped: 0, alreadyIn: 0, repeated: 0 });
   const [activeAreaIdx, setActiveAreaIdx] = useState<number | null>(null);
   const [areaSuggestions] = useState<Record<number, Array<{ id: string; name: string; district: string }>>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -263,8 +263,10 @@ export default function ImportEditPage() {
   }
 
   const isExisting = (r: ImportedRow) => r._status !== "error" && r._status !== "duplicate" && existing.has(personKey(r) ?? "");
-  const isLeftOut = (r: ImportedRow) => isExisting(r) && !r.add_anyway;
-  const leftOutCount = rows.filter(isLeftOut).length;
+  const repeatedIdx = repeatedRows(rows, r => r._status !== "error" && r._status !== "duplicate");
+  const isLeftOut = (r: ImportedRow, i: number) => (isExisting(r) || repeatedIdx.has(i)) && !r.add_anyway;
+  const leftOutCount = rows.filter(r => isExisting(r) && !r.add_anyway).length;
+  const repeatedCount = rows.filter(isLeftOut).length - leftOutCount;
 
   const skippedRows = rows.filter(r => r._status === "error" || r._status === "duplicate");
   // Valid rows past the plan cap are hidden and never sent, so the preview shows exactly what will
@@ -273,12 +275,12 @@ export default function ImportEditPage() {
   if (importCap !== null) {
     let seen = 0;
     rows.forEach((r, i) => {
-      if (r._status === "error" || r._status === "duplicate" || isLeftOut(r)) return;
+      if (r._status === "error" || r._status === "duplicate" || isLeftOut(r, i)) return;
       if (seen >= importCap) overCapIdx.add(i);
       seen++;
     });
   }
-  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r) && r._status !== "error" && r._status !== "duplicate");
+  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r, i) && r._status !== "error" && r._status !== "duplicate");
   const noStartCount = importRows.filter(r => r._start_defaulted).length;
   const expiredCount = importRows.filter(r => membershipOf(r)?.status === "expired").length;
   const editedCount = rows.reduce((count, row) => count + (isRowChanged(row) ? 1 : 0), 0);
@@ -290,7 +292,7 @@ export default function ImportEditPage() {
     if (anyOriginallySkipped) {
       const orig = originalRows.find(o => o._rowId === r._rowId);
       const originallySkipped = orig && (orig._status === "error" || orig._status === "duplicate");
-      if (!originallySkipped && !isExisting(r)) return false;
+      if (!originallySkipped && !isExisting(r) && !repeatedIdx.has(r._idx)) return false;
     }
     
     return r.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -298,7 +300,7 @@ export default function ImportEditPage() {
            r.member_number.includes(search);
   });
 
-  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i) && !isLeftOut(r)).length;
+  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i) && !isLeftOut(r, i)).length;
   const missingIdCount = importRows.filter(r => !r.member_number || !parseInt(r.member_number)).length;
 
   function goBackToReview() {
@@ -343,7 +345,7 @@ export default function ImportEditPage() {
       const result = await readImportResponse<{
         success?: boolean;
         error?: { code?: string; message?: string };
-        data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number };
+        data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number; repeated_in_file?: number };
       }>(res);
       if (!res.ok || !result.success) {
         // We know nothing was saved, so the next try is a new one. Members saved without
@@ -391,7 +393,7 @@ export default function ImportEditPage() {
       // router.refresh() discards the whole client cache, not just this route.
       router.refresh();
 
-      setDoneResult({ success: imported, skipped, planSkipped, alreadyIn: leftOutCount + (result.data?.already_in_gym ?? 0) });
+      setDoneResult({ success: imported, skipped, planSkipped, alreadyIn: leftOutCount + (result.data?.already_in_gym ?? 0), repeated: repeatedCount + (result.data?.repeated_in_file ?? 0) });
       setStep("done");
     } catch (err: any) {
       // No answer at all: the server may still have imported, so a blind retry could double up.
@@ -419,6 +421,9 @@ export default function ImportEditPage() {
             )}
             {doneResult.alreadyIn > 0 && (
               <><br /><span className="text-slate-600 font-bold text-xs mt-1 inline-block">{doneResult.alreadyIn} already in your gym, not added again</span></>
+            )}
+            {doneResult.repeated > 0 && (
+              <><br /><span className="text-slate-600 font-bold text-xs mt-1 inline-block">{doneResult.repeated} repeated in the file, added only once</span></>
             )}
           </p>
           {doneResult.planSkipped > 0 && (
@@ -499,6 +504,15 @@ export default function ImportEditPage() {
           <Users className="w-4 h-4 text-brand-600 flex-shrink-0 mt-0.5" />
           <p className="text-sm font-semibold text-brand-700">
             {leftOutCount} {leftOutCount === 1 ? "person is" : "people are"} already in your gym (same name and phone), so they will not be added again. If someone is really a different person, tap Add anyway on their row.
+          </p>
+        </div>
+      )}
+
+      {repeatedCount > 0 && (
+        <div className="flex items-start gap-3 bg-brand-50 border border-brand-200 rounded-xl px-4 py-3">
+          <Users className="w-4 h-4 text-brand-600 flex-shrink-0 mt-0.5" />
+          <p className="text-sm font-semibold text-brand-700">
+            {repeatedCount} {repeatedCount === 1 ? "row repeats" : "rows repeat"} someone who is already in this file (same name and phone). Each person is added once, with their latest start date. If someone is really a different person, tap Add anyway on their row.
           </p>
         </div>
       )}
@@ -607,8 +621,9 @@ export default function ImportEditPage() {
               {filtered.map(row => {
                 const idx = row._idx;
                 const isSkipped = row._status === "error" || row._status === "duplicate";
-                const known = isExisting(row);
-                const leftOut = isLeftOut(row);
+                const inGym = isExisting(row);
+                const known = inGym || repeatedIdx.has(idx);
+                const leftOut = isLeftOut(row, idx);
                 const changed = isRowChanged(row);
                 const suggestions = areaSuggestions[idx] ?? [];
 
@@ -663,7 +678,7 @@ export default function ImportEditPage() {
                         className={`w-36 ${cls}`} />
                       {known && (
                         <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold">
-                          <span className="text-slate-600">{leftOut ? "Already in your gym" : "Will be added again"}</span>
+                          <span className="text-slate-600">{!leftOut ? "Will be added again" : inGym ? "Already in your gym" : "Repeated in this file"}</span>
                           <button type="button" className="py-1 text-brand-600 underline"
                             onClick={() => setRows(prev => prev.map((r, i) => i === idx ? { ...r, add_anyway: leftOut } : r))}>
                             {leftOut ? "Add anyway" : "Leave out"}

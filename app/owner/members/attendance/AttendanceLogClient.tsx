@@ -4,7 +4,8 @@ import { useState, useMemo, useEffect } from 'react'
 import { sanitizeRow } from '@/lib/export/sanitizeCell'
 import Link from 'next/link'
 import { ArrowLeft, Search, Sun, Moon, Calendar, Clock, Download } from 'lucide-react'
-import { formatDate, formatIST } from '@/lib/utils'
+import { formatDate, formatIST, todayIST } from '@/lib/utils'
+import { addDaysIso } from '@/lib/progress/plan'
 import { formatMemberId } from '@/types'
 import { fetchAttendanceLogsAction } from './actions'
 import { toast } from 'react-hot-toast'
@@ -87,17 +88,13 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
       let startDate: string | null = null
       let endDate: string | null = null // Current day is max usually
 
-      const today = new Date()
+      // Indian days: the UTC date is still yesterday until 5:30 AM.
       if (dateRange === 'today') {
-        startDate = today.toISOString().split('T')[0]
+        startDate = todayIST()
       } else if (dateRange === '7days') {
-        const d = new Date(today)
-        d.setDate(d.getDate() - 7)
-        startDate = d.toISOString().split('T')[0]
+        startDate = addDaysIso(todayIST(), -7)
       } else if (dateRange === '30days') {
-        const d = new Date(today)
-        d.setDate(d.getDate() - 30)
-        startDate = d.toISOString().split('T')[0]
+        startDate = addDaysIso(todayIST(), -30)
       } else if (dateRange === 'custom') {
         if (!customStart && !customEnd) {
           setLoading(false)

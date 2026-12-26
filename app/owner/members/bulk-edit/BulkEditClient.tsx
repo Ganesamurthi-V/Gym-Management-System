@@ -6,11 +6,12 @@ import Link from 'next/link'
 import { ArrowLeft, Check, AlertTriangle, Edit2, Search, Trash2, MapPin } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { formatMemberId } from '@/types'
+import { parseRupees, todayIST, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import {
-  bulkDraft, failedIdsFrom, MEMBERS_SCOPE, namesList, patchMembers, removeMembers,
+  bulkDraft, failedIdsFrom, inGroups, MEMBERS_SCOPE, namesList, patchMembers, removeMembers,
   type MembersData,
 } from '@/lib/optimistic/members'
 
@@ -136,12 +137,24 @@ export function EditMembersClient({ members }: Props) {
       apply: (d) => removeMembers(d, ids),
       commit: async () => {
         try {
-          await api.delete('/api/members/bulk', { ids })
+          return await inGroups(ids.map(id => ({ id })), async (group) => {
+            await api.delete('/api/members/bulk', { ids: group.map(m => m.id) })
+            return []
+          })
         } finally {
           bulkDraft.saving = false
         }
       },
-      onSuccess: () => toast.success(`${ids.length} member${ids.length !== 1 ? 's' : ''} deleted`),
+      confirm: ({ failed }) => (d) => removeMembers(d, ids.filter(id => !failed.includes(id))),
+      onSuccess: ({ failed, reason }) => {
+        if (failed.length === 0) {
+          toast.success(`${ids.length} member${ids.length !== 1 ? 's' : ''} deleted`)
+          return
+        }
+        const message = `Deleted ${ids.length - failed.length} of ${ids.length}. ${optimisticErrorMessage(reason)} The other ${failed.length} are still selected in Edit Members.`
+        Object.assign(bulkDraft, { selected: failed, edits: typed, error: message })
+        toast.error(message, { duration: 8000 })
+      },
       onRollback: (err) => {
         const message = `Not deleted: ${who}. ${optimisticErrorMessage(err)}`
         Object.assign(bulkDraft, { selected: ids, edits: typed, error: message })
@@ -197,6 +210,8 @@ export function EditMembersClient({ members }: Props) {
 
   function handlePreview() {
     if (changes.length === 0) { setError('No changes made.'); return }
+    const wrong = changes.filter(({ edited }) => edited.pending_amount && parseRupees(edited.pending_amount) === null)
+    if (wrong.length > 0) { setError(`Pending due of ${namesList(wrong.map(c => c.original.name))}: ${WHOLE_RUPEES_MESSAGE}`); return }
     setError('')
     setConfirmed(false)
     setStep('preview')
@@ -237,24 +252,26 @@ export function EditMembersClient({ members }: Props) {
       key: 'bulk',
       apply: (d) => patchMembers(d, fieldsById),
       /** Resolves to the ids that did not save (the server answers 207 for a partial failure). */
-      commit: async (): Promise<string[]> => {
+      commit: async () => {
         try {
-          const res = await api.patch<{ success: boolean; error?: { code: string; message: string } }>('/api/members/bulk', { updates })
-          if (res.success) return []
-          const failed = failedIdsFrom(res.error?.message ?? '', ids)
-          if (failed.length === 0) throw new GymFlowAPIError(207, 'UNKNOWN', res.error?.message ?? '')
-          return failed
+          return await inGroups(updates, async (group) => {
+            const res = await api.patch<{ success: boolean; error?: { code: string; message: string } }>('/api/members/bulk', { updates: group })
+            if (res.success) return []
+            const failed = failedIdsFrom(res.error?.message ?? '', group.map(u => u.id))
+            if (failed.length === 0) throw new GymFlowAPIError(207, 'UNKNOWN', res.error?.message ?? '')
+            return failed
+          })
         } finally {
           bulkDraft.saving = false
         }
       },
-      confirm: (failed) => (d) => patchMembers(d, Object.fromEntries(
+      confirm: ({ failed }) => (d) => patchMembers(d, Object.fromEntries(
         Object.entries(fieldsById).filter(([id]) => !failed.includes(id)),
       )),
-      onSuccess: (failed) => {
+      onSuccess: ({ failed, reason }) => {
         // Stop the due-reminder cycle for members who were just cleared to zero.
         // Fire-and-forget.
-        const dueDate = new Date().toISOString().slice(0, 10)
+        const dueDate = todayIST()
         for (const memberId of duesCleared.filter(id => !failed.includes(id))) {
           fetch('/api/whatsapp/automation/due-cleared', {
             method: 'POST',
@@ -266,7 +283,7 @@ export function EditMembersClient({ members }: Props) {
           toast.success(`${ids.length} member${ids.length !== 1 ? 's' : ''} updated`)
           return
         }
-        const message = `Saved ${ids.length - failed.length} of ${ids.length}. Not saved: ${namesList(failed.map(nameOf))}. Check their details (a Member ID may already be in use).`
+        const message = `Saved ${ids.length - failed.length} of ${ids.length}. Not saved: ${namesList(failed.map(nameOf))}. ${reason ? optimisticErrorMessage(reason) : 'Check their details (a Member ID may already be in use).'}`
         Object.assign(bulkDraft, {
           edits: Object.fromEntries(failed.map(id => [id, typed[id]])),
           error: message,

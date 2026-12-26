@@ -33,6 +33,11 @@ interface ExerciseInstance {
 interface Props {
   program: WorkoutProgram
   lastWeights: LastWeights
+  memberId: string
+  /** Asks before a workout in progress is replaced; false = keep that one. */
+  mayStart: () => boolean
+  /** The live session was closed: a workout in progress may have been stored. */
+  onLeave: () => void
   /** A session for this program is already logged today (India day). */
   doneToday: boolean
 }
@@ -49,7 +54,7 @@ function parseSchedule(raw: Json): Record<string, ExerciseInstance[]> {
   return out
 }
 
-export default function WorkoutDetail({ program, lastWeights, doneToday }: Props) {
+export default function WorkoutDetail({ program, lastWeights, memberId, mayStart, onLeave, doneToday }: Props) {
   // The Indian weekday, worked out per visit: a module constant went stale on a warm server.
   const [TODAY_KEY] = useState(() => formatIST(new Date(), 'EEE'))
   const [activeDay, setActiveDay] = useState<string>(TODAY_KEY)
@@ -179,7 +184,7 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
             <button
               type="button"
               // Only today's plan counts as "already done"; other days are a deliberate choice.
-              onClick={() => ((doneToday || selfIds[TODAY_KEY]) && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true))}
+              onClick={() => { if (mayStart()) ((doneToday || selfIds[TODAY_KEY]) && activeDay === TODAY_KEY ? setConfirmRepeat(true) : setSessionStarted(true)) }}
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 text-sm font-bold text-white shadow-lg shadow-brand-500/30 transition-transform active:scale-[0.97] hover:bg-brand-600"
             >
               <Play className="h-5 w-5" fill="currentColor" />
@@ -299,6 +304,7 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
           <WorkoutSession
             programName={program.name}
             lastWeights={lastWeights}
+            memberId={memberId}
             dayLabel={activeDay}
             exercises={exercises.map(ex => ({
               id: ex.id,
@@ -308,8 +314,8 @@ export default function WorkoutDetail({ program, lastWeights, doneToday }: Props
               notes: ex.notes,
               sets: getExerciseSets(ex),
             }))}
-            onFinish={() => setSessionStarted(false)}
-            onBack={() => setSessionStarted(false)}
+            onFinish={() => { setSessionStarted(false); onLeave() }}
+            onBack={() => { setSessionStarted(false); onLeave() }}
           />
         </FocusOverlay>
       )}

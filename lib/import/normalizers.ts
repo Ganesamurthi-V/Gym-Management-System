@@ -188,3 +188,12 @@ export function normalizePhoneForImport(raw: unknown): { phone: string; valid: b
   if (core.length === 10) return { phone: `91${core}`, valid: true };
   return { phone: INVALID_PHONE, valid: false };
 }
+
+/**
+ * "Rs. 1,500/-" -> 1500. Paise are rounded to whole rupees: dropping the dot with the other
+ * characters read 1500.50 as 150050.
+ */
+export function normalizeAmount(raw: string): number {
+  const found = raw.replace(/[,\s]/g, '').match(/\d+(\.\d+)?/)
+  return found ? Math.round(Number(found[0])) : 0
+}

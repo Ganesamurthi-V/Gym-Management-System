@@ -5,6 +5,7 @@ import { Loader2, Upload } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { focusRing } from './UpiPayPanel'
 import { clearPaymentDraft } from './paymentDraft'
+import { MAX_SEND_BYTES, shrinkProof } from './shrinkProof'
 
 const MAX_BYTES = 10 * 1024 * 1024
 const ALLOWED = ['image/jpeg', 'image/png', 'application/pdf']
@@ -32,6 +33,7 @@ export default function ProofUpload({
     if (!f) { setFile(null); return }
     if (!ALLOWED.includes(f.type)) { setFile(null); setError('Please choose a JPG, PNG or PDF file.'); return }
     if (f.size > MAX_BYTES) { setFile(null); setError('That file is larger than 10 MB. Please choose a smaller one.'); return }
+    if (f.type === 'application/pdf' && f.size > MAX_SEND_BYTES) { setFile(null); setError('That PDF is larger than 4 MB. Please send a screenshot of the payment instead.'); return }
     setFile(f)
   }
 
@@ -41,7 +43,9 @@ export default function ProofUpload({
     setSubmitting(true)
     setError(null)
     try {
-      const message = await onSubmit(file, txn.trim())
+      const small = await shrinkProof(file)
+      if (!small) { setError('That photo is too large to send. Please send a screenshot instead.'); return }
+      const message = await onSubmit(small, txn.trim())
       if (!message) {
         clearPaymentDraft()
         setSent(true)
@@ -65,7 +69,7 @@ export default function ProofUpload({
           onChange={(e) => onFile(e.target.files?.[0] ?? null)}
           className={cn('block min-h-[44px] w-full rounded-2xl border border-surface-border bg-surface-card p-2 text-sm text-slate-600 file:mr-3 file:rounded-full file:border-0 file:bg-brand-500 file:px-3 file:py-2 file:text-sm file:font-bold file:text-white', focusRing)}
         />
-        <p className="mt-1 text-xs text-slate-500">JPG, PNG or PDF, up to 10 MB.</p>
+        <p className="mt-1 text-xs text-slate-500">JPG or PNG up to 10 MB, or PDF up to 4 MB.</p>
       </div>
       <div>
         <label htmlFor="proof-txn" className="mb-1 block text-sm font-semibold text-slate-700">

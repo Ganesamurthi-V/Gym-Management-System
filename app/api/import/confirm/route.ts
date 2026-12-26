@@ -18,7 +18,7 @@ import { applyGymPlans, gymPlansFromOnboarding } from '@/lib/import/gymPlans'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 import { syncMemberToDevices } from '@/lib/devices/commands'
 import { claimIdempotencyKey } from '@/lib/api/idempotency'
-import { personKey } from '@/lib/import/existing'
+import { personKey, repeatedRows } from '@/lib/import/existing'
 import { loadMemberKeys } from '@/lib/import/existing-members'
 
 const GENERIC_DB_MESSAGE = 'The import could not be saved. Please try again.'
@@ -143,10 +143,13 @@ export async function POST(req: NextRequest) {
     const sent = allRows.length
     allRows = allRows.filter(r => r.add_anyway || !memberKeySet.has(personKey(r) ?? ''))
     const alreadyInGym = sent - allRows.length
+    // The same for someone written twice in the file. Rows added on purpose are no reason to drop another.
+    const repeated = repeatedRows(allRows, r => !r.add_anyway)
+    allRows = allRows.filter((_, i) => !repeated.has(i))
     if (allRows.length === 0) {
       return NextResponse.json({
         success: true,
-        data: { imported_count: 0, member_ids: [], memberships_created: 0, imported: 0, skipped: 0, already_in_gym: alreadyInGym },
+        data: { imported_count: 0, member_ids: [], memberships_created: 0, imported: 0, skipped: 0, already_in_gym: alreadyInGym, repeated_in_file: 0 },
       })
     }
 
@@ -311,6 +314,7 @@ export async function POST(req: NextRequest) {
         imported: memberIds.length,
         skipped,
         already_in_gym: alreadyInGym,
+        repeated_in_file: repeated.size,
       },
       meta: { duration_ms: Date.now() - startTime },
     })

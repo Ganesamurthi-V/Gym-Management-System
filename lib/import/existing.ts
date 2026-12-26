@@ -39,3 +39,22 @@ export function memberKeys(member: ImportPerson): string[] {
     ...(member.member_number ? [idKey(member, `GF${member.member_number}`)] : []),
   ]
 }
+
+/**
+ * Rows whose person is also on another row of the same file. One row per person is kept: the one with the
+ * latest start date, because a file that repeats someone is usually a list of their renewals.
+ */
+export function repeatedRows<R extends ImportPerson & { start_date?: string }>(rows: R[], counts: (row: R) => boolean = () => true): Set<number> {
+  const kept = new Map<string, number>()
+  const repeated = new Set<number>()
+  rows.forEach((row, i) => {
+    const key = counts(row) ? personKey(row) : null
+    if (!key) return
+    const other = kept.get(key)
+    if (other === undefined) { kept.set(key, i); return }
+    const newer = (row.start_date ?? '') > (rows[other].start_date ?? '')
+    repeated.add(newer ? other : i)
+    if (newer) kept.set(key, i)
+  })
+  return repeated
+}

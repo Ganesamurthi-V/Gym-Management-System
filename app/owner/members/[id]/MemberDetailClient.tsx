@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import { ArrowLeft, MessageCircle, Plus, Trash2, Check, Calendar, CreditCard, Edit2, Sun, Moon } from 'lucide-react'
-import { formatDate, formatIST, formatCurrency, calcEndDate, cn, isValidPhone, todayIST, getMemberStatus, getDaysRemaining } from '@/lib/utils'
+import { formatDate, formatIST, formatCurrency, calcEndDate, cn, isValidPhone, todayIST, getMemberStatus, getDaysRemaining, parseRupees, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
 import { renewalStartDate } from '@/lib/renewal/dates'
 import type { Member, Membership, Attendance, Plan, PaymentMode } from '@/types'
 import { formatMemberId } from '@/types'
@@ -98,8 +98,8 @@ export function MemberDetailClient({ member: serverMember, memberships: serverMe
     e.preventDefault()
     if (busy) return
     const form = renewForm
-    const amount = parseInt(form.amount, 10)
-    if (!Number.isInteger(amount) || amount < 0) { setError('Enter a valid amount'); return }
+    const amount = parseRupees(form.amount)
+    if (amount === null) { setError(WHOLE_RUPEES_MESSAGE); return }
     setError('')
 
     const memberId = member.id

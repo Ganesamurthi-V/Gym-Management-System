@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { memberKeys, personKey, type ImportPerson } from '@/lib/import/existing'
+import { memberKeys, personKey, repeatedRows, type ImportPerson } from '@/lib/import/existing'
 import { importConfirmSchema } from '@/lib/import/schema'
 
 const same = (row: ImportPerson, member: ImportPerson) => memberKeys(member).includes(personKey(row) ?? '')
@@ -35,5 +35,20 @@ describe('import: is this person already in the gym', () => {
     const parse = (add_anyway: unknown) => importConfirmSchema.parse({ rows: [{ name: 'A', start_date: '2026-03-01', add_anyway }] }).rows[0].add_anyway
     expect(parse(true)).toBe(true)
     expect(parse('yes')).toBeUndefined()
+  })
+})
+
+describe('repeatedRows', () => {
+  const row = (name: string, phone: string, start_date = '2026-12-01') => ({ name, phone, start_date })
+  it('keeps one row per person, the one with the latest start date', () => {
+    expect([...repeatedRows([row('Asha', '9876543210'), row('Bala', '9876543211'), row('ASHA ', '+91 9876543210', '2026-12-05')])]).toEqual([0])
+    expect([...repeatedRows([row('Asha', '9876543210', '2026-12-05'), row('Asha', '9876543210'), row('Asha', '9876543210')])]).toEqual([1, 2])
+  })
+  it('keeps the first of two equal rows, and relatives on one phone', () => {
+    expect([...repeatedRows([row('Asha', '9876543210'), row('Asha', '9876543210'), row('Ravi', '9876543210')])]).toEqual([1])
+  })
+  it('does not compare rows that are not counted or have no phone and ID', () => {
+    const rows = [{ ...row('Asha', '9876543210'), add_anyway: true }, { ...row('Asha', '9876543210'), add_anyway: false }, row('Mani', ''), row('Mani', '')]
+    expect(repeatedRows(rows, (r) => !('add_anyway' in r && r.add_anyway)).size).toBe(0)
   })
 })

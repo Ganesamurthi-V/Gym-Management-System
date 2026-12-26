@@ -353,6 +353,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   }
 
   async function handlePeriodChange(p: Period) {
+    const previous = period
     setPeriod(p)
     if (p === 'all' && !fullPayments) {
       setIsLoadingAllTime(true)
@@ -361,6 +362,10 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
         setFullPayments(data.payments as any)
         setFullSales(data.productSales as any)
         setFullDuePayments(data.duePayments as any)
+      } catch {
+        // Back to the period whose figures are on screen: these are not the all-time ones.
+        setPeriod(previous)
+        toast.error('Could not load all payments. Check your internet and try again.')
       } finally {
         setIsLoadingAllTime(false)
       }
@@ -383,6 +388,9 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
         rawPayments = data.payments as any
         rawSales = data.productSales as any
         rawDues = data.duePayments as any
+      } catch {
+        toast.error('Could not load all payments, so nothing was exported. Check your internet and try again.')
+        return
       } finally {
         setIsLoadingAllTime(false)
       }

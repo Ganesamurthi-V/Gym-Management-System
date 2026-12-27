@@ -86,13 +86,10 @@ export default function ProofUpload({
 
       <p aria-live="polite" className={cn('text-[15px] font-medium text-red-600', !error && 'hidden')}>{error}</p>
 
-      {/* Sticky so it stays reachable on a long page. Checkout pages have no bottom menu to clear. */}
-      <div className="sticky bottom-[calc(var(--pwa-safe-bottom,0px)+1rem)] z-10">
-        <button type="submit" disabled={!file || submitting || disabled} className="pill-btn">
-          {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
-          {submitting ? 'Submitting…' : 'Submit for confirmation'}
-        </button>
-      </div>
+      <button type="submit" disabled={!file || submitting || disabled} className="pill-btn">
+        {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
+        {submitting ? 'Submitting…' : 'Submit for confirmation'}
+      </button>
     </form>
   )
 }

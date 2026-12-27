@@ -66,10 +66,13 @@ export default $config({
       openNextVersion: '4.2.2',
       // A deploy built on Windows drops Turbopack's hashed external-package symlinks from the Lambda zip, so
       // firebase-admin and @aws-sdk/client-s3 fail to load (push dispatch answered 500). CI builds on Linux and
-      // keeps the default command. Keep the version in step with openNextVersion above.
+      // keeps them; on a push it builds while the checks still run, and the upload waits for them.
+      // Keep the versions in step with openNextVersion above.
       ...(process.platform === 'win32'
         ? { buildCommand: 'npx --yes @opennextjs/aws@4.2.2 build && node ../infra/deref-bundle-symlinks.mjs' }
-        : {}),
+        : process.env.WAIT_FOR_CHECK === 'true'
+          ? { buildCommand: 'npx --yes @opennextjs/aws@4.2.2 build && node ../infra/wait-for-check.mjs' }
+          : {}),
       // DNS stays outside AWS: CNAME admin -> the CloudFront domain after the first deploy.
       domain: { name: 'admin.thegymflow.in', cert, dns: false },
       environment,

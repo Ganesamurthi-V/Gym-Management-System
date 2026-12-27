@@ -191,6 +191,9 @@ export default withSentryConfig(withSerwist(nextConfig), {
   // Upload a larger set of source maps for prettier stack traces (increases build time)
   widenClientFileUpload: true,
 
+  // Without a token nothing is uploaded, so generating source maps only slows the build down.
+  sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN },
+
   webpack: {
     // Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet
     // work with App Router route handlers.)

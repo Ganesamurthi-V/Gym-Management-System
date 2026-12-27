@@ -68,24 +68,26 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
+      # No npm cache: measured, `npm ci` takes as long with it (~30 s) and restoring it adds 5-25 s.
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
 
   # Pushes to main deploy the app when `changes` says it is affected. Manual runs (Actions -> aws-deploy
-  # -> Run workflow, on main) pick the target. Both deploy jobs wait for the checks: they run only when
-  # check passed or was skipped (manual runs skip it), never when it failed.
+  # -> Run workflow, on main) pick the target. Both deploy jobs start alongside `check` to save its ~2 min,
+  # and WAIT_FOR_CHECK makes them build but upload nothing until it passes (infra/wait-for-check.mjs).
+  # Manual runs skip `check`, so they do not wait.
   deploy:
-    needs: [check, changes]
+    needs: changes
     if: >-
-      ${{ !cancelled() && needs.check.result != 'failure' && needs.changes.result != 'failure' && github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && needs.changes.result != 'failure' && github.ref == 'refs/heads/main' &&
           ((github.event_name == 'push' && needs.changes.outputs.app == 'true') ||
            (github.event_name == 'workflow_dispatch' && inputs.target == 'app')) }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
+      actions: read # wait-for-check.mjs reads the check job's result
     # Public values are inlined into the browser bundle at build time, so they come from
     # repository variables here (SST secrets are for server-only values).
     env:
@@ -112,10 +114,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            infra/package-lock.json
       - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
@@ -145,19 +143,22 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=5120
           # Manual runs skip `check`, so only pushes may skip the build's type check.
           SKIP_BUILD_TYPECHECK: ${{ github.event_name == 'push' }}
+          WAIT_FOR_CHECK: ${{ github.event_name == 'push' }}
+          GH_TOKEN: ${{ github.token }}
 
   # Separate SST app (infra/sst.admin.config.ts) for the admin panel. Secrets live in that app's own
   # SST stage; only public values and the ACM certificate ARN come from repository variables.
   deploy-admin:
-    needs: [check, changes]
+    needs: changes
     if: >-
-      ${{ !cancelled() && needs.check.result != 'failure' && needs.changes.result != 'failure' && github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && needs.changes.result != 'failure' && github.ref == 'refs/heads/main' &&
           ((github.event_name == 'push' && needs.changes.outputs.admin == 'true') ||
            (github.event_name == 'workflow_dispatch' && inputs.target == 'admin')) }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
+      actions: read # wait-for-check.mjs reads the check job's result
     env:
       ADMIN_CERT_ARN: ${{ vars.ADMIN_CERT_ARN }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
@@ -190,3 +191,6 @@ jobs:
         working-directory: gymflow-admin
       - run: npx sst deploy --stage production --config sst.admin.config.ts
         working-directory: infra
+        env:
+          WAIT_FOR_CHECK: ${{ github.event_name == 'push' }}
+          GH_TOKEN: ${{ github.token }}

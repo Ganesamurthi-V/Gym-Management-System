@@ -29,8 +29,8 @@ export function OrderSummary({ title = 'Order summary', className = 'tile', chil
 
 /**
  * The checkout's pay bar, fixed to the bottom of the screen like a store checkout. Portalled to
- * <body>: the member page wrapper keeps a transform from its enter animation, which would pin a
- * `fixed` child to the wrapper instead of the screen. The bottom nav is hidden on checkout pages
+ * <body>: the step and card wrappers around it move with a transform while they enter, which would pin
+ * a `fixed` child to the wrapper instead of the screen. The bottom nav is hidden on checkout pages
  * (BottomNav), so the bar owns the bottom edge and the safe area.
  *
  * Fits every screen: on a tablet or desktop it is as wide as the app column (42rem, centred), not
@@ -63,7 +63,7 @@ export function CheckoutBar({ total, children }: { total: number; children: Reac
   return createPortal(
     <div
       ref={barRef}
-      className="fixed inset-x-0 bottom-0 z-[var(--z-sticky)] mx-auto w-full max-w-[42rem] rounded-t-[28px] border-t border-surface-border bg-surface-card shadow-[0_-8px_24px_-12px_rgba(23,24,26,0.18)] sm:border-x"
+      className="member-motion fixed inset-x-0 bottom-0 z-[var(--z-sticky)] mx-auto w-full max-w-[42rem] rounded-t-[28px] border-t border-surface-border bg-surface-card shadow-[0_-8px_24px_-12px_rgba(23,24,26,0.18)] sm:border-x"
     >
       <div className="page-container pb-[calc(var(--pwa-safe-bottom,0px)+1rem)] pt-4 [@media(max-height:500px)]:grid [@media(max-height:500px)]:grid-cols-[auto_minmax(0,1fr)] [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-x-4 [@media(max-height:500px)]:pb-[calc(var(--pwa-safe-bottom,0px)+0.5rem)] [@media(max-height:500px)]:pt-2.5">
         <div className="mb-3 flex items-baseline justify-between gap-3 [@media(max-height:500px)]:mb-0 [@media(max-height:500px)]:flex-col [@media(max-height:500px)]:gap-0">

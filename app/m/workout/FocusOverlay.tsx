@@ -20,7 +20,7 @@ export default function FocusOverlay({ children }: Readonly<{ children: React.Re
 
   if (!mounted) return null
   return createPortal(
-    <div className="fixed inset-0 z-[var(--z-overlay)] overflow-y-auto bg-hero text-white">
+    <div className="member-motion animate-soft-fade fixed inset-0 z-[var(--z-overlay)] overflow-y-auto bg-hero text-white">
       {/* The finished-workout summary has its own header and page colour, so it spans the window like a page. */}
       <div className="mx-auto flex min-h-full max-w-lg flex-col md:max-w-4xl [&:has([data-workout-done])]:max-w-none pt-[env(safe-area-inset-top,0px)]">
         {children}

@@ -207,7 +207,7 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
           </div>
           <p id="due-amount-hint" className="mt-1.5 text-sm leading-[19px] text-slate-500">Lower it to pay part of your dues.</p>
           {amountError && (
-            <p id="due-amount-error" className="mt-1 text-[15px] font-medium text-red-600">{amountError}</p>
+            <p id="due-amount-error" className="animate-soft-fade mt-1 text-[15px] font-medium text-red-600">{amountError}</p>
           )}
         </section>
 

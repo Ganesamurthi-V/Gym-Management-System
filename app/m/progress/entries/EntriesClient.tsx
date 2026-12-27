@@ -52,7 +52,7 @@ export function EntriesClient({ logs, profile }: { logs: BodyLog[]; profile: Bod
       </MemberHero>
       <MemberBody overlap>
         <div className="tile-float px-[18px] py-1">
-          {error && <p role="alert" className="pt-3 text-[15px] font-semibold text-red-600">{error}</p>}
+          {error && <p role="alert" className="animate-soft-fade pt-3 text-[15px] font-semibold text-red-600">{error}</p>}
           <ul className="divide-y divide-surface-border">
             {logs.map((l, i) => {
               const extra = measurementText(l)

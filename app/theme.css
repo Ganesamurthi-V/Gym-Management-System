@@ -550,6 +550,14 @@
 :root { --c-hero: 23 24 26; }
 
 html:has([data-member-app]) {
+  /* Achievement medals (app/m/rewards/AchievementBadge.tsx) */
+  --badge-plate: #1E2023;
+  --badge-edge: #17181A;
+  --badge-locked: #EEF0F2;
+  --badge-locked-face: #FAFBFB;
+  --badge-locked-rim: #D3D7DC;
+  --badge-locked-ink: #A3A9B1;
+
   /* The 66px floating menu plus the 16px under it. */
   --bottom-nav-height: 5.125rem;
 
@@ -589,6 +597,14 @@ html:has([data-member-app]) {
 }
 
 html.dark:has([data-member-app]) {
+  /* Achievement medals (app/m/rewards/AchievementBadge.tsx) */
+  --badge-plate: #141517;
+  --badge-edge: #6B7179;
+  --badge-locked: #303236;
+  --badge-locked-face: #383B40;
+  --badge-locked-rim: #4A4D53;
+  --badge-locked-ink: #7B8089;
+
   /* Page, header panel, card: each one step lighter, so cards still float over the panel. */
   --c-surface-secondary: 16 17 19;
   --c-hero: 26 27 30;

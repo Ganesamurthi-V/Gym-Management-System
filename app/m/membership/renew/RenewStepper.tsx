@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { easeSoft, stepMotion } from '@/lib/motion'
 import { cn, formatCurrency } from '@/lib/utils'
 import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
 import type { RenewalCategory, RenewalPlanOption } from '@/types/renewal'
@@ -51,6 +52,7 @@ export default function RenewStepper({
   const steps: Step[] = categories.length > 1 ? ['category', 'plan', 'review'] : ['plan', 'review']
   const initial: Step = plan ? 'review' : category ? 'plan' : steps[0]
   const [step, setStep] = useState<Step>(initial)
+  const reduce = useReducedMotion()
 
   // A plan restored from the saved draft after the first render (back from a UPI app): go to review.
   const [prevPlanKey, setPrevPlanKey] = useState(plan?.key ?? null)
@@ -100,7 +102,7 @@ export default function RenewStepper({
                         className="block h-full rounded-full bg-hero-silver"
                         initial={false}
                         animate={{ width: done || active ? '100%' : '0%' }}
-                        transition={{ duration: 0.3 }}
+                        transition={{ duration: 0.45, ease: easeSoft }}
                       />
                     </span>
                     <span className={cn('text-sm font-semibold leading-[18px]', active || done ? 'text-white' : 'text-hero-muted')}>
@@ -124,7 +126,7 @@ export default function RenewStepper({
               <ChevronLeft aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
             </button>
           )}
-          <div className="min-w-0 flex-1 pt-1">
+          <div key={current} className="min-w-0 flex-1 animate-soft-fade pt-1">
             <HeroTitle>{title}</HeroTitle>
             {hint && <HeroText className="mt-0.5 break-words">{hint}</HeroText>}
           </div>
@@ -133,64 +135,64 @@ export default function RenewStepper({
 
       <MemberBody overlap={overlap} className={overlap ? undefined : 'pt-[18px] [@media(max-height:500px)]:pt-3'}>
         {notice}
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={current}
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -24 }}
-            transition={{ duration: 0.2 }}
-          >
-            {current === 'category' && (
-              <div role="radiogroup" aria-label="Category" className="space-y-3.5">
-                {categories.map((c) => (
-                  <OptionCard
-                    key={c.key}
-                    selected={category === c.key}
-                    onSelect={() => { onCategory(c.key); go('plan') }}
-                    title={c.label}
-                  />
-                ))}
-              </div>
-            )}
+        {/* A plain wrapper takes the page entrance once, so CSS never fights the step motion. */}
+        <div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={current}
+              {...stepMotion(reduce)}
+            >
+              {current === 'category' && (
+                <div role="radiogroup" aria-label="Category" className="space-y-3.5">
+                  {categories.map((c) => (
+                    <OptionCard
+                      key={c.key}
+                      selected={category === c.key}
+                      onSelect={() => { onCategory(c.key); go('plan') }}
+                      title={c.label}
+                    />
+                  ))}
+                </div>
+              )}
 
-            {current === 'plan' && (
-              <div role="radiogroup" aria-label="Plan" className="grid gap-3.5 md:grid-cols-2">
-                {plans.map((p) => (
-                  <OptionCard
-                    key={p.key}
-                    selected={plan?.key === p.key}
-                    onSelect={() => { onPlan(p.key); go('review') }}
-                    title={p.name}
-                    subtitle={durationLabel(p.months)}
-                    price={formatCurrency(p.price)}
-                  />
-                ))}
-              </div>
-            )}
+              {current === 'plan' && (
+                <div role="radiogroup" aria-label="Plan" className="grid gap-3.5 md:grid-cols-2">
+                  {plans.map((p) => (
+                    <OptionCard
+                      key={p.key}
+                      selected={plan?.key === p.key}
+                      onSelect={() => { onPlan(p.key); go('review') }}
+                      title={p.name}
+                      subtitle={durationLabel(p.months)}
+                      price={formatCurrency(p.price)}
+                    />
+                  ))}
+                </div>
+              )}
 
-            {current === 'review' && manualPay}
+              {current === 'review' && manualPay}
 
-            {overlap && plan && (
-              <>
-                <OrderSummary className={notice ? 'tile' : 'tile-float'}>
-                  {categories.length > 1 && <SummaryRow label="Category" value={categoryLabel ?? ''} />}
-                  <SummaryRow label="Plan" value={plan.name} />
-                  <SummaryRow label="Duration" value={durationLabel(plan.months)} />
-                  <SummaryRow label="Gym" value={gymName} />
-                </OrderSummary>
-                <CheckoutBar total={plan.price}>
-                  <RazorpayPayButton
-                    kind="renewal"
-                    planKey={plan.key}
-                    label={`Pay ${formatCurrency(plan.price)}`}
-                    onDone={(_message, receipt) => onPaid(receipt)}
-                  />
-                </CheckoutBar>
-              </>
-            )}
-          </motion.div>
-        </AnimatePresence>
+              {overlap && plan && (
+                <>
+                  <OrderSummary className={notice ? 'tile' : 'tile-float'}>
+                    {categories.length > 1 && <SummaryRow label="Category" value={categoryLabel ?? ''} />}
+                    <SummaryRow label="Plan" value={plan.name} />
+                    <SummaryRow label="Duration" value={durationLabel(plan.months)} />
+                    <SummaryRow label="Gym" value={gymName} />
+                  </OrderSummary>
+                  <CheckoutBar total={plan.price}>
+                    <RazorpayPayButton
+                      kind="renewal"
+                      planKey={plan.key}
+                      label={`Pay ${formatCurrency(plan.price)}`}
+                      onDone={(_message, receipt) => onPaid(receipt)}
+                    />
+                  </CheckoutBar>
+                </>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
         {/* Outside the step, so the content ends where the cards do. */}
         {overlap && plan && <CheckoutBarSpacer />}
       </MemberBody>

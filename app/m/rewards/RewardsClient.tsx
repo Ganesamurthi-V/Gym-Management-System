@@ -7,13 +7,14 @@ import { CountUp, Stagger, StaggerItem } from '@/components/ui/motion'
 import { cn } from '@/lib/utils'
 import { SectionSwitch } from '@/components/member/SectionSwitch'
 import { HeroText, HeroTitle, MemberBody, MemberHero, pageChip } from '@/components/member/MemberHero'
-import { DialNumber, DialRing } from '@/components/member/DialRing'
+import { DialRing } from '@/components/member/DialRing'
 import { LEADERBOARD_BOARD_LABELS } from '@/lib/gamification/constants'
 import { formatBoardValue, rankedRows } from '@/lib/gamification/leaderboardDisplay'
 import type { LeaderboardRow } from '@/lib/gamification/types'
 import type { Achievement, AchievementRarity } from '@/lib/member/achievements/types'
 import { RARITY_ORDER } from '@/lib/member/achievements/types'
 import AchievementCard from './AchievementCard'
+import { LevelBadge } from './LevelBadge'
 import MemberEvents from './MemberEvents'
 
 type TabId = 'all' | 'earned' | 'locked'
@@ -98,7 +99,7 @@ export default function RewardsClient({
             value={levelPct}
             label={`${xpInLevel.toLocaleString('en-IN')} of ${xpForNextLevel.toLocaleString('en-IN')} XP to level ${level + 1}`}
           >
-            <DialNumber className="text-[44px] leading-none xs:text-[56px]">{level}</DialNumber>
+            <LevelBadge level={level} className="w-[65%]" />
           </DialRing>
           <div className="min-w-0">
             <HeroTitle className="text-[30px] leading-9">Level {level}</HeroTitle>

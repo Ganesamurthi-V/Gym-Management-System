@@ -58,7 +58,7 @@ export default function PaymentSuccess({
       </MemberHero>
 
       <MemberBody overlap>
-        <motion.div initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...spring, delay: 0.15 }}>
+        <motion.div data-steady initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...spring, delay: 0.15 }}>
           <OrderSummary title="Receipt" className="tile-float">
             {rows.map((r) => <SummaryRow key={r.label} label={r.label} value={r.value} />)}
             <SummaryRow label="Paid to" value={gymName || 'your gym'} />

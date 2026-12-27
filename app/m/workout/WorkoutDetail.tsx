@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Check, RotateCcw } from 'lucide-react'
 import type { WorkoutProgram } from '@/types/member-db'
 import type { Json } from '@/types/member-db'
@@ -237,83 +238,95 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
           )}
 
           {/* Portalled so the blur covers the top bar and bottom nav too. */}
-          {confirmSelf && createPortal(
-            <div
+          {typeof document !== 'undefined' && createPortal(
+            <AnimatePresence>
+              {confirmSelf && (
+                <motion.div
+                  exit={{ opacity: 0, pointerEvents: 'none' }}
+                  transition={{ duration: 0.2 }}
+                  className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[rgba(10,11,12,0.62)] p-5 backdrop-blur-md"
+                  onClick={() => setConfirmSelf(false)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSelf(false) }}
+                >
+                  <div
+                    role="dialog" aria-modal="true" aria-labelledby="self-log-title"
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-sm rounded-[28px] bg-surface px-5 pb-5 pt-7 text-center shadow-2xl"
+                  >
+                    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emphasis text-emphasis-fg">
+                      <Check aria-hidden="true" className="h-8 w-8" />
+                    </span>
+                    <p id="self-log-title" className="mt-4 text-[22px] font-bold leading-7 text-slate-900">Mark today&apos;s workout as completed?</p>
+                    <p className="mt-2 text-base leading-[23px] text-slate-500">
+                      All sets are saved as done, without weights. Use this when you trained without the app.
+                    </p>
+                    <div className="mt-[22px] grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        autoFocus
+                        onClick={() => setConfirmSelf(false)}
+                        className="pill-btn-outline px-3"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={markDoneByMyself}
+                        className="pill-btn min-h-[52px] px-3 text-base"
+                      >
+                        Mark done
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>,
+            document.body,
+          )}
+        </MemberBody>
+      )}
+
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {confirmRepeat && (
+            <motion.div
+              exit={{ opacity: 0, pointerEvents: 'none' }}
+              transition={{ duration: 0.2 }}
               className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[rgba(10,11,12,0.62)] p-5 backdrop-blur-md"
-              onClick={() => setConfirmSelf(false)}
-              onKeyDown={(e) => { if (e.key === 'Escape') setConfirmSelf(false) }}
+              onClick={() => setConfirmRepeat(false)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setConfirmRepeat(false) }}
             >
               <div
-                role="dialog" aria-modal="true" aria-labelledby="self-log-title"
+                role="dialog" aria-modal="true" aria-labelledby="repeat-title"
                 onClick={(e) => e.stopPropagation()}
                 className="w-full max-w-sm rounded-[28px] bg-surface px-5 pb-5 pt-7 text-center shadow-2xl"
               >
                 <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emphasis text-emphasis-fg">
-                  <Check aria-hidden="true" className="h-8 w-8" />
+                  <RotateCcw aria-hidden="true" className="h-8 w-8" />
                 </span>
-                <p id="self-log-title" className="mt-4 text-[22px] font-bold leading-7 text-slate-900">Mark today&apos;s workout as completed?</p>
-                <p className="mt-2 text-base leading-[23px] text-slate-500">
-                  All sets are saved as done, without weights. Use this when you trained without the app.
-                </p>
+                <p id="repeat-title" className="mt-4 text-[22px] font-bold leading-7 text-slate-900">Already completed today</p>
+                <p className="mt-2 text-base leading-[23px] text-slate-500">You finished today&apos;s workout. Want to do it again?</p>
                 <div className="mt-[22px] grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     autoFocus
-                    onClick={() => setConfirmSelf(false)}
+                    onClick={() => setConfirmRepeat(false)}
                     className="pill-btn-outline px-3"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    onClick={markDoneByMyself}
+                    onClick={() => { setConfirmRepeat(false); startSession() }}
                     className="pill-btn min-h-[52px] px-3 text-base"
                   >
-                    Mark done
+                    Continue
                   </button>
                 </div>
               </div>
-            </div>,
-            document.body,
+            </motion.div>
           )}
-        </MemberBody>
-      )}
-
-      {confirmRepeat && createPortal(
-        <div
-          className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[rgba(10,11,12,0.62)] p-5 backdrop-blur-md"
-          onClick={() => setConfirmRepeat(false)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmRepeat(false) }}
-        >
-          <div
-            role="dialog" aria-modal="true" aria-labelledby="repeat-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-[28px] bg-surface px-5 pb-5 pt-7 text-center shadow-2xl"
-          >
-            <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emphasis text-emphasis-fg">
-              <RotateCcw aria-hidden="true" className="h-8 w-8" />
-            </span>
-            <p id="repeat-title" className="mt-4 text-[22px] font-bold leading-7 text-slate-900">Already completed today</p>
-            <p className="mt-2 text-base leading-[23px] text-slate-500">You finished today&apos;s workout. Want to do it again?</p>
-            <div className="mt-[22px] grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setConfirmRepeat(false)}
-                className="pill-btn-outline px-3"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => { setConfirmRepeat(false); startSession() }}
-                className="pill-btn min-h-[52px] px-3 text-base"
-              >
-                Continue
-              </button>
-            </div>
-          </div>
-        </div>,
+        </AnimatePresence>,
         document.body,
       )}
 

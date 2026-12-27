@@ -81,7 +81,7 @@ function MeasurementsForm({ logs, today, saving, onSave }: FormProps) {
       <div className="mt-2">
         <DateRow date={date} today={today} onChange={setDate} />
       </div>
-      {error && <p role="alert" className="mt-3 text-[15px] font-semibold text-red-600">{error}</p>}
+      {error && <p role="alert" className="animate-soft-fade mt-3 text-[15px] font-semibold text-red-600">{error}</p>}
       <button type="submit" disabled={saving} className="pill-btn mt-5">{saving ? 'Saving…' : 'Save'}</button>
     </form>
   )

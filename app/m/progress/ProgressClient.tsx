@@ -2,10 +2,12 @@
 
 import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { motion } from 'framer-motion'
 import { api } from '@/lib/api/client'
 import { useRefresh } from '@/lib/hooks/useRefresh'
 import { logBody, weightSeries, type LogValues } from '@/lib/progress/overview'
 import { measurementsDue, type MetricKey } from '@/lib/progress/report'
+import { spring } from '@/lib/motion'
 import type { VisitSummary } from '@/lib/progress/visits'
 import { cn } from '@/lib/utils'
 import { NotificationBell } from '@/components/member/NotificationBell'
@@ -118,17 +120,20 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
                 key={key} type="button" role="tab" id={`progress-tab-${key}`} aria-controls="progress-panel"
                 aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} onClick={() => goTab(key)}
                 className={cn(
-                  'flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full text-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current',
-                  tab === key ? 'bg-hero-silver font-bold text-ink-950' : 'font-semibold text-hero-silver',
+                  'relative flex h-11 min-w-0 flex-1 items-center justify-center rounded-full text-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current',
+                  tab === key ? 'font-bold text-ink-950' : 'font-semibold text-hero-silver',
                 )}
               >
-                {label}
-                {key === 'body' && monthlyDue && (
-                  <>
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-                    <span className="sr-only">, Monthly check-in is due</span>
-                  </>
-                )}
+                {tab === key && <motion.span layoutId="progress-tab" transition={spring} className="absolute inset-0 rounded-full bg-hero-silver" />}
+                <span className="relative flex items-center gap-1.5">
+                  {label}
+                  {key === 'body' && monthlyDue && (
+                    <>
+                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+                      <span className="sr-only">, Monthly check-in is due</span>
+                    </>
+                  )}
+                </span>
               </button>
             ))}
           </div>

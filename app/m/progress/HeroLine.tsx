@@ -23,6 +23,9 @@ export function TabHero({ title, text, children }: Readonly<{ title: React.React
 const DOT = 'absolute -translate-x-1/2 -translate-y-1/2 rounded-full'
 const LABEL = 'absolute whitespace-nowrap leading-[22px]'
 
+/** Dots and labels appear as the line, drawn left to right by `animate-draw-right`, reaches them. */
+const arrive = (x: number) => ({ animationDelay: `${Math.round(100 + x * 6)}ms` })
+
 const above = (y: number, gap: number) => ({ bottom: `calc(${100 - y}% + ${gap}px)` })
 const below = (y: number, gap: number) => ({ top: `calc(${y}% + ${gap}px)` })
 
@@ -81,7 +84,7 @@ export function HeroLine({ series, target = null, name, unit, metric, variant }:
     >
       <div aria-hidden="true" className={cn('relative', overview ? 'h-[calc(var(--plot)+58px)]' : 'h-[calc(var(--plot)+24px)]')}>
         <div className={cn('absolute left-2.5 right-4', overview ? 'bottom-7 top-[30px]' : 'inset-y-3')}>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="animate-draw-right absolute inset-0 h-full w-full overflow-visible">
             {goal && (
               <line
                 x1={now.x} y1={now.y} x2={goal.x} y2={goal.y} vectorEffect="non-scaling-stroke"
@@ -95,9 +98,9 @@ export function HeroLine({ series, target = null, name, unit, metric, variant }:
               />
             )}
           </svg>
-          {!single && <span className={cn(DOT, 'h-2.5 w-2.5 bg-white')} style={{ left: `${start.x}%`, top: `${start.y}%` }} />}
-          {goal && <span className={cn(DOT, 'h-4 w-4 border-[3px] border-hero-muted')} style={{ left: `${goal.x}%`, top: `${goal.y}%` }} />}
-          <span className={cn(DOT, 'h-3.5 w-3.5 bg-white ring-4 ring-hero')} style={{ left: `${now.x}%`, top: `${now.y}%` }} />
+          {!single && <span className={cn(DOT, 'animate-soft-fade h-2.5 w-2.5 bg-white')} style={{ left: `${start.x}%`, top: `${start.y}%` }} />}
+          {goal && <span className={cn(DOT, 'animate-soft-fade h-4 w-4 border-[3px] border-hero-muted')} style={{ left: `${goal.x}%`, top: `${goal.y}%`, ...arrive(goal.x) }} />}
+          <span className={cn(DOT, 'animate-soft-fade h-3.5 w-3.5 bg-white ring-4 ring-hero')} style={{ left: `${now.x}%`, top: `${now.y}%`, ...arrive(now.x) }} />
 
           {overview && (
             <>
@@ -109,11 +112,11 @@ export function HeroLine({ series, target = null, name, unit, metric, variant }:
                   {value(first.value)}
                 </span>
               )}
-              <span className={cn(LABEL, 'text-[19px] font-bold text-white')} style={nowStyle}>{withUnit(last.value)}</span>
+              <span className={cn(LABEL, 'animate-soft-fade text-[19px] font-bold text-white')} style={{ ...nowStyle, ...arrive(now.x) }}>{withUnit(last.value)}</span>
               {goal && (
                 <span
-                  className={cn(LABEL, '-right-2.5 text-[15px] font-semibold text-hero-silver')}
-                  style={targetAbove ? above(goal.y, 10) : below(goal.y, 10)}
+                  className={cn(LABEL, 'animate-soft-fade -right-2.5 text-[15px] font-semibold text-hero-silver')}
+                  style={{ ...(targetAbove ? above(goal.y, 10) : below(goal.y, 10)), ...arrive(goal.x) }}
                 >
                   {withUnit(target!.value)}
                 </span>

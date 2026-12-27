@@ -318,7 +318,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         <p
           role={phase === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-start gap-2 rounded-2xl border font-medium',
+            'animate-soft-fade flex items-start gap-2 rounded-2xl border font-medium',
             phase === 'cancelled' ? 'px-3 py-2 text-sm' : 'p-3 text-sm',
             phase === 'applied' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
             (phase === 'review' || phase === 'pending' || phase === 'cancelled') && 'border-amber-200 bg-amber-50 text-amber-700',

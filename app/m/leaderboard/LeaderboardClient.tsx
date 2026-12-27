@@ -147,9 +147,11 @@ export default function LeaderboardClient({
                     aria-controls="board-panel"
                     aria-label={LEADERBOARD_BOARD_LABELS[id]}
                     onClick={() => setBoard(id)}
-                    className={cn(heroChip(active), 'flex-1 whitespace-nowrap px-1 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-white')}
+                    // Always the inactive chip: the sliding pill below supplies the silver.
+                    className={cn(heroChip(false), 'relative flex-1 whitespace-nowrap px-1 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-white', active && 'font-bold text-ink-950')}
                   >
-                    {BOARD_CHIPS[id]}
+                    {active && <motion.span layoutId="board-tab" transition={spring} className="absolute inset-0 rounded-full bg-hero-silver" />}
+                    <span className="relative">{BOARD_CHIPS[id]}</span>
                   </button>
                 )
               })}
@@ -157,7 +159,7 @@ export default function LeaderboardClient({
 
             {/* Holds the podium's height while another board loads. */}
             {loading && <div aria-hidden="true" className="mt-4 h-28 animate-pulse rounded-3xl bg-hero-track" />}
-            {hasPodium && <Podium rows={view.podium} board={board} keys={view.keys} />}
+            {hasPodium && <Podium key={board} rows={view.podium} board={board} keys={view.keys} />}
           </>
         )}
       </MemberHero>
@@ -232,7 +234,8 @@ export default function LeaderboardClient({
             ) : (
               <>
                 {(view.list.length > 0 || view.unrankedMe) && (
-                  <ol className="tile p-2">
+                  // Keyed by board only, so a new board eases in while a live poll still glides the rows.
+                  <ol key={board} className="tile animate-rise-in p-2">
                     <AnimatePresence initial={false}>
                       {view.list.map((row) => (
                         <BoardRow key={view.keys.get(row)} row={row} board={board} reduce={reduce} />
@@ -330,6 +333,9 @@ const STEPS = [
   'h-[52px] bg-[#55595F] text-white [@media(max-height:500px)]:h-7',
 ] as const
 
+// Third place rises first and the winner last.
+const riseDelay = (place: number) => ({ animationDelay: `${100 + (PODIUM_SIZE - 1 - place) * 150}ms` })
+
 // Visual order 2-1-3, so first place stands in the middle.
 const PODIUM_ORDER = ['order-2', 'order-1', 'order-3'] as const
 
@@ -362,7 +368,7 @@ function Podium({
                   ?
                 </span>
                 <span className="mt-2 text-[15px] leading-[21px] text-hero-muted">Open spot</span>
-                <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold opacity-40 ${STEPS[place]}`}>
+                <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold opacity-40 animate-grow-up ${STEPS[place]}`} style={riseDelay(place)}>
                   {place + 1}
                 </span>
               </li>
@@ -401,7 +407,7 @@ function Podium({
                   formatBoardValue(board, row.value)
                 )}
               </span>
-              <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold ${STEPS[place]}`}>
+              <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold animate-grow-up ${STEPS[place]}`} style={riseDelay(place)}>
                 <span className="sr-only">Rank </span>
                 {row.rank}
               </span>

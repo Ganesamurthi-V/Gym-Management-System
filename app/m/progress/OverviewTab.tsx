@@ -122,7 +122,7 @@ function TapeTile({ logs, profile, onOpenBody, onMeasure }: {
       </span>
       {change != null && (
         <span aria-hidden="true" className={cn('block w-full px-0.5 py-0.5 text-slate-900', TILE_PICTURE)}>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="block h-[38px] w-full overflow-visible">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="animate-draw-right block h-[38px] w-full overflow-visible">
             <polyline
               points={lineLayout(series).points.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke"
               fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
@@ -177,8 +177,8 @@ export function OverviewTab({ logs, profile, today, visits, onLog, onSetTarget, 
                   // A week with no visits keeps a sliver, so the bar is not simply missing.
                   <div
                     key={i}
-                    className={cn('min-w-0 flex-1 rounded', i === visits.weeks.length - 1 ? 'bg-emphasis' : 'bg-slate-300')}
-                    style={{ height: `max(4px, ${(count / max) * 100}%)` }}
+                    className={cn('animate-grow-up min-w-0 flex-1 rounded', i === visits.weeks.length - 1 ? 'bg-emphasis' : 'bg-slate-300')}
+                    style={{ height: `max(4px, ${(count / max) * 100}%)`, animationDelay: `${150 + i * 60}ms` }}
                   />
                 ))}
               </div>

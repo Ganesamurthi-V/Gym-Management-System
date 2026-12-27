@@ -233,7 +233,7 @@ function LastSevenDays({ today, attended }: Readonly<{ today: string; attended: 
   })
   return (
     <span aria-hidden="true" className="flex justify-between md:col-start-2 md:row-start-2 md:mx-auto md:mt-4 md:w-full md:max-w-sm md:self-start">
-      {days.map((date) => {
+      {days.map((date, i) => {
         const isToday = date === today
         const done = attended.has(date)
         return (
@@ -241,9 +241,11 @@ function LastSevenDays({ today, attended }: Readonly<{ today: string; attended: 
             {weekdayOf(date)}
             <span
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-full',
+                'animate-dial-sweep flex h-8 w-8 items-center justify-center rounded-full',
                 done ? 'bg-hero-silver text-ink-950' : isToday ? 'border-2 border-white' : 'border-[1.5px] border-hero-line',
               )}
+              // One after another, following the ring above.
+              style={{ animationDelay: `${200 + i * 70}ms` }}
             >
               {done && <Check className="h-4 w-4" strokeWidth={3} />}
             </span>

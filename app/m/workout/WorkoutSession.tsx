@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { Sheet } from '@/components/ui/motion'
 import { DialCaption, DialNumber, DialRing } from '@/components/member/DialRing'
-import { spring } from '@/lib/motion'
+import { spring, stepMotion } from '@/lib/motion'
 import { PROGRESS_LIMITS, normaliseExerciseName, type LastWeights } from '@/types/progress'
 import WorkoutComplete, { type SaveState } from './WorkoutComplete'
 import { saveWorkout } from './outbox'
@@ -385,12 +385,13 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
       {currentExercise && (
         <div className="flex flex-1 flex-col items-center px-5 pb-4 pt-[30px] text-center [@media(max-height:700px)]:pb-2 [@media(max-height:700px)]:pt-3 [@media(max-height:600px)]:pt-2 md:contents">
           {isResting ? (
-            <DialRing className="[@media(min-height:601px)_and_(max-height:700px)_and_(max-width:767px)]:!w-[156px] [@media(max-height:600px)_and_(max-width:767px)]:!w-[120px] md:col-start-1 md:row-span-2 md:row-start-1 md:self-center md:justify-self-center md:!w-[clamp(156px,55dvh,232px)]" value={restCountdown / restTotal} label={`Rest, ${restCountdown} seconds left`}>
+            <DialRing key="rest" className="[@media(min-height:601px)_and_(max-height:700px)_and_(max-width:767px)]:!w-[156px] [@media(max-height:600px)_and_(max-width:767px)]:!w-[120px] md:col-start-1 md:row-span-2 md:row-start-1 md:self-center md:justify-self-center md:!w-[clamp(156px,55dvh,232px)]" value={restCountdown / restTotal} label={`Rest, ${restCountdown} seconds left`}>
               <DialNumber>{restCountdown}</DialNumber>
               <DialCaption>seconds</DialCaption>
             </DialRing>
           ) : (
             <DialRing
+              key="sets"
               className="[@media(min-height:601px)_and_(max-height:700px)_and_(max-width:767px)]:!w-[156px] [@media(max-height:600px)_and_(max-width:767px)]:!w-[120px] md:col-start-1 md:row-span-2 md:row-start-1 md:self-center md:justify-self-center md:!w-[clamp(156px,55dvh,232px)]"
               value={0}
               segments={{ done: doneInExercise, total: setsInExercise }}
@@ -403,11 +404,8 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
 
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={currentExIdx}
-              initial={{ opacity: 0, x: reduce ? 0 : 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: reduce ? 0 : -24 }}
-              transition={spring}
+              key={`${currentExIdx}-${isResting}`}
+              {...stepMotion(reduce)}
               className="mt-[26px] w-full break-words [@media(max-height:700px)]:mt-3 [@media(max-height:600px)]:mt-2 md:col-start-2 md:row-start-1 md:mt-0 md:self-end md:px-5 md:text-center"
             >
               {isResting ? (
@@ -470,17 +468,15 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
             Skip rest
           </button>
         ) : currentExercise && currentSet && !currentSet.completed ? (
-          <motion.button
+          <button
             type="button"
             onClick={completeSet}
             disabled={weightInvalid}
-            whileTap={reduce ? undefined : { scale: 0.97 }}
-            transition={spring}
-            className="flex min-h-[60px] w-full items-center justify-center [@media(max-height:500px)]:min-h-[52px] gap-2 rounded-full bg-hero-silver text-lg font-bold text-ink-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50"
+            className="active:scale-[0.98] flex min-h-[60px] w-full items-center justify-center [@media(max-height:500px)]:min-h-[52px] gap-2 rounded-full bg-hero-silver text-lg font-bold text-ink-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50"
           >
             <Check aria-hidden="true" className="h-5 w-5" />
             Complete set {currentSetIdx + 1}
-          </motion.button>
+          </button>
         ) : null}
 
         {upNext.length > 0 && (

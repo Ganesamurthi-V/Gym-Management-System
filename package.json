@@ -8,7 +8,7 @@
     "dev:turbo": "next dev -p 3004 --turbopack",
     "perf:prod": "next build && next start -p 3100",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -p 4000",
     "lint": "next lint",
     "prepare": "husky",
     "test": "vitest run",

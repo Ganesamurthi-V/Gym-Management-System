@@ -17,6 +17,7 @@ import {
 } from '@/lib/member/achievements/merge'
 import type { Achievement, MemberStats } from '@/lib/member/achievements/types'
 import { levelFromXp } from '@/lib/gamification/xp'
+import { getLevelTitle } from '@/lib/gamification/levelTitle'
 import { NotificationBell } from '@/components/member/NotificationBell'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import RewardsClient from './RewardsClient'
@@ -133,14 +134,4 @@ export default async function RewardsPage() {
     />
     </div>
   )
-}
-
-function getLevelTitle(level: number): string {
-  if (level >= 20) return 'Legend'
-  if (level >= 15) return 'Champion'
-  if (level >= 10) return 'Elite Member'
-  if (level >= 7) return 'Dedicated'
-  if (level >= 5) return 'Regular'
-  if (level >= 3) return 'Active'
-  return 'Beginner'
 }

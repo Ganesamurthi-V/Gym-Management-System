@@ -152,7 +152,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
             aria-valuenow={index + 1} aria-valuetext={`Step ${index + 1} of ${steps.length}`}
             className="h-[5px] flex-1 overflow-hidden rounded-full bg-hero-track"
           >
-            <div className="h-full rounded-full bg-hero-silver transition-all" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+            <div className="animate-draw-right h-full rounded-full bg-hero-silver transition-all duration-500 ease-[var(--ease-soft)]" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
           </div>
           <p aria-hidden="true" className="shrink-0 pl-2.5 text-[15px] font-semibold text-hero-muted">{index + 1} of {steps.length}</p>
         </div>

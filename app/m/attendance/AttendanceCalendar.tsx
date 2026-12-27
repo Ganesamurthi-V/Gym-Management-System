@@ -200,7 +200,8 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
 
         {/* Details section below */}
         {selectedDate ? (
-          <section className="tile px-[18px] pb-1.5">
+          // Keyed so picking a day eases its card in.
+          <section key={selectedDate} className="tile px-[18px] pb-1.5">
             <h2 className={cardTitle}>{formatDateFull(selectedDate)}</h2>
             {selectedRecords.length > 0 ? (
               <div className="divide-y divide-surface-border">
@@ -228,7 +229,7 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
             )}
           </section>
         ) : records.length > 0 ? (
-          <section className="tile px-[18px] pb-1.5">
+          <section key="recent" className="tile px-[18px] pb-1.5">
             <h2 className={cardTitle}>Recent check-ins</h2>
             <div className="divide-y divide-surface-border">
               {records.slice(0, 20).map((r) => {

@@ -12,6 +12,10 @@ import { TabHero } from './HeroLine'
 
 const LISTS = [['week', 'Every week'], ['food', 'Food and rest']] as const
 
+// The path draws stop by stop: each half of the track takes half a step.
+const STOP_MS = 180
+const trackStyle = (halves: number) => ({ animationDuration: `${STOP_MS / 2}ms`, animationTimingFunction: 'linear', animationDelay: `${halves * (STOP_MS / 2)}ms` })
+
 /** "Now" then every milestone on one line. More than five stops scroll sideways, with a part of the next showing. */
 function MilestonePath({ stops }: { stops: { label: string; value: number }[] }) {
   const scrolls = stops.length > 5
@@ -24,19 +28,20 @@ function MilestonePath({ stops }: { stops: { label: string; value: number }[] })
         {stops.map((s, i) => (
           <li key={s.label} className={cn('relative flex min-w-0 flex-col items-center gap-2', scrolls ? 'w-[22%] shrink-0' : 'flex-1')}>
             {/* The track, in two halves so it starts at the first dot and ends at the last. */}
-            {i > 0 && <span aria-hidden="true" className="absolute left-0 right-1/2 top-10 h-1 bg-hero-track" />}
-            {i < stops.length - 1 && <span aria-hidden="true" className="absolute left-1/2 right-0 top-10 h-1 bg-hero-track" />}
+            {i > 0 && <span aria-hidden="true" className="animate-draw-right absolute left-0 right-1/2 top-10 h-1 bg-hero-track" style={trackStyle(i * 2 - 1)} />}
+            {i < stops.length - 1 && <span aria-hidden="true" className="animate-draw-right absolute left-1/2 right-0 top-10 h-1 bg-hero-track" style={trackStyle(i * 2)} />}
             <span className={cn('text-[17px] leading-[22px]', i === 1 ? 'font-bold' : 'font-semibold', i < 2 ? 'text-white' : 'text-hero-silver')}>
               {fmtNum(s.value)}
             </span>
             <span
               aria-hidden="true"
               className={cn(
-                'relative h-6 w-6 rounded-full',
+                'animate-soft-fade relative h-6 w-6 rounded-full',
                 i === 0 ? 'border-[6px] border-hero bg-white ring-[3px] ring-white' : 'border-4 bg-hero',
                 i === 1 && 'border-white',
                 i > 1 && 'border-hero-line',
               )}
+              style={{ animationDelay: `${i * STOP_MS}ms` }}
             />
             <span className={cn('whitespace-nowrap text-sm font-medium leading-[18px]', i === 1 ? 'text-white' : 'text-hero-muted')}>{s.label}</span>
           </li>

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Gift } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Stagger, StaggerItem } from '@/components/ui/motion'
-import { spring } from '@/lib/motion'
+import { barFill } from '@/lib/motion'
 import { api } from '@/lib/api/client'
 import type { MemberEvent } from '@/lib/gamification/events'
 import { daysLeftText, goalSentence, rewardSentence } from '@/lib/gamification/eventCopy'
@@ -85,8 +85,9 @@ export default function MemberEvents() {
                     <motion.div
                       className={`h-full origin-left rounded-full ${ev.completed ? 'bg-emerald-500' : 'bg-emphasis'}`}
                       initial={{ scaleX: reduce ? pct : 0 }}
-                      animate={{ scaleX: pct }}
-                      transition={reduce ? { duration: 0 } : spring}
+                      whileInView={{ scaleX: pct }}
+                      viewport={{ once: true }}
+                      transition={reduce ? { duration: 0 } : barFill}
                     />
                   </div>
                   <p className="mt-2 text-[15px] font-semibold leading-[21px] tabular-nums text-slate-900">

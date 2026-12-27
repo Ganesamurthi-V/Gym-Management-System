@@ -17,7 +17,7 @@ export function MemberHero({
 }: Readonly<{ children?: ReactNode; overlap?: boolean; className?: string }>) {
   return (
     <div className={cn('flow-root rounded-b-[36px] bg-hero text-white', overlap ? 'pb-[68px]' : 'pb-6', className)}>
-      <div className="page-container">{children}</div>
+      <div className="page-container hero-enter">{children}</div>
     </div>
   )
 }
@@ -38,7 +38,7 @@ export function MemberBody({
   className,
 }: Readonly<{ children: ReactNode; overlap?: boolean; className?: string }>) {
   return (
-    <div className={cn('page-container relative flex flex-col gap-3.5 pb-2', overlap ? '-mt-11' : 'pt-4', className)}>
+    <div className={cn('page-container body-enter relative flex flex-col gap-3.5 pb-2', overlap ? '-mt-11' : 'pt-4', className)}>
       {children}
     </div>
   )

@@ -145,7 +145,7 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
             Tap your UPI app to pay on this phone. Use the QR to pay from another phone.
           </p>
           {returned && (
-            <div role="status" className="mt-3 rounded-[18px] border border-surface-border bg-surface-secondary p-3.5">
+            <div role="status" className="animate-soft-fade mt-3 rounded-[18px] border border-surface-border bg-surface-secondary p-3.5">
               <p className="text-base font-bold text-slate-900">Back from your UPI app?</p>
               <p className="mt-1 text-sm text-slate-600">
                 If your payment went through, add the screenshot below and submit it. If you cancelled, tap a UPI app above to try again.

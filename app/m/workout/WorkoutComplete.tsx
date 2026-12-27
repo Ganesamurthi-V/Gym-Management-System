@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import Link from 'next/link'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Check } from 'lucide-react'
-import { spring } from '@/lib/motion'
+import { barFill } from '@/lib/motion'
 import { CountUp, Stagger, StaggerItem } from '@/components/ui/motion'
 import { DialRing } from '@/components/member/DialRing'
 import { MemberBody, MemberHero } from '@/components/member/MemberHero'
@@ -170,7 +170,7 @@ export default function WorkoutComplete({ programName, dayLabel, log, totalElaps
             <motion.span
               initial={{ scale: reduce ? 1 : 0.3, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 16, delay: reduce ? 0 : 0.25 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 22, delay: reduce ? 0 : 0.25 }}
               className="flex"
             >
               <Check aria-hidden="true" className="h-12 w-12" strokeWidth={2.5} />
@@ -220,8 +220,9 @@ export default function WorkoutComplete({ programName, dayLabel, log, totalElaps
                       <motion.div
                         className="h-full origin-left rounded-full bg-emphasis"
                         initial={{ scaleX: reduce ? pct / 100 : 0 }}
-                        animate={{ scaleX: pct / 100 }}
-                        transition={{ ...spring, delay: reduce ? 0 : 0.2 + i * 0.05 }}
+                        whileInView={{ scaleX: pct / 100 }}
+                        viewport={{ once: true }}
+                        transition={reduce ? { duration: 0 } : { ...barFill, delay: 0.2 + i * 0.05 }}
                       />
                     </div>
                   </div>

@@ -40,7 +40,8 @@ export function BodyTab({ logs, profile, today, metric, onMetric, onMeasure }: R
         }
         text={metricSummary(row, series[0].date)}
       >
-        <HeroLine variant="body" metric={row.key} name={row.label} unit={row.unit} series={series} />
+        {/* Keyed so each measure draws its own line. */}
+        <HeroLine key={row.key} variant="body" metric={row.key} name={row.label} unit={row.unit} series={series} />
       </TabHero>
       <MemberBody overlap className="md:grid md:grid-cols-2 md:items-start">
         <section className="tile-float grid grid-cols-2 gap-2 p-2.5">

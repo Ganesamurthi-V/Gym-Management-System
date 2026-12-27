@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Bell, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { usePushState } from '@/lib/push/usePushState'
@@ -134,79 +135,83 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
         </button>
       </div>
 
-      {sheet && typeof document !== 'undefined' && createPortal(
-        <div className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-end justify-center bg-ink-900/50" onClick={() => setSheet(null)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-surface-card p-5 pb-8 text-slate-900"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <h2 className="text-[19px] font-bold leading-[26px] text-slate-900">
-                {sheet === 'confirm-off' ? 'Turn off notifications?' : sheet === 'error' ? 'Could not turn on' : help?.title ?? 'Notifications'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSheet(null)}
-                aria-label="Close"
-                className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500"
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {sheet && (
+            <motion.div exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: 0.2 }} className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-end justify-center bg-ink-900/50" onClick={() => setSheet(null)}>
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-surface-card p-5 pb-8 text-slate-900"
+                onClick={e => e.stopPropagation()}
               >
-                <X aria-hidden="true" className="h-5 w-5" />
-              </button>
-            </div>
-
-            {sheet === 'confirm-off' && (
-              <>
-                <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
-                  You will stop getting gym notices and reminders on this phone. You can turn them on again any time.
-                </p>
-                <div className="mt-5 grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline">
-                    Keep on
-                  </button>
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="text-[19px] font-bold leading-[26px] text-slate-900">
+                    {sheet === 'confirm-off' ? 'Turn off notifications?' : sheet === 'error' ? 'Could not turn on' : help?.title ?? 'Notifications'}
+                  </h2>
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={async () => { await disable(); setSheet(null) }}
-                    className="min-h-[52px] rounded-full bg-red-600 text-base font-bold text-white disabled:opacity-60"
+                    onClick={() => setSheet(null)}
+                    aria-label="Close"
+                    className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500"
                   >
-                    Turn off
+                    <X aria-hidden="true" className="h-5 w-5" />
                   </button>
                 </div>
-              </>
-            )}
 
-            {sheet === 'error' && (
-              <>
-                <p role="alert" className="mt-2 text-[15px] leading-[22px] text-slate-500">{error ?? 'Something went wrong. Please try again.'}</p>
-                <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline mt-5">
-                  Close
-                </button>
-              </>
-            )}
+                {sheet === 'confirm-off' && (
+                  <>
+                    <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
+                      You will stop getting gym notices and reminders on this phone. You can turn them on again any time.
+                    </p>
+                    <div className="mt-5 grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline">
+                        Keep on
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => { await disable(); setSheet(null) }}
+                        className="min-h-[52px] rounded-full bg-red-600 text-base font-bold text-white disabled:opacity-60"
+                      >
+                        Turn off
+                      </button>
+                    </div>
+                  </>
+                )}
 
-            {sheet === 'help' && help && (
-              <>
-                <ol className="mt-3 space-y-2.5 text-[15px] leading-[22px] text-slate-500">
-                  {help.steps.map((step, i) => (
-                    <li key={step} className="flex gap-2.5">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-900">{i + 1}</span>
-                      <span>{step}</span>
-                    </li>
-                  ))}
-                </ol>
-                <button
-                  type="button"
-                  onClick={() => void recheck()}
-                  className="pill-btn mt-5"
-                >
-                  I have done this. Check again
-                </button>
-              </>
-            )}
-          </div>
-        </div>,
+                {sheet === 'error' && (
+                  <>
+                    <p role="alert" className="mt-2 text-[15px] leading-[22px] text-slate-500">{error ?? 'Something went wrong. Please try again.'}</p>
+                    <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline mt-5">
+                      Close
+                    </button>
+                  </>
+                )}
+
+                {sheet === 'help' && help && (
+                  <>
+                    <ol className="mt-3 space-y-2.5 text-[15px] leading-[22px] text-slate-500">
+                      {help.steps.map((step, i) => (
+                        <li key={step} className="flex gap-2.5">
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-900">{i + 1}</span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                    <button
+                      type="button"
+                      onClick={() => void recheck()}
+                      className="pill-btn mt-5"
+                    >
+                      I have done this. Check again
+                    </button>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
         document.body,
       )}
     </>

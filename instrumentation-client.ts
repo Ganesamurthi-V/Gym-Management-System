@@ -5,6 +5,7 @@
 import * as Sentry from "@sentry/nextjs";
 import posthog from "posthog-js";
 import { resilientRefresh } from "@/lib/net/resilientRefresh";
+import { isLocalHost } from "@/lib/local-host";
 
 const isProd = process.env.NODE_ENV === 'production';
 const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim();
@@ -19,6 +20,8 @@ if (token && host) {
     person_profiles: 'identified_only',
     mask_all_text: true,
     session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+    // Dev sessions on localhost were mixed into real owners' recordings; events still flow so dev tracking works.
+    disable_session_recording: isLocalHost(window.location.hostname),
     // Forward the browser's PostHog distinct and session IDs on same-origin API requests.
     tracing_headers: [window.location.hostname],
     debug: process.env.NODE_ENV === 'development',

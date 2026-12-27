@@ -15,3 +15,11 @@ export function isLocalHost(hostname: string): boolean {
     /^127(\.\d{1,3}){3}$/.test(host)
   )
 }
+
+/** Set in this browser once a test account signs in, so later page loads skip recording from the first moment. */
+export const NO_RECORDING_KEY = 'gf-no-recording'
+
+/** Hosts whose sessions are worth recording: not a developer's machine and not staging or a preview (Vercel). */
+export function isRecordingHost(hostname: string): boolean {
+  return !isLocalHost(hostname) && !hostname.trim().toLowerCase().endsWith('.vercel.app')
+}

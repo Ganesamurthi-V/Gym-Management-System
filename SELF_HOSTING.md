@@ -407,6 +407,9 @@ Replace it with your own, or remove `<ClarityScript>` from `app/owner/layout.tsx
 `app/m/layout.tsx`. The script masks all page text before Clarity loads, and its hosts are allowed in
 the CSP in `next.config.mjs`.
 
+Clarity and PostHog do not record sessions on localhost or on `*.vercel.app` hosts. To leave out your own test
+gyms as well, list their ids, comma-separated, in `RECORDING_EXCLUDED_GYM_IDS`.
+
 **Branding**
 
 The name "GymFlow", the logo and the files in `public/` and `landing-page/public/` identify the

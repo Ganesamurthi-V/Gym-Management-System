@@ -106,6 +106,7 @@ jobs:
       PUSH_EVENING_ENABLED: ${{ vars.PUSH_EVENING_ENABLED }}
       RAZORPAY_MODE: ${{ vars.RAZORPAY_MODE }}
       RAZORPAY_PILOT_GYM_IDS: ${{ vars.RAZORPAY_PILOT_GYM_IDS }}
+      RECORDING_EXCLUDED_GYM_IDS: ${{ vars.RECORDING_EXCLUDED_GYM_IDS }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

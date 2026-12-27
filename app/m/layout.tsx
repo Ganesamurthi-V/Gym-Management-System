@@ -11,6 +11,7 @@ import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
+import { isRecordingExcludedGym } from '@/lib/analytics-exclusions'
 import { formatMemberId } from '@/types'
 
 /**
@@ -116,18 +117,20 @@ export default async function MemberLayout({
 
   const { user } = await getAuthUser()
   const { member, gym } = access.data
+  const testAccount = isRecordingExcludedGym(member.gym_id)
 
   return (
     <>
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
       <MemberShell memberId={user?.id}>{children}</MemberShell>
-      <ClarityScript app="member" />
+      {!testAccount && <ClarityScript app="member" />}
       <PostHogProvider
         app="member"
         userId={user?.id}
         gymName={gym.name}
         label={`${gym.name} (Member ${formatMemberId(member.member_number)})`}
+        testAccount={testAccount}
       />
     </>
   )

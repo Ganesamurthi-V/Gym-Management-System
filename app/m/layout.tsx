@@ -11,6 +11,7 @@ import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
+import { formatMemberId } from '@/types'
 
 /**
  * Member experience layout — also the authorization boundary for every
@@ -114,6 +115,7 @@ export default async function MemberLayout({
   }
 
   const { user } = await getAuthUser()
+  const { member, gym } = access.data
 
   return (
     <>
@@ -121,7 +123,12 @@ export default async function MemberLayout({
       {isPushConfigured() && <PushSync />}
       <MemberShell memberId={user?.id}>{children}</MemberShell>
       <ClarityScript app="member" />
-      <PostHogProvider app="member" userId={user?.id} />
+      <PostHogProvider
+        app="member"
+        userId={user?.id}
+        gymName={gym.name}
+        label={`${gym.name} (Member ${formatMemberId(member.member_number)})`}
+      />
     </>
   )
 }

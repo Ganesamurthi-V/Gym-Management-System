@@ -1,9 +1,10 @@
 import type { Metadata } from 'next'
+import { Suspense } from 'react'
 import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider'
 import AppShell from '@/components/layout/AppShell'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
-import { getAuthUser } from '@/lib/dal'
+import { getAuthUser, getGymCore } from '@/lib/dal'
 
 /**
  * Owner console layout.
@@ -38,14 +39,27 @@ export const metadata: Metadata = {
   },
 }
 
-export default async function OwnerLayout({ children }: { children: React.ReactNode }) {
-  // getAuthUser is React-cache()d, so this shares the JWT check with the pages beneath.
+/**
+ * Separate from the layout so waiting for the gym row (~200ms) never holds back the shell. Both
+ * loaders are React-cache()d, so this shares AppShell's JWT check and gym query.
+ */
+async function OwnerPostHog() {
   const { user } = await getAuthUser()
+  if (!user) return <PostHogProvider app="owner" />
+  const { gym } = await getGymCore(user.id)
+  return (
+    <PostHogProvider app="owner" userId={user.id} gymName={gym?.name} label={gym ? `${gym.name} (Owner)` : undefined} />
+  )
+}
+
+export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
     <SmoothScrollProvider>
       <AppShell>{children}</AppShell>
       <ClarityScript app="owner" />
-      <PostHogProvider app="owner" userId={user?.id} />
+      <Suspense fallback={null}>
+        <OwnerPostHog />
+      </Suspense>
     </SmoothScrollProvider>
   )
 }

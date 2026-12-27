@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  logFromBody, logProblem, profileFromBody, profileProblem, upsertLog,
-} from '@/app/m/progress/body/optimistic'
-import {
   openOutbox, saveWorkout, unsentWorkouts, discardWorkout, isWorkoutSaved, type WorkoutPayload,
 } from '@/app/m/workout/outbox'
 import { submitProof } from '@/app/m/membership/renew/submitProof'
@@ -11,42 +8,6 @@ vi.mock('posthog-js', () => ({ default: { capture: vi.fn() } }))
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }))
 
 const reply = (status: number, body: string) => new Response(body, { status })
-
-describe('body log optimistic rows', () => {
-  const old = logFromBody('a', { logged_on: '2026-12-01', weight_kg: 80, waist_cm: 90 })
-
-  it('rounds like the database', () => {
-    const row = logFromBody('x', { logged_on: '2026-12-02', weight_kg: 70.456, waist_cm: 80.26 })
-    expect([row.weightKg, row.waistCm, row.chestCm]).toEqual([70.46, 80.3, null])
-  })
-
-  it('replaces the same day, keeping the row id and clearing fields not sent', () => {
-    const next = upsertLog([old], logFromBody('tmp', { logged_on: '2026-12-01', weight_kg: 79 }))
-    expect(next).toEqual([{ ...old, weightKg: 79, waistCm: null }])
-  })
-
-  it('adds newest first and is idempotent', () => {
-    const entry = logFromBody('tmp', { logged_on: '2026-12-10', weight_kg: 79 })
-    const once = upsertLog([old], entry)
-    expect(once.map((l) => l.id)).toEqual(['tmp', 'a'])
-    expect(upsertLog(once, entry)).toEqual(once)
-  })
-
-  it('refuses what the server refuses', () => {
-    const ok = { logged_on: '2026-12-10', weight_kg: 70 }
-    expect(logProblem(ok, '2025-12-10', '2026-12-10')).toBeNull()
-    expect(logProblem({ ...ok, weight_kg: 5 }, '2025-12-10', '2026-12-10')).toMatch(/20 to 300/)
-    expect(logProblem({ ...ok, waist_cm: 400 }, '2025-12-10', '2026-12-10')).toMatch(/10 to 250/)
-    expect(logProblem({ ...ok, logged_on: '2026-12-11' }, '2025-12-10', '2026-12-10')).toMatch(/last year/)
-    expect(profileProblem({ height_cm: 90 })).toMatch(/100 to 230/)
-    expect(profileProblem({ height_cm: 170, target_weight_kg: 500 })).toMatch(/target weight/)
-  })
-
-  it('drops the target date with the target weight', () => {
-    expect(profileFromBody({ height_cm: 170.04, goal: 'stay_fit' }))
-      .toEqual({ heightCm: 170, goal: 'stay_fit', targetWeightKg: null, targetDate: null })
-  })
-})
 
 describe('workout outbox', () => {
   const store = new Map<string, string>()

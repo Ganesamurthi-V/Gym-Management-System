@@ -64,7 +64,8 @@ export function SectionSwitch({
   }, [prevHref, nextHref, router])
 
   return (
-    <div className={cn('flex gap-1 rounded-full bg-surface-secondary p-1', className)}>
+    // Drawn on the dark header panel, so it uses the literal `hero` colours.
+    <div className={cn('flex gap-1 rounded-full bg-hero-raised p-1', className)}>
       {items.map(({ href, label }) => {
         const active = pathname === href || pathname.startsWith(`${href}/`)
         return (
@@ -74,15 +75,15 @@ export function SectionSwitch({
             prefetch
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex min-h-11 flex-1 items-center justify-center rounded-full px-3 text-sm',
-              active ? 'font-semibold text-slate-900' : 'font-medium text-slate-500',
+              'relative flex min-h-11 flex-1 items-center justify-center rounded-full px-3 text-[15px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white',
+              active ? 'font-bold text-ink-950' : 'font-semibold text-[#D6D9DD]',
             )}
           >
             {active && (
               <motion.span
                 layoutId="member-section-switch"
                 transition={spring}
-                className="absolute inset-0 rounded-full bg-surface-card shadow-sm"
+                className="absolute inset-0 rounded-full bg-hero-silver"
               />
             )}
             <span className="relative truncate">{label}</span>

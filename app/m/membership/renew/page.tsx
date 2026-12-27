@@ -10,10 +10,7 @@ export default async function RenewPage() {
   return (
     <>
       <MemberTopBar variant="sub" title="Renew membership" backHref="/m/membership" />
-      <div className="page-container pb-6 pt-2">
-        <p className="mb-4 text-xs text-slate-500">{data.options.gymName}</p>
       <RenewClient data={data} />
-      </div>
     </>
   )
 }

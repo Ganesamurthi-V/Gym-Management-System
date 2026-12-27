@@ -10,10 +10,7 @@ export default async function PayDuePage() {
   return (
     <>
       <MemberTopBar variant="sub" title="Pay dues" backHref="/m/membership" />
-      <div className="page-container pb-6 pt-2">
-        <p className="mb-4 text-xs text-slate-500">{data.options.gymName}</p>
       <PayDueClient data={data} />
-      </div>
     </>
   )
 }

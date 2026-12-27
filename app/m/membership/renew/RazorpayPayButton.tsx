@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import { CheckCircle2, Clock, AlertCircle, Loader2, CreditCard, XCircle } from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { focusRing as focus } from './UpiPayPanel'
 import { ONLINE_ATTEMPT_KEY, clearOnlineAttempt, loadOnlineAttempt, saveDraft } from './paymentDraft'
 
 type OrderData = {
@@ -258,9 +257,9 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         name: order.name,
         description: order.description,
         prefill: order.prefill,
-        // Brand blue (brand-500) for Razorpay's header and buttons. No backdrop_color: Razorpay paints it as a
+        // The app's charcoal for Razorpay's header and buttons. No backdrop_color: Razorpay paints it as a
         // solid fill that hides the page; its default see-through backdrop keeps the checkout page visible.
-        theme: { color: '#2563EB' },
+        theme: { color: '#17181A' },
         handler: () => {
           modalOpen.current = false
           void verify(ref, 'loud')
@@ -308,10 +307,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
           onClick={pay}
           disabled={busy}
           aria-busy={busy}
-          className={cn(
-            'flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-5 text-base font-bold text-white disabled:opacity-60',
-            focus,
-          )}
+          className="pill-btn"
         >
           {busy ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <CreditCard aria-hidden="true" className="h-5 w-5" />}
           {phase === 'verifying' ? 'Checking payment...' : label}
@@ -323,7 +319,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
           role={phase === 'error' ? 'alert' : 'status'}
           className={cn(
             'flex items-start gap-2 rounded-2xl border font-medium',
-            phase === 'cancelled' ? 'px-3 py-2 text-xs' : 'p-3 text-sm',
+            phase === 'cancelled' ? 'px-3 py-2 text-sm' : 'p-3 text-sm',
             phase === 'applied' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
             (phase === 'review' || phase === 'pending' || phase === 'cancelled') && 'border-amber-200 bg-amber-50 text-amber-700',
             phase === 'error' && 'border-red-200 bg-red-50 text-red-700',

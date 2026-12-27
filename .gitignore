@@ -63,3 +63,6 @@ UsersfosecAppDataLocalTempclaudec--Gym-Management-system-gymflow-awse082e218-c68
 next-env.d.ts
 *.tsbuildinfo
 posthog-warehouse-report.md
+
+# Local Claude Code plugin source with its own git repository. Not part of the app.
+/TokenEconomizer/

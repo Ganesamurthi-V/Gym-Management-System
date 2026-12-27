@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, useReducedMotion } from 'framer-motion'
 
-// Brand blue, its light tint, success green, gold and a warm red: festive, still on-palette.
+// Silver to charcoal, light enough at one end to show over the dark header panel.
 // Literal hex on purpose: confetti should look the same in light and dark mode.
-const COLORS = ['#2563EB', '#93C5FD', '#10B981', '#FBBF24', '#F87171']
+const COLORS = ['#DFE3E8', '#B4B8BE', '#9A9FA7', '#6B7077', '#45484E']
 const PIECES = 70
 const DURATION_S = 2.8
 

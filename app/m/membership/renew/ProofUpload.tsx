@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import { Loader2, Upload } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { focusRing } from './UpiPayPanel'
 import { clearPaymentDraft } from './paymentDraft'
 
 const MAX_BYTES = 10 * 1024 * 1024
@@ -48,46 +47,51 @@ export default function ProofUpload({
   }
 
   return (
-    <form id="proof-upload" onSubmit={submit} className="mt-3 scroll-mt-4 space-y-4">
-      <div>
-        <label htmlFor="proof-file" className="mb-1 block text-sm font-semibold text-slate-700">
-          Payment screenshot or PDF
-        </label>
-        <input
-          id="proof-file"
-          type="file"
-          accept="image/jpeg,image/png,application/pdf"
-          onChange={(e) => onFile(e.target.files?.[0] ?? null)}
-          className={cn('block min-h-[44px] w-full rounded-2xl border border-surface-border bg-surface-card p-2 text-sm text-slate-600 file:mr-3 file:rounded-full file:border-0 file:bg-brand-500 file:px-3 file:py-2 file:text-sm file:font-bold file:text-white', focusRing)}
-        />
-        <p className="mt-1 text-xs text-slate-500">JPG, PNG or PDF, up to 10 MB.</p>
-      </div>
-      <div>
-        <label htmlFor="proof-txn" className="mb-1 block text-sm font-semibold text-slate-700">
-          UTR / transaction ID, optional
-        </label>
-        <input
-          id="proof-txn"
-          type="text"
-          maxLength={100}
-          value={txn}
-          onChange={(e) => setTxn(e.target.value)}
-          className={cn('block min-h-[44px] w-full rounded-2xl border border-surface-border bg-surface-card px-4 text-sm text-slate-900', focusRing)}
-        />
+    <form id="proof-upload" onSubmit={submit} className="mt-3 scroll-mt-4 space-y-3.5">
+      <div className="tile space-y-4 p-[18px]">
+        <div>
+          {/* The native input stays in the tab order, visually hidden; the dashed box is its label. */}
+          <input
+            id="proof-file"
+            type="file"
+            accept="image/jpeg,image/png,application/pdf"
+            aria-describedby="proof-file-hint"
+            onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+            className="peer sr-only"
+          />
+          <label
+            htmlFor="proof-file"
+            className="flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[20px] border-2 border-dashed border-slate-400 bg-surface-secondary px-3 py-3 text-center text-base font-semibold text-slate-900 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-emphasis"
+          >
+            <Upload aria-hidden="true" className="h-6 w-6 shrink-0 text-slate-600" />
+            <span className="max-w-full break-all">{file ? file.name : 'Add screenshot or PDF'}</span>
+          </label>
+          <p id="proof-file-hint" className="mt-1.5 text-sm text-slate-500">JPG, PNG or PDF, up to 10 MB</p>
+        </div>
+        <div>
+          <label htmlFor="proof-txn" className="mb-2 block text-[15px] font-semibold text-slate-900">
+            Transaction ID, optional
+          </label>
+          <input
+            id="proof-txn"
+            type="text"
+            maxLength={100}
+            value={txn}
+            placeholder="UTR number"
+            onChange={(e) => setTxn(e.target.value)}
+            className="pill-field"
+          />
+        </div>
       </div>
 
-      <p aria-live="polite" className={cn('text-sm font-medium text-red-600', !error && 'hidden')}>{error}</p>
+      <p aria-live="polite" className={cn('text-[15px] font-medium text-red-600', !error && 'hidden')}>{error}</p>
 
-      {/* Sticky so it stays reachable on a long page, offset to clear the floating bottom nav. */}
-      <div className="sticky bottom-[calc(var(--bottom-nav-height)+var(--pwa-safe-bottom)+1rem)] z-10">
-      <button
-        type="submit"
-        disabled={!file || submitting || disabled}
-        className={cn('flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-brand-500 px-4 text-sm font-bold text-white shadow-lg shadow-brand-900/20 disabled:opacity-50', focusRing)}
-      >
-        {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
-        {submitting ? 'Submitting…' : 'Submit for confirmation'}
-      </button>
+      {/* Sticky so it stays reachable on a long page. Checkout pages have no bottom menu to clear. */}
+      <div className="sticky bottom-[calc(var(--pwa-safe-bottom,0px)+1rem)] z-10">
+        <button type="submit" disabled={!file || submitting || disabled} className="pill-btn">
+          {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
+          {submitting ? 'Submitting…' : 'Submit for confirmation'}
+        </button>
       </div>
     </form>
   )

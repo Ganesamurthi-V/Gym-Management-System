@@ -21,21 +21,21 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
   if (hidden || variant === null || state === 'on') return null
 
   return (
-    <div className="mb-5 flex items-start gap-3 rounded-3xl border border-surface-border bg-surface-card p-4">
-      <Bell aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
+    <div className="tile flex items-start gap-3 p-[18px]">
+      <Bell aria-hidden="true" className="mt-0.5 h-[22px] w-[22px] shrink-0 text-slate-600" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm text-slate-600">
+        <p className="text-base leading-[22px] text-slate-900">
           {variant === 'enable'
             ? 'Never miss a gym notice or payment update. Turn on notifications.'
             : pushHelpText(variant === 'denied-help' ? 'denied' : 'ios-needs-install')}
         </p>
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           {variant === 'enable' && (
             <button
               type="button"
               onClick={enable}
               disabled={busy}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-brand-500 px-5 text-sm font-bold text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center rounded-full bg-emphasis px-[22px] text-base font-bold text-emphasis-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis disabled:opacity-60"
             >
               Enable
             </button>
@@ -43,7 +43,7 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
           <button
             type="button"
             onClick={() => { markDismissed(); setHidden(true) }}
-            className="inline-flex min-h-[44px] items-center rounded-full px-4 text-sm font-semibold text-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+            className="inline-flex min-h-[44px] items-center rounded-full px-4 text-base font-semibold text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
           >
             Not now
           </button>

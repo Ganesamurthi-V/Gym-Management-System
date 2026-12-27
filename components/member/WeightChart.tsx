@@ -5,18 +5,18 @@ interface Props {
   logs: { loggedOn: string; weightKg: number | null }[]
 }
 
-const W = 320
-const H = 160
-const L = 36
-const R = 12
-const T = 12
-const B = 28
+const W = 314
+const H = 88
+const L = 8
+const R = 10
+const T = 10
+const B = 10
 
 export function WeightChart({ logs }: Props) {
   const pts = chartPoints(logs)
   if (pts.length === 0) {
     return (
-      <div className="flex h-32 items-center justify-center text-sm text-slate-400">
+      <div className="flex h-24 items-center justify-center text-[15px] text-slate-500">
         Log your weight to see the trend.
       </div>
     )
@@ -25,7 +25,6 @@ export function WeightChart({ logs }: Props) {
   const { min, max } = niceRange(pts.map((p) => p.value))
   const first = pts[0]
   const last = pts[pts.length - 1]
-  const ticks = [max, (min + max) / 2, min]
   const xy = pts.map((p) => ({
     x: scaleX(p.date, first.date, last.date, L, W - R),
     y: scaleY(p.value, min, max, T, H - B),
@@ -36,37 +35,24 @@ export function WeightChart({ logs }: Props) {
       : `Weight from ${fmtNum(first.value)} kg on ${shortDate(first.date)} to ${fmtNum(last.value)} kg on ${shortDate(last.date)}`
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full animate-rise-in" role="img" aria-label={label}>
-      {ticks.map((t) => {
-        const y = scaleY(t, min, max, T, H - B)
-        return (
-          <g key={t}>
-            <line x1={L} x2={W - R} y1={y} y2={y} className="stroke-slate-200" strokeWidth="1" />
-            <text x={L - 6} y={y + 3} textAnchor="end" className="fill-slate-400" fontSize="10">{fmtNum(t)}</text>
-          </g>
-        )
-      })}
-      {xy.length > 1 && (
-        <polyline
-          points={xy.map((p) => `${p.x},${p.y}`).join(' ')}
-          fill="none"
-          className="stroke-brand-500"
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-      )}
-      {xy.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r="3.5" className="fill-brand-500" />
-      ))}
-      <text x={xy[0].x} y={H - 8} textAnchor={pts.length === 1 ? 'middle' : 'start'} className="fill-slate-400" fontSize="10">
-        {shortDate(first.date)}
-      </text>
-      {pts.length > 1 && (
-        <text x={xy[xy.length - 1].x} y={H - 8} textAnchor="end" className="fill-slate-400" fontSize="10">
-          {shortDate(last.date)}
-        </text>
-      )}
-    </svg>
+    <div className="mt-2 animate-rise-in">
+      <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={label}>
+        {xy.length > 1 && (
+          <polyline
+            points={xy.map((p) => `${p.x},${p.y}`).join(' ')}
+            fill="none"
+            className="stroke-emphasis"
+            strokeWidth="3"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        )}
+        <circle cx={xy[xy.length - 1].x} cy={xy[xy.length - 1].y} r="6.5" className="fill-emphasis stroke-surface-card" strokeWidth="3" />
+      </svg>
+      <div aria-hidden="true" className="mt-1 flex justify-between gap-3 text-sm leading-[18px] text-slate-500">
+        <span>{shortDate(first.date)}, {fmtNum(first.value)} kg</span>
+        {pts.length > 1 && <span>{shortDate(last.date)}</span>}
+      </div>
+    </div>
   )
 }

@@ -1,9 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { Trash2 } from 'lucide-react'
 import { api } from '@/lib/api/client'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
 import { fmtNum, longDate, shortDate } from '@/lib/progress/chart'
@@ -25,7 +25,7 @@ function measurementText(l: BodyLog): string {
 }
 
 export function EntriesClient({ logs, profile }: { logs: BodyLog[]; profile: BodyProfile | null }) {
-  const router = useRouter()
+  const [, refresh] = useRefresh()
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -35,7 +35,7 @@ export function EntriesClient({ logs, profile }: { logs: BodyLog[]; profile: Bod
     setDeletingId(l.id)
     try {
       await api.delete(`/api/member/body-logs/${l.id}`)
-      router.refresh()
+      refresh()
     } catch (err) {
       setError(errText(err, 'Could not delete. Try again.'))
     } finally {

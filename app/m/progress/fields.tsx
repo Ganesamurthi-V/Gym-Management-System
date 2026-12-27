@@ -75,7 +75,8 @@ export function tapeBody(t: Tape): Record<string, number> {
 }
 
 export function errText(err: unknown, fallback: string): string {
-  return err instanceof GymFlowAPIError ? err.message : fallback
+  // UNKNOWN is a reply with no message of ours in it ("HTTP 502"); do not show that to a member.
+  return err instanceof GymFlowAPIError && err.code !== 'UNKNOWN' ? err.message : fallback
 }
 
 export function Field({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {

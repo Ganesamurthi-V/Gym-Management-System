@@ -11,6 +11,16 @@
  */
 
 import type { ImportedRow } from "@/app/owner/import/page";
+import { api } from "@/lib/api/client";
+import { personKey, repeatedRows } from "@/lib/import/existing";
+
+/** Keys (see personKey) of the rows whose person is already a member of this gym. */
+export async function findExisting(rows: ImportedRow[]): Promise<Set<string>> {
+  const keys = [...new Set(rows.map(r => personKey(r)).filter((k): k is string => k !== null))];
+  if (keys.length === 0) return new Set();
+  const res = await api.post<{ data: { existing: string[] } }>("/api/import/existing", { keys });
+  return new Set(res.data.existing);
+}
 
 export interface PipelineOptions {
   /** Callback to report progress stage (optional) */
@@ -77,6 +87,10 @@ export async function runImportPipeline(
 
   let nextId = 1
   let conflictingNums = new Set<number>()
+  // Best-effort: the preview asks again and the save checks for itself.
+  const existing = hasGym ? await findExisting(parsed).catch(() => new Set<string>()) : new Set<string>()
+  const repeated = repeatedRows(parsed, r => r._status !== 'error' && r._status !== 'duplicate')
+  const leftOut = new Set(parsed.filter((r, i) => repeated.has(i) || existing.has(personKey(r) ?? '')))
 
   if (hasGym) {
     const idRes = await fetch(
@@ -107,7 +121,9 @@ export async function runImportPipeline(
   // Track numbers claimed within this file for intra-file dedup
   const usedInFile = new Set<number>()
 
-  parsed.forEach((r) => {
+  // People already in the gym, or repeated in the file, are left out: numbered last, they leave no gap.
+  const inOrder = [...parsed.filter(r => !leftOut.has(r)), ...leftOut]
+  inOrder.forEach((r) => {
     // A row held back only for its start date still gets an ID, so fixing the date is enough.
     if ((r._status === 'error' && !r._start_invalid) || r._status === 'duplicate') return
 

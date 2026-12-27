@@ -151,19 +151,21 @@ export function WhatsAppTemplateModal({ open, onClose, context, memberId, defaul
         }),
       })
 
-      const data = await res.json() as { success: boolean; error?: string }
+      // The route answers { error: string }; its auth guard answers { error: { message } }.
+      const data = await res.json() as { success: boolean; error?: string | { message?: string } }
 
       if (!data.success) {
         setStatus('error')
-        setErrorMsg(data.error ?? 'Failed to send message')
+        setErrorMsg((typeof data.error === 'string' ? data.error : data.error?.message) ?? 'Failed to send message')
         return
       }
 
       setStatus('success')
       setTimeout(onClose, 1500)
-    } catch (err) {
+    } catch {
       setStatus('error')
-      setErrorMsg('Network error — please try again')
+      // No answer (or not ours): the message may have gone out, so say so before a resend.
+      setErrorMsg('Could not confirm the message was sent. Check your internet, and ask the member before sending again.')
     }
   }
 
@@ -213,7 +215,7 @@ export function WhatsAppTemplateModal({ open, onClose, context, memberId, defaul
           </div>
         )}
         {status === 'error' && (
-          <div className="mx-5 mt-4 flex items-center gap-2.5 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
+          <div role="alert" className="mx-5 mt-4 flex items-center gap-2.5 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
             <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
             <p className="text-sm font-semibold text-red-700">{errorMsg}</p>
           </div>
@@ -277,6 +279,7 @@ export function WhatsAppTemplateModal({ open, onClose, context, memberId, defaul
           <button
             onClick={handleSend}
             disabled={status === 'sending' || status === 'success'}
+            aria-busy={status === 'sending'}
             className={cn(
               'w-full flex items-center justify-center gap-2.5 py-4 rounded-2xl font-bold text-sm transition-all',
               'bg-gradient-to-r from-emerald-500 to-emerald-600 text-white shadow-lg shadow-emerald-200',

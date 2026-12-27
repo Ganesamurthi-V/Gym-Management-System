@@ -35,7 +35,5 @@ export default async function DuesPage() {
       }
     })
 
-  const totalDues = dueMembers.reduce((s, m) => s + m.pending_amount, 0)
-
-  return <DuesClient members={dueMembers} gymId={gym.id} totalDues={totalDues} />
+  return <DuesClient members={dueMembers} gymId={gym.id} />
 }

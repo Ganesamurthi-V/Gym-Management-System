@@ -25,18 +25,21 @@
 
 set -uo pipefail
 
-# Directories deployed as their own Vercel project, plus docs, which the Next
-# build never reads. Kept in sync with the "exclude" list in tsconfig.json.
-UNRELATED='^(landing-page|gymflow-admin|gymflow-mobile|monitoring-worker|docs)/'
+# Sibling projects deployed separately, plus folders the Next build never reads.
+# Kept in sync with the "exclude" list in tsconfig.json.
+UNRELATED='^(landing-page|gymflow-admin|gymflow-adms|gymflow-mobile|monitoring-worker|infra|_archived|docs)/'
 
-# No reachable parent commit: the first commit on a branch, or a clone too
-# shallow to diff. Build rather than guess.
-if ! git rev-parse --verify --quiet 'HEAD^' >/dev/null 2>&1; then
-  echo "ignore-step: no parent commit to diff against — building."
+# Diff against the branch's last successful deployment, not HEAD^: a push can hold
+# several commits, and HEAD^ would only look at the last one. Vercel leaves this
+# empty on a branch's first deployment, and its shallow clone may not contain the
+# commit. Build in both cases rather than guess.
+base="${VERCEL_GIT_PREVIOUS_SHA:-}"
+if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  echo "ignore-step: no previous deployment to diff against — building."
   exit 1
 fi
 
-changed=$(git diff --name-only 'HEAD^' HEAD)
+changed=$(git diff --name-only "$base" HEAD)
 
 if [ -z "$changed" ]; then
   echo "ignore-step: no file changes detected — building."

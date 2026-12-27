@@ -11,10 +11,10 @@ export function DashboardSkeleton() {
         <div className="w-36 h-7 bg-slate-100 skeleton rounded-lg" />
       </div>
 
-      {/* Stats Grid — 2 cols mobile, 3 cols tablet, 6 cols desktop */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4">
-        {[...Array(6)].map((_, i) => (
-          <div key={i} className="card p-3.5 md:p-4">
+      {/* Stats Grid — same layout as DashboardClient: Total Members on its own row below xl, then six cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 gap-3 md:gap-4">
+        {[...Array(7)].map((_, i) => (
+          <div key={i} className={`card p-3.5 md:p-4 ${i === 0 ? 'col-span-2 sm:col-span-3 xl:col-span-1' : ''}`}>
             <div className="w-8 h-8 bg-slate-100 skeleton rounded-xl mb-2" />
             <div className="w-12 h-6 bg-slate-100 skeleton rounded-md mb-1.5" />
             <div className="w-16 h-3.5 bg-slate-100 skeleton rounded-md" />

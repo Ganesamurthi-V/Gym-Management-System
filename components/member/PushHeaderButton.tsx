@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Bell, X } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { usePushState } from '@/lib/push/usePushState'
 import { cn } from '@/lib/utils'
 
@@ -89,6 +90,13 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [sheet, recheck])
 
+  // A failure with no sheet open (turning off, or the server not being told) still has to be said.
+  useEffect(() => {
+    if (!busy && error && !sheet) toast.error(error)
+    // Only when an attempt finishes, not when a sheet is closed later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, error])
+
   if (state === 'unsupported') return null
   // Holds the row's height until the browser has answered, so the list below does not jump.
   if (state === null) return <div aria-hidden="true" className="min-h-[44px]" />
@@ -114,6 +122,7 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
           type="button"
           onClick={onPress}
           disabled={busy}
+          aria-busy={busy}
           aria-label={on ? 'Notifications are on. Tap to turn off.' : 'Turn on notifications'}
           className={cn(
             'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-5 text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60',

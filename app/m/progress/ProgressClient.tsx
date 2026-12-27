@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { api } from '@/lib/api/client'
+import { useRefresh } from '@/lib/hooks/useRefresh'
 import { logBody, weightSeries, type LogValues } from '@/lib/progress/overview'
 import { measurementsDue, type MetricKey } from '@/lib/progress/report'
 import type { VisitSummary } from '@/lib/progress/visits'
@@ -36,7 +37,6 @@ function withSaved(logs: BodyLog[], saved: Record<string, SavedBody>): BodyLog[]
 export function ProgressClient({ logs, profile, today, memberName, visits, latestNoticeAt }: {
   logs: BodyLog[]; profile: BodyProfile | null; today: string; memberName: string; visits: VisitSummary; latestNoticeAt: string | null
 }) {
-  const router = useRouter()
   // In the URL, so the phone's Back button from Entries returns to the tab it came from.
   const param = useSearchParams().get('tab')
   const tab: TabKey = param === 'body' || param === 'plan' ? param : 'overview'
@@ -48,7 +48,7 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
   // without this the next save would be built from stale `logs` and drop what was just saved.
   const [saved, setSaved] = useState<Record<string, SavedBody>>({})
 
-  const refresh = () => router.refresh()
+  const [, refresh] = useRefresh()
 
   if (!profile || logs.length === 0) {
     return <Baseline profile={profile} today={today} memberName={memberName} latestNoticeAt={latestNoticeAt} onSaved={refresh} />

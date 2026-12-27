@@ -1,9 +1,11 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Users, Trophy } from 'lucide-react'
-import type { MemberAppData, MemberPortalRow } from '@/types/member-app'
+import type { MemberAppData } from '@/types/member-app'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import type { PortalRow } from '@/features/member-app/utils/optimistic'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import AppSummary from '@/features/member-app/components/AppSummary'
 import MemberPortalTable from '@/features/member-app/components/MemberPortalTable'
@@ -27,12 +29,8 @@ export default function MemberAppClient({
 }) {
   const router = useRouter()
   const [tab, setTab] = useState<TabId>('portal')
-  const [portalRows, setPortalRows] = useState<MemberPortalRow[]>(initialData.portalRows)
-
-  // Sync from server when initialData changes (after router.refresh())
-  useEffect(() => {
-    setPortalRows(initialData.portalRows)
-  }, [initialData])
+  const { value: portalRows, mutate, isPending } =
+    useOptimistic<PortalRow[]>(initialData.portalRows, 'member-portal')
 
   // Realtime: subscribe to member table changes for this gym
   const handleRealtimeChange = useCallback(() => {
@@ -67,19 +65,6 @@ export default function MemberAppClient({
     onResync: handleRealtimeChange,
   })
 
-  /**
-   * Called by child components after a successful mutation.
-   * Updates local state immediately for responsiveness, then triggers
-   * a background server refresh so the cache and overview update.
-   */
-  const onMutationComplete = useCallback((updatedRows?: MemberPortalRow[]) => {
-    if (updatedRows) {
-      setPortalRows(updatedRows)
-    }
-    // Trigger server re-render to pick up the authoritative rows
-    router.refresh()
-  }, [router])
-
   return (
     <div className="max-w-8xl mx-auto space-y-5 sm:space-y-6">
       {/* Header */}
@@ -94,7 +79,7 @@ export default function MemberAppClient({
 
       {/* Summary: derived from current rows so it updates right after a mutation */}
       <div {...tourAttr('memberAppOverview')}>
-        <AppSummary rows={portalRows} onMutationComplete={onMutationComplete} />
+        <AppSummary rows={portalRows} onMutationComplete={handleRealtimeChange} />
       </div>
 
       {/* Tabs */}
@@ -127,7 +112,7 @@ export default function MemberAppClient({
 
       {/* Panel */}
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-        {tab === 'portal' && <MemberPortalTable rows={portalRows} onMutationComplete={onMutationComplete} />}
+        {tab === 'portal' && <MemberPortalTable rows={portalRows} mutate={mutate} isPending={isPending} />}
         {tab === 'gamification' && (
           <GamificationPanel summary={initialData.gamification} leaderboard={initialData.leaderboard} />
         )}

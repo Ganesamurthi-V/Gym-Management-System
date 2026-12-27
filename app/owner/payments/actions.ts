@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { cacheWrapper } from '@/lib/cache'
+import { logger } from '@/lib/logger'
 import { gymIsWritable } from '@/lib/subscription-utils'
 import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
 
@@ -47,6 +48,13 @@ export async function getAllTimePayments(gymId: string) {
         .order('created_at', { ascending: false })
         .limit(2000),
     ])
+
+    // Thrown, so a failed read is neither shown as "no payments" nor cached as that for 5 minutes.
+    const failed = paymentsRes.error ?? productSalesRes.error ?? duePaymentsRes.error
+    if (failed) {
+      logger.error('all_time_payments_failed', { error: failed.message })
+      throw new Error('Could not load payments')
+    }
 
     return {
       payments: paymentsRes.data ?? [],

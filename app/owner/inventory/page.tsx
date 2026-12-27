@@ -2,6 +2,7 @@ import { requireOwnerAccess } from '@/lib/owner/access'
 import Link from 'next/link'
 import { Plus, Package } from 'lucide-react'
 import InventoryFilters from '@/components/inventory/InventoryFilters'
+import InventoryRows from '@/components/inventory/InventoryRows'
 import { getCachedInventory } from '@/lib/api/inventory'
 import { tourAttr } from '@/lib/tours/anchors'
 
@@ -80,8 +81,9 @@ export default async function InventoryPage(props: { searchParams?: Promise<{ qu
                   <th className="px-4 xl:px-5 py-3.5 text-[11px] font-bold text-slate-400 uppercase tracking-widest text-right">Stock</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-surface">
-                {items.map(item => (
+              <InventoryRows rows={items.map(item => ({
+                id: item.id,
+                node: (
                   <tr key={item.id} className="hover:bg-slate-50/80 transition-colors cursor-pointer group">
                     <td className="px-4 xl:px-5 py-3.5 xs:py-4">
                       <div className="flex items-center gap-2 xs:gap-3">
@@ -112,8 +114,8 @@ export default async function InventoryPage(props: { searchParams?: Promise<{ qu
                       </span>
                     </td>
                   </tr>
-                ))}
-              </tbody>
+                ),
+              }))} />
             </table>
           </div>
         </div>

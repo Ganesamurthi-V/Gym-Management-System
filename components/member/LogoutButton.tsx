@@ -15,7 +15,14 @@ export function LogoutButton() {
     try {
       const signedOut = await signOutViaApi('local')
       if (!signedOut) throw new Error('Sign-out request failed')
+    } catch {
+      toast.error('Could not sign out. Please try again.')
+      setLoading(false)
+      return
+    }
 
+    // Signed out on the server: a phone that refuses to clear its storage must not leave us stuck here.
+    try {
       if ('caches' in window) {
         const cacheNames = await caches.keys()
         await Promise.all(cacheNames.map((name) => caches.delete(name)))
@@ -24,13 +31,10 @@ export function LogoutButton() {
         .filter((key) => key.startsWith('gymflow-member:'))
         .forEach((key) => localStorage.removeItem(key))
       sessionStorage.clear()
+    } catch { /* best effort */ }
 
-      router.replace('/auth/login')
-      router.refresh()
-    } catch {
-      toast.error('Could not sign out. Please try again.')
-      setLoading(false)
-    }
+    router.replace('/auth/login')
+    router.refresh()
   }
 
   return (

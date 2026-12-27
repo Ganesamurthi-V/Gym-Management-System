@@ -111,6 +111,8 @@ const baseRowSchema = z.object({
   // INR, whole rupees. Upper bound keeps sums and the int column safe.
   amount: intFrom(0, 10_000_000).transform(v => v ?? 0),
   payment_mode: z.preprocess(blankToUndef, z.enum(['cash', 'upi', 'card']).catch('cash').default('cash')),
+  // The owner says this really is a different person from the member with the same name and phone.
+  add_anyway: z.boolean().optional().catch(undefined),
 })
 
 export const importRowSchema = baseRowSchema.superRefine((row, ctx) => {

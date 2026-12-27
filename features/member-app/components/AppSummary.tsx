@@ -82,7 +82,7 @@ export default function AppSummary({
               <SecondaryButton onClick={() => setInviteAllOpen(false)} disabled={isPending('invite_all')}>
                 Cancel
               </SecondaryButton>
-              <PrimaryButton onClick={handleInviteAll} disabled={isBusy}>
+              <PrimaryButton onClick={handleInviteAll} disabled={isBusy} aria-busy={isPending('invite_all')}>
                 {isPending('invite_all') && <Loader2 className="w-4 h-4 animate-spin mr-1.5" />}
                 Send invitations
               </PrimaryButton>

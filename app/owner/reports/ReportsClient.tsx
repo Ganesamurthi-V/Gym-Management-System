@@ -215,6 +215,7 @@ export function ReportsClient({ data, gymName, today, initialTopic = 'members' }
             {...tourAttr('reportsPdf')}
             onClick={exportPdf}
             disabled={exporting}
+            aria-busy={exporting}
             className={cn('flex items-center gap-2 px-3 py-2.5 text-xs font-bold text-slate-700 bg-surface border border-slate-200 rounded-xl hover:bg-slate-50 active:scale-95 transition-colors transition-transform disabled:opacity-60', FOCUS)}
           >
             <Download className="w-4 h-4 text-brand-500" aria-hidden="true" />

@@ -38,10 +38,12 @@
  */
 
 import { cache } from 'react'
+import { redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { getServerClient } from '@/lib/supabase/server'
 import { timed } from '@/lib/perf'
 import { planAllowsMemberApp, computeSubscriptionState } from '@/lib/subscription-utils'
+import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import type { Member, Gym, Membership, Attendance, WorkoutProgram } from '@/types/member-db'
 import { countDaysInWindow, weekWindow } from '@/lib/gamification/periods'
 import { attendedDays } from '@/lib/gamification/streak'
@@ -194,15 +196,18 @@ export const getMemberAppAccess = cache(async (member: Pick<Member, 'id' | 'gym_
 export type MemberAccessState =
   | { state: 'not_member' }
   | { state: 'blocked' }
+  | { state: 'suspended' }
   | { state: 'ok'; data: MemberWithGym }
 
 /**
  * Tells "not a linked member" from "member of a gym whose plan has no member app", for the few
- * places that answer those two cases differently (the layout, the API routes).
+ * places that answer those two cases differently (the layout, the API routes). `suspended` is the
+ * owner's Block on this one member: login refuses it, but a session opened before that is still valid.
  */
 export const getMemberAccessState = cache(async (): Promise<MemberAccessState> => {
   const data = await getMemberWithGymUnchecked()
   if (!data) return { state: 'not_member' }
+  if (data.member.portal_suspended) return { state: 'suspended' }
   if (!(await getMemberAppAccess(data.member))) return { state: 'blocked' }
   return { state: 'ok', data }
 })
@@ -212,9 +217,13 @@ export const getMemberAccessState = cache(async (): Promise<MemberAccessState> =
  * app. Gating here, not only in `app/m/layout.tsx`, matters because layouts and pages render in
  * parallel and client-side navigation between /m pages never re-renders the layout, so every
  * page, route handler and server action that loads the member must be gated by default.
+ *
+ * A member blocked by the owner is sent to the login page, which ends the session. Pages only:
+ * route handlers and actions use getMemberAccessState().
  */
 export const getMemberWithGym = cache(async (): Promise<MemberWithGym | null> => {
   const access = await getMemberAccessState()
+  if (access.state === 'suspended') redirect(MEMBER_SUSPENDED_LOGIN)
   return access.state === 'ok' ? access.data : null
 })
 

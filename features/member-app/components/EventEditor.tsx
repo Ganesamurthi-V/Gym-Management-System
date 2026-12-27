@@ -1,8 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { toast } from 'react-hot-toast'
-import { api, GymFlowAPIError } from '@/lib/api/client'
+import { GymFlowAPIError } from '@/lib/api/client'
 import { EVENT_LIMITS } from '@/lib/gamification/constants'
 import {
   createEventSchema,
@@ -31,8 +30,31 @@ const PRESETS = [60, 90, 120]
 
 type Filter = 'any' | EventSessionFilter
 
+/** Exactly what is typed in the form, so a failed save can reopen it unchanged. */
+export interface EventForm {
+  title: string
+  description: string
+  goalType: EventGoalType
+  goalTarget: string
+  minutes: string
+  filter: Filter
+  startDate: string
+  endDate: string
+  rewardXp: string
+  rewardText: string
+  customMinutes: boolean
+}
+
+export interface EventSubmission {
+  form: EventForm
+  /** The whole event, validated. */
+  data: CreateEventInput
+  /** Editing only: the fields that differ from the stored event. */
+  changes: Partial<CreateEventInput>
+}
+
 /** Turns a failed request into words an owner can act on. */
-function friendlyError(err: unknown): string {
+export function friendlyError(err: unknown): string {
   if (err instanceof GymFlowAPIError) {
     if (err.code === 'EVENT_LIMIT') {
       return `You can have at most ${EVENT_LIMITS.maxActiveEvents} active events. Pause or delete one first.`
@@ -56,33 +78,36 @@ const toInt = (s: string) => (s.trim() === '' ? Number.NaN : Number(s))
 
 export default function EventEditor({
   event,
+  draft,
+  error,
   onClose,
-  onSaved,
+  onSubmit,
 }: {
   /** Present when editing. */
   event?: OwnerEvent
+  /** The input of a save that failed, and why. */
+  draft?: EventForm
+  error?: string
   onClose: () => void
-  onSaved: () => void
+  onSubmit: (submission: EventSubmission) => void
 }) {
   const today = istToday()
   const locked = (event?.completionCount ?? 0) > 0
 
-  const [title, setTitle] = useState(event?.title ?? '')
-  const [description, setDescription] = useState(event?.description ?? '')
-  const [goalType, setGoalType] = useState<EventGoalType>(event?.goalType ?? 'checkin_days')
-  const [goalTarget, setGoalTarget] = useState(String(event?.goalTarget ?? 7))
-  const [minutes, setMinutes] = useState(String(event?.minSessionMinutes ?? 90))
-  const [filter, setFilter] = useState<Filter>(event?.sessionFilter ?? 'any')
-  const [startDate, setStartDate] = useState(event?.startDate ?? today)
-  const [endDate, setEndDate] = useState(event?.endDate ?? addDays(today, 14))
-  const [rewardXp, setRewardXp] = useState(String(event?.rewardXp ?? 0))
-  const [rewardText, setRewardText] = useState(event?.rewardText ?? '')
+  const [title, setTitle] = useState(draft?.title ?? event?.title ?? '')
+  const [description, setDescription] = useState(draft?.description ?? event?.description ?? '')
+  const [goalType, setGoalType] = useState<EventGoalType>(draft?.goalType ?? event?.goalType ?? 'checkin_days')
+  const [goalTarget, setGoalTarget] = useState(draft?.goalTarget ?? String(event?.goalTarget ?? 7))
+  const [minutes, setMinutes] = useState(draft?.minutes ?? String(event?.minSessionMinutes ?? 90))
+  const [filter, setFilter] = useState<Filter>(draft?.filter ?? event?.sessionFilter ?? 'any')
+  const [startDate, setStartDate] = useState(draft?.startDate ?? event?.startDate ?? today)
+  const [endDate, setEndDate] = useState(draft?.endDate ?? event?.endDate ?? addDays(today, 14))
+  const [rewardXp, setRewardXp] = useState(draft?.rewardXp ?? String(event?.rewardXp ?? 0))
+  const [rewardText, setRewardText] = useState(draft?.rewardText ?? event?.rewardText ?? '')
   const [customMinutes, setCustomMinutes] = useState(
-    event?.minSessionMinutes != null && !PRESETS.includes(event.minSessionMinutes),
+    draft?.customMinutes ?? (event?.minSessionMinutes != null && !PRESETS.includes(event.minSessionMinutes)),
   )
   const [showErrors, setShowErrors] = useState(false)
-  const [serverError, setServerError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
 
   const candidate = useMemo(
     () => ({
@@ -122,50 +147,32 @@ export default function EventEditor({
 
   const err = (k: string) => (showErrors ? errors[k] : undefined)
 
-  async function save() {
-    setServerError(null)
+  function save() {
     if (!parsed.success) {
       setShowErrors(true)
       return
     }
-    setSaving(true)
-    try {
-      let newCompletions = 0
-      if (event) {
-        // Send only what changed: locked fields that did not change must not be
-        // in the body, and the server re-validates the merge with the stored row.
-        const data = parsed.data
-        const patch: Record<string, unknown> = {}
-        for (const key of Object.keys(data) as Array<keyof CreateEventInput>) {
-          if (data[key] !== event[key]) patch[key] = data[key]
-        }
-        if (Object.keys(patch).length === 0) {
-          onClose()
-          return
-        }
-        const res = await api.patch<{ data: { newCompletions: number } }>(
-          `/api/gamification/events/${event.id}`,
-          patch,
-        )
-        newCompletions = res.data.newCompletions
-      } else {
-        const res = await api.post<{ data: { newCompletions: number } }>(
-          '/api/gamification/events',
-          parsed.data,
-        )
-        newCompletions = res.data.newCompletions
+    const data = parsed.data
+    // Send only what changed: locked fields that did not change must not be
+    // in the body, and the server re-validates the merge with the stored row.
+    const changes: Record<string, unknown> = {}
+    if (event) {
+      for (const key of Object.keys(data) as Array<keyof CreateEventInput>) {
+        if (data[key] !== event[key]) changes[key] = data[key]
       }
-      toast.success(event ? 'Event saved' : 'Event created')
-      if (newCompletions > 0) {
-        toast(`${newCompletions} ${newCompletions === 1 ? 'member has' : 'members have'} already completed it`)
+      if (Object.keys(changes).length === 0) {
+        onClose()
+        return
       }
-      onSaved()
-      onClose()
-    } catch (e) {
-      setServerError(friendlyError(e))
-    } finally {
-      setSaving(false)
     }
+    onSubmit({
+      form: {
+        title, description, goalType, goalTarget, minutes, filter,
+        startDate, endDate, rewardXp, rewardText, customMinutes,
+      },
+      data,
+      changes,
+    })
   }
 
   const preview = parsed.success
@@ -181,19 +188,25 @@ export default function EventEditor({
       title={event ? 'Edit event' : 'Create event'}
       description="A challenge members can complete for a reward."
       onClose={onClose}
-      busy={saving}
       footer={
         <>
-          <SecondaryButton onClick={onClose} disabled={saving}>
+          <SecondaryButton onClick={onClose}>
             Cancel
           </SecondaryButton>
-          <PrimaryButton onClick={save} busy={saving}>
+          <PrimaryButton onClick={save}>
             {event ? 'Save changes' : 'Create event'}
           </PrimaryButton>
         </>
       }
     >
       <div className="space-y-4">
+        {/* First, as in the other editors: at the end of this long form it is off screen on a phone. */}
+        {error && (
+          <p role="alert" className="text-sm font-medium text-red-600">
+            {error}
+          </p>
+        )}
+
         <Field id="ev-title" label="Event name" error={err('title')} hint={`${title.length}/${EVENT_LIMITS.titleMax}`}>
           <input
             id="ev-title"
@@ -414,12 +427,6 @@ export default function EventEditor({
         <p className="rounded-xl bg-brand-50 text-brand-700 text-sm font-medium p-3" aria-live="polite">
           {preview}
         </p>
-
-        {serverError && (
-          <p role="alert" className="text-sm font-medium text-red-600">
-            {serverError}
-          </p>
-        )}
       </div>
     </Modal>
   )

@@ -18,7 +18,7 @@ type Sub = { id: string; member_id: string; endpoint: string; p256dh: string; au
 const GOOD = 'https://fcm.googleapis.com/fcm/send/'
 const PAID_GYM = { name: 'Iron Gym', plan_type: 'pro', is_active: true, subscription_status: 'active', subscription_ends_at: '2099-01-01T00:00:00Z', trial_ends_at: null }
 
-function fakeDb(subs: Sub[], gym: Record<string, unknown> | null = PAID_GYM) {
+function fakeDb(subs: Sub[], gym: Record<string, unknown> | null = PAID_GYM, blocked: { ids?: string[]; error?: { message: string } } = {}) {
   const deleted: string[] = []
   const updates: Array<{ id: string; patch: Record<string, unknown> }> = []
   const seen: { memberIds?: string[]; gymId?: string } = {}
@@ -26,6 +26,10 @@ function fakeDb(subs: Sub[], gym: Record<string, unknown> | null = PAID_GYM) {
     from(table: string) {
       if (table === 'gyms') {
         return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: gym, error: null }) }) }) }
+      }
+      if (table === 'members') {
+        const q = { select: () => q, eq: () => q, in: async (_c: string, ids: string[]) => ({ data: (blocked.ids ?? []).filter(id => ids.includes(id)).map(id => ({ id })), error: blocked.error ?? null }) }
+        return q
       }
       const f: { memberIds?: string[]; cursor?: string } = {}
       const q: Record<string, unknown> = {
@@ -118,6 +122,19 @@ describe('sendPushToMembers', () => {
     expect(send.mock.calls[0][0].endpoint).toBe(GOOD + 's2')
     expect(deleted).toEqual(['s1'])
     expect(r.removed).toBe(1)
+  })
+
+  it('sends nothing to a blocked member', async () => {
+    send.mockResolvedValue({})
+    const r = await sendPushToMembers(job, { db: fakeDb([sub('s1', 'm1'), sub('s2', 'm2')], PAID_GYM, { ids: ['m1'] }).db })
+    expect(send.mock.calls.map(c => c[0].endpoint)).toEqual([GOOD + 's2'])
+    expect(r.sent).toBe(1)
+  })
+
+  it('sends nothing when it cannot tell who is blocked', async () => {
+    const r = await sendPushToMembers(job, { db: fakeDb([sub('s1', 'm1')], PAID_GYM, { error: { message: 'down' } }).db })
+    expect(send).not.toHaveBeenCalled()
+    expect(r.sent).toBe(0)
   })
 
   it('scopes the query by gym and member ids', async () => {

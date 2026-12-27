@@ -6,10 +6,13 @@ import {
   MoreVertical, Loader2, ChevronLeft, ChevronRight, Users,
   Send, RefreshCw, Ban, CheckCircle2,
 } from 'lucide-react'
-import type { MemberBulkAction, MemberPortalRow, MemberRowAction } from '@/types/member-app'
+import { toast } from 'react-hot-toast'
+import type { MemberBulkAction, MemberRowAction } from '@/types/member-app'
 import { memberRowAction, memberBulkAction } from '@/app/owner/member-app/actions'
 import { cn } from '@/lib/utils'
-import { useAsyncAction } from '../hooks/useMemberAppActions'
+import type { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { ActionError } from '@/lib/optimistic/errors'
+import { applyRowAction, markBusy, unwrapMessage, type PortalRow as MemberPortalRow } from '../utils/optimistic'
 import { useFilteredRows, useRowSelection, useTableFilters } from '../hooks/useMemberAppFilters'
 import {
   APP_USE_LABEL, APP_USE_TONE, appUseStatus, duplicatePhones, lastOpenedText,
@@ -19,11 +22,20 @@ import { Badge, Card, EmptyState, SearchInput, TableWrap, Td, Th, Tr } from './u
 
 const PAGE_SIZE = 8
 
+/** No answer to a send does not mean nothing was sent, so "undone, try again" would invite a second message. */
+function warnMaybeSent(err: unknown): boolean {
+  if (err instanceof ActionError) return false
+  toast.error('No answer, so some invitations may already be sent. Check the list before sending again.')
+  return true
+}
+
 type FilterId = 'all' | AppUseStatus
 
 const FILTER_ORDER: readonly AppUseStatus[] = ['using', 'invited', 'not_invited', 'blocked']
 
-type RowHandler = (row: MemberPortalRow, action: MemberRowAction) => Promise<void>
+type RowHandler = (row: MemberPortalRow, action: MemberRowAction) => void
+
+type Optimistic = ReturnType<typeof useOptimistic<MemberPortalRow[]>>
 
 /** The one action an owner most likely wants for this status; `using` needs none. */
 function primaryAction(row: MemberPortalRow): { label: string; action: MemberRowAction; icon: React.ReactNode } | null {
@@ -40,14 +52,19 @@ function primaryAction(row: MemberPortalRow): { label: string; action: MemberRow
   }
 }
 
-export default function MemberPortalTable({ rows: initialRows, onMutationComplete }: { rows: MemberPortalRow[]; onMutationComplete?: (rows?: MemberPortalRow[]) => void }) {
-  const [rows, setRows] = useState(initialRows)
+export default function MemberPortalTable({
+  rows,
+  mutate,
+  isPending,
+}: {
+  /** Server rows plus the changes still being saved; the summary card shows the same ones. */
+  rows: MemberPortalRow[]
+  mutate: Optimistic['mutate']
+  isPending: Optimistic['isPending']
+}) {
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<FilterId>('all')
   const filters = useTableFilters<AppUseStatus>()
-  const { run, isPending, isBusy } = useAsyncAction()
-
-  useEffect(() => setRows(initialRows), [initialRows])
 
   const statuses = useMemo<AppUseStatus[]>(() => (filter === 'all' ? [] : [filter]), [filter])
   const filtered = useFilteredRows(rows, { search: filters.search, statuses, from: '', to: '' }, {
@@ -77,60 +94,53 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
   const pageIds = useMemo(() => pageRows.map(r => r.memberId), [pageRows])
   const selection = useRowSelection(pageIds)
 
-  /** Optimistically reflect the mutation locally; the service is a stub. */
-  function applyLocal(memberId: string, action: MemberRowAction) {
-    setRows(prev => prev.map(row => {
-      if (row.memberId !== memberId) return row
-      switch (action) {
-        case 'enable_portal':  return { ...row, portalStatus: 'enabled' }
-        case 'disable_portal': return { ...row, portalStatus: 'disabled' }
-        case 'send_invitation':
-        case 'resend_invitation': return { ...row, invitationStatus: 'pending' }
-        case 'suspend_access':    return { ...row, suspended: true, portalStatus: 'disabled' }
-        case 'reactivate_access': return { ...row, suspended: false, portalStatus: 'enabled' }
-        default: return row
-      }
-    }))
+  function handleRowAction(row: MemberPortalRow, action: MemberRowAction) {
+    const ids = [row.memberId]
+    const invite = action === 'send_invitation' || action === 'resend_invitation'
+    void mutate({
+      key: `member:${row.memberId}`,
+      // Only the server and WhatsApp know whether an invitation went out: show "Sending", not "Invited".
+      apply: list => (invite ? markBusy(list, ids, 'sending') : markBusy(applyRowAction(list, ids, action), ids, 'saving')),
+      serverAction: true,
+      commit: async () => {
+        const result = await memberRowAction(action, row.memberId)
+        // An invitation can be created although WhatsApp did not confirm it; that row did change.
+        if (!result.success && !result.invitationCreated) throw new ActionError(result.message)
+        return result
+      },
+      confirm: () => list => applyRowAction(list, ids, action),
+      onSuccess: result => (result.success ? toast.success(result.message) : toast.error(result.message)),
+      onRollback: err => invite && warnMaybeSent(err),
+    })
   }
 
-  async function handleRowAction(row: MemberPortalRow, action: MemberRowAction) {
-    const result = await run(`${row.memberId}:${action}`, () => memberRowAction(action, row.memberId))
-    if (result?.success || result?.invitationCreated) {
-      applyLocal(row.memberId, action)
-      // Notify parent to update overview cards and trigger server refresh
-      onMutationComplete?.(rows.map(r => {
-        if (r.memberId !== row.memberId) return r
-        switch (action) {
-          case 'enable_portal':  return { ...r, portalStatus: 'enabled' as const, suspended: false }
-          case 'disable_portal': return { ...r, portalStatus: 'disabled' as const }
-          case 'send_invitation':
-          case 'resend_invitation': return { ...r, invitationStatus: 'pending' as const, portalStatus: 'enabled' as const }
-          case 'suspend_access':    return { ...r, suspended: true, portalStatus: 'disabled' as const }
-          case 'reactivate_access': return { ...r, suspended: false, portalStatus: 'enabled' as const }
-          default: return r
-        }
-      }))
-    }
-  }
-
-  async function handleBulk(action: MemberBulkAction) {
+  function handleBulk(action: MemberBulkAction) {
     const ids = [...selection.selected]
-    const result = await run(action, () => memberBulkAction(action, ids))
-    if (!result?.success && !(action === 'bulk_send_invitation' && result?.invitationCreated)) return
-
-    if (action === 'bulk_send_invitation') {
-      // Per-member outcomes can differ. Do not mark every selected row pending
-      // from an aggregate result; refresh from the authoritative server rows.
-      selection.clear()
-      onMutationComplete?.()
-      return
-    }
-
-    if (action === 'bulk_enable_portal') ids.forEach(id => applyLocal(id, 'enable_portal'))
-    if (action === 'bulk_suspend') ids.forEach(id => applyLocal(id, 'suspend_access'))
+    const sending = action === 'bulk_send_invitation'
     selection.clear()
-    onMutationComplete?.()
+    void mutate({
+      key: action,
+      apply: list =>
+        sending ? markBusy(list, ids, 'sending') : markBusy(applyRowAction(list, ids, 'suspend_access'), ids, 'saving'),
+      serverAction: true,
+      commit: async () => {
+        const result = await memberBulkAction(action, ids)
+        return sending && result.invitationCreated ? result : unwrapMessage(result)
+      },
+      // Invitation outcomes differ per member and the result only has totals, so the
+      // statuses come from the refreshed server rows.
+      confirm: () => list => (sending ? list : applyRowAction(list, ids, 'suspend_access')),
+      onSuccess: result => (result.success ? toast.success(result.message) : toast.error(result.message)),
+      onRollback: err => {
+        // Not picked again: one more tap would message everyone twice.
+        if (sending && warnMaybeSent(err)) return true
+        selection.restore(ids)
+        return false
+      },
+    })
   }
+
+  const selectionBusy = rows.some(r => r.busy && selection.isSelected(r.memberId))
 
   const chips: Array<{ id: FilterId; label: string; count: number }> = [
     { id: 'all', label: 'All', count: rows.length },
@@ -178,8 +188,8 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
           <span className="text-sm font-semibold text-brand-700 mr-1">
             {selection.count} selected
           </span>
-          <BulkButton label="Send invitation" action="bulk_send_invitation" onRun={handleBulk} isPending={isPending} isBusy={isBusy} />
-          <BulkButton label="Block" action="bulk_suspend" onRun={handleBulk} isPending={isPending} isBusy={isBusy} />
+          <BulkButton label="Send invitation" action="bulk_send_invitation" onRun={handleBulk} isPending={isPending} disabled={selectionBusy} />
+          <BulkButton label="Block" action="bulk_suspend" onRun={handleBulk} isPending={isPending} disabled={selectionBusy} />
           <button
             type="button"
             onClick={selection.clear}
@@ -198,8 +208,8 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
         />
       ) : (
         <>
-          {/* Phone: one card per member; a 5-column table does not fit 360px. */}
-          <div className="md:hidden">
+          {/* Phone and tablet: one card per member; a 5-column table does not fit there. */}
+          <div className="lg:hidden">
             <label className="flex items-center gap-3 min-h-[44px] text-sm font-semibold text-slate-600">
               <input
                 type="checkbox"
@@ -228,8 +238,8 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
                       <span className="text-xs text-slate-500">Last opened: {lastOpenedText(row.lastLogin, now)}</span>
                     </div>
                     <div className="flex items-center justify-end gap-1 mt-2">
-                      <PrimaryAction row={row} onAction={handleRowAction} isBusy={isBusy} isPending={isPending} />
-                      <RowMenu row={row} onAction={handleRowAction} isBusy={isBusy} isPending={isPending} />
+                      <PrimaryAction row={row} onAction={handleRowAction} />
+                      <RowMenu row={row} onAction={handleRowAction} />
                     </div>
                   </div>
                 </li>
@@ -237,7 +247,7 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
             </ul>
           </div>
 
-          <div className="hidden md:block">
+          <div className="hidden lg:block">
             <TableWrap>
               <thead>
                 <tr>
@@ -273,8 +283,8 @@ export default function MemberPortalTable({ rows: initialRows, onMutationComplet
                     <Td className="text-slate-500">{lastOpenedText(row.lastLogin, now)}</Td>
                     <Td className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <PrimaryAction row={row} onAction={handleRowAction} isBusy={isBusy} isPending={isPending} />
-                        <RowMenu row={row} onAction={handleRowAction} isBusy={isBusy} isPending={isPending} />
+                        <PrimaryAction row={row} onAction={handleRowAction} />
+                        <RowMenu row={row} onAction={handleRowAction} />
                       </div>
                     </Td>
                   </Tr>
@@ -339,29 +349,25 @@ function StatusCell({ row }: { row: MemberPortalRow }) {
     <div className="flex flex-wrap items-center gap-1.5">
       <Badge tone={APP_USE_TONE[status]}>{APP_USE_LABEL[status]}</Badge>
       {row.invitationStatus === 'expired' && <span className="text-xs text-slate-400">Invite expired</span>}
+      {row.busy && (
+        <span className="text-xs font-semibold text-slate-500">{row.busy === 'sending' ? 'Sending...' : 'Saving...'}</span>
+      )}
     </div>
   )
 }
 
-function PrimaryAction({
-  row, onAction, isBusy, isPending,
-}: {
-  row: MemberPortalRow
-  onAction: RowHandler
-  isBusy: boolean
-  isPending: (key: string) => boolean
-}) {
+function PrimaryAction({ row, onAction }: { row: MemberPortalRow; onAction: RowHandler }) {
   const primary = primaryAction(row)
   if (!primary) return null
-  const pending = isPending(`${row.memberId}:${primary.action}`)
   return (
     <button
       type="button"
-      onClick={() => void onAction(row, primary.action)}
-      disabled={isBusy}
+      onClick={() => onAction(row, primary.action)}
+      disabled={Boolean(row.busy)}
+      aria-busy={Boolean(row.busy)}
       className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[32px] px-3 rounded-lg bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 disabled:opacity-60 transition-colors whitespace-nowrap"
     >
-      {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : primary.icon}
+      {row.busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : primary.icon}
       {primary.label}
     </button>
   )
@@ -370,20 +376,22 @@ function PrimaryAction({
 // ─── Bulk action button ──────────────────────────────────────────────────────
 
 function BulkButton({
-  label, action, onRun, isPending, isBusy,
+  label, action, onRun, isPending, disabled,
 }: {
   label: string
   action: MemberBulkAction
-  onRun: (action: MemberBulkAction) => Promise<void>
+  onRun: (action: MemberBulkAction) => void
   isPending: (key: string) => boolean
-  isBusy: boolean
+  /** A selected row is still being saved. */
+  disabled: boolean
 }) {
   const pending = isPending(action)
   return (
     <button
       type="button"
       onClick={() => onRun(action)}
-      disabled={isBusy}
+      disabled={disabled || pending}
+      aria-busy={pending}
       className="inline-flex items-center gap-1.5 min-h-[44px] md:min-h-0 px-3 py-1.5 bg-surface border border-brand-200 text-brand-700 text-xs font-semibold rounded-lg hover:bg-brand-100/50 disabled:opacity-50 transition-colors"
     >
       {pending && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -395,12 +403,10 @@ function BulkButton({
 // ─── Row action dropdown ─────────────────────────────────────────────────────
 
 function RowMenu({
-  row, onAction, isBusy, isPending,
+  row, onAction,
 }: {
   row: MemberPortalRow
   onAction: RowHandler
-  isBusy: boolean
-  isPending: (key: string) => boolean
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -424,14 +430,14 @@ function RowMenu({
   const blocked = appUseStatus(row) === 'blocked'
 
   // "Sign out of the app" and "Reset password" were removed: the server never implemented them.
-  const rowPending = isPending(`${row.memberId}:suspend_access`)
+  const rowPending = Boolean(row.busy)
 
   // "Block access" is the only item left, so a blocked row has nothing to show.
   if (blocked && !rowPending) return null
 
   function choose(action: MemberRowAction) {
     setOpen(false)
-    void onAction(row, action)
+    onAction(row, action)
   }
 
   return (
@@ -439,7 +445,7 @@ function RowMenu({
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
-        disabled={isBusy && !rowPending}
+        disabled={rowPending}
         aria-label={`More actions for ${row.memberName}`}
         aria-haspopup="menu"
         aria-expanded={open}

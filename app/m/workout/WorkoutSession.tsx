@@ -1,16 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import posthog from 'posthog-js'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { Sheet } from '@/components/ui/motion'
 import { DialCaption, DialNumber, DialRing } from '@/components/member/DialRing'
-import { api } from '@/lib/api/client'
 import { spring } from '@/lib/motion'
 import { PROGRESS_LIMITS, normaliseExerciseName, type LastWeights } from '@/types/progress'
 import WorkoutComplete, { type SaveState } from './WorkoutComplete'
+import { saveWorkout } from './outbox'
+import { clearDraft, resumedLog, writeDraft, type SessionDraft } from './sessionDraft'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -35,6 +34,9 @@ interface Props {
   dayLabel: string
   exercises: SessionExercise[]
   lastWeights: LastWeights
+  memberId: string
+  /** Carry on with this one instead of starting from the first set. */
+  resume?: SessionDraft
   onFinish: () => void
   onBack: () => void
 }
@@ -99,8 +101,7 @@ export function lastTimeText(weights: (number | null)[] | undefined): string | n
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export default function WorkoutSession({ programName, dayLabel, exercises, lastWeights, onFinish, onBack }: Props) {
-  const router = useRouter()
+export default function WorkoutSession({ programName, dayLabel, exercises, lastWeights, memberId, resume, onFinish, onBack }: Props) {
   const reduce = useReducedMotion()
   // Build the full log structure on mount
   const initialLog = useMemo<ExerciseLog[]>(() =>
@@ -120,16 +121,21 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
     })),
   [exercises, lastWeights])
 
-  const [log, setLog] = useState<ExerciseLog[]>(initialLog)
-  const [currentExIdx, setCurrentExIdx] = useState(0)
-  const [currentSetIdx, setCurrentSetIdx] = useState(0)
-  const [sessionStartedAt] = useState(Date.now())
-  const [elapsed, setElapsed] = useState(0)
+  const [log, setLog] = useState<ExerciseLog[]>(() => (resume ? resumedLog(resume, Date.now()) : initialLog))
+  const [currentExIdx, setCurrentExIdx] = useState(resume?.exIdx ?? 0)
+  const [currentSetIdx, setCurrentSetIdx] = useState(resume?.setIdx ?? 0)
+  // Shifted when carrying on, so the time away is not counted as training.
+  const [sessionStartedAt] = useState(() => Date.now() - (resume?.elapsedMs ?? 0))
+  const [elapsed, setElapsed] = useState(resume?.elapsedMs ?? 0)
   const [isComplete, setIsComplete] = useState(false)
   const [saveState, setSaveState] = useState<SaveState>('saving')
-  const clientIdRef = useRef(newClientId())
-  const startedAtRef = useRef(new Date(sessionStartedAt).toISOString())
+  const clientIdRef = useRef(resume?.clientId ?? newClientId())
+  const startedAtRef = useRef(resume?.startedAt ?? new Date(sessionStartedAt).toISOString())
   const saveStartedRef = useRef(false)
+  // "Complete set" is replaced under the finger by Skip Rest, the next set or Done: the second half of
+  // a double tap must not press that one too.
+  const completedAtRef = useRef(0)
+  const isSecondTap = () => Date.now() - completedAtRef.current < 500
 
   // Rest timer state
   const [restCountdown, setRestCountdown] = useState(0)
@@ -174,6 +180,24 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
     })
   }, [currentExIdx])
 
+  // Kept from the first set done or weight typed. Opening a workout and leaving stores nothing.
+  const touchedRef = useRef(!!resume)
+  useEffect(() => {
+    if (!touchedRef.current || isComplete) return
+    const now = Date.now()
+    writeDraft(memberId, {
+      clientId: clientIdRef.current,
+      programName,
+      dayLabel,
+      startedAt: startedAtRef.current,
+      savedAt: now,
+      elapsedMs: now - sessionStartedAt,
+      exIdx: currentExIdx,
+      setIdx: currentSetIdx,
+      log,
+    })
+  }, [log, currentExIdx, currentSetIdx, isComplete, memberId, programName, dayLabel, sessionStartedAt])
+
   const currentExercise = log[currentExIdx]
   const currentSet = currentExercise?.sets[currentSetIdx]
   const weightInvalid = currentSet ? parseWeight(currentSet.actualWeight) === undefined : false
@@ -184,6 +208,9 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
 
   const completeSet = useCallback(() => {
     const now = Date.now()
+    if (now - completedAtRef.current < 500) return
+    completedAtRef.current = now
+    touchedRef.current = true
 
     setLog(prev => {
       const next = [...prev]
@@ -238,6 +265,7 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
   }, [currentExIdx, currentSetIdx, currentExercise, currentSet, log.length])
 
   const setWeight = (text: string) => {
+    touchedRef.current = true
     setLog(prev => prev.map((ex, ei) => ei !== currentExIdx ? ex : {
       ...ex,
       sets: ex.sets.map((s, si) => si === currentSetIdx ? { ...s, actualWeight: text } : s),
@@ -246,34 +274,28 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
 
   const saveSession = useCallback(async () => {
     setSaveState('saving')
-    try {
-      await api.post('/api/member/workout-sessions', {
-        client_id: clientIdRef.current,
-        program_name: programName,
-        day_label: dayLabel,
-        started_at: startedAtRef.current,
-        duration_seconds: Math.round(elapsed / 1000),
-        exercises: log.map(ex => ({
-          name: ex.exercise.name,
-          sets: ex.sets.map(s => {
-            const reps = parseInt(s.planned.reps ?? '', 10)
-            return {
-              reps: Number.isFinite(reps) ? reps : null,
-              weight_kg: parseWeight(s.actualWeight) ?? null,
-              done: s.completed,
-            }
-          }),
-        })),
-      })
-      posthog.capture('workout_session_saved', {
-        duration_seconds: Math.round(elapsed / 1000),
-        exercise_count: log.length,
-        completed_set_count: log.reduce((total, exercise) => total + exercise.sets.filter(set => set.completed).length, 0),
-      })
-      setSaveState('saved')
-    } catch {
-      setSaveState('error')
-    }
+    // Kept in the outbox until the server confirms, even if this screen is closed first.
+    const saved = await saveWorkout({
+      client_id: clientIdRef.current,
+      program_name: programName,
+      day_label: dayLabel,
+      started_at: startedAtRef.current,
+      // The server takes at most a day: a session left open overnight must still save.
+      duration_seconds: Math.min(Math.round(elapsed / 1000), 86400),
+      exercises: log.map(ex => ({
+        // The server refuses names over 80 characters, and a refused workout could never be saved.
+        name: ex.exercise.name.trim().slice(0, 80) || 'Exercise',
+        sets: ex.sets.map(s => {
+          const reps = parseInt(s.planned.reps ?? '', 10)
+          return {
+            reps: Number.isFinite(reps) ? reps : null,
+            weight_kg: parseWeight(s.actualWeight) ?? null,
+            done: s.completed,
+          }
+        }),
+      })),
+    })
+    setSaveState(saved ? 'saved' : 'error')
   }, [programName, dayLabel, elapsed, log])
 
   // Save once when the session completes; Retry re-sends the same client_id.
@@ -281,9 +303,12 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
     if (!isComplete || saveStartedRef.current) return
     saveStartedRef.current = true
     void saveSession()
-  }, [isComplete, saveSession])
+    // saveSession has put it in the outbox by now, before its request.
+    clearDraft(memberId)
+  }, [isComplete, saveSession, memberId])
 
   const skipRest = useCallback(() => {
+    if (Date.now() - completedAtRef.current < 500) return
     setRestCountdown(0)
     setIsResting(false)
   }, [])
@@ -304,7 +329,7 @@ export default function WorkoutSession({ programName, dayLabel, exercises, lastW
           totalElapsedMs={elapsed}
           saveState={saveState}
           onRetrySave={() => void saveSession()}
-          onDone={() => { router.refresh(); onFinish() }}
+          onDone={() => { if (!isSecondTap()) onFinish() }}
         />
       </motion.div>
     )

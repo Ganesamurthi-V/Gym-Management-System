@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import { Loader2, Upload } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { clearPaymentDraft } from './paymentDraft'
+import { MAX_SEND_BYTES, shrinkProof } from './shrinkProof'
 
 const MAX_BYTES = 10 * 1024 * 1024
 const ALLOWED = ['image/jpeg', 'image/png', 'application/pdf']
@@ -23,23 +23,31 @@ export default function ProofUpload({
   const [txn, setTxn] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Stays locked after the server accepts it, while the page refreshes, so it cannot be sent twice.
+  const [sent, setSent] = useState(false)
 
   const onFile = (f: File | null) => {
     setError(null)
     if (!f) { setFile(null); return }
     if (!ALLOWED.includes(f.type)) { setFile(null); setError('Please choose a JPG, PNG or PDF file.'); return }
     if (f.size > MAX_BYTES) { setFile(null); setError('That file is larger than 10 MB. Please choose a smaller one.'); return }
+    if (f.type === 'application/pdf' && f.size > MAX_SEND_BYTES) { setFile(null); setError('That PDF is larger than 4 MB. Please send a screenshot of the payment instead.'); return }
     setFile(f)
   }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting || disabled || !file) return
+    if (submitting || sent || disabled || !file) return
     setSubmitting(true)
     setError(null)
     try {
-      const message = await onSubmit(file, txn.trim())
-      if (!message) clearPaymentDraft()
+      const small = await shrinkProof(file)
+      if (!small) { setError('That photo is too large to send. Please send a screenshot instead.'); return }
+      const message = await onSubmit(small, txn.trim())
+      if (!message) {
+        clearPaymentDraft()
+        setSent(true)
+      }
       setError(message)
     } finally {
       setSubmitting(false)
@@ -66,7 +74,7 @@ export default function ProofUpload({
             <Upload aria-hidden="true" className="h-6 w-6 shrink-0 text-slate-600" />
             <span className="max-w-full break-all">{file ? file.name : 'Add screenshot or PDF'}</span>
           </label>
-          <p id="proof-file-hint" className="mt-1.5 text-sm text-slate-500">JPG, PNG or PDF, up to 10 MB</p>
+          <p id="proof-file-hint" className="mt-1.5 text-sm text-slate-500">JPG or PNG up to 10 MB, or PDF up to 4 MB</p>
         </div>
         <div>
           <label htmlFor="proof-txn" className="mb-2 block text-[15px] font-semibold text-slate-900">
@@ -84,11 +92,12 @@ export default function ProofUpload({
         </div>
       </div>
 
-      <p aria-live="polite" className={cn('text-[15px] font-medium text-red-600', !error && 'hidden')}>{error}</p>
+      {error && <p role="alert" className="text-[15px] font-medium text-red-600">{error}</p>}
+      {sent && <p role="status" className="text-[15px] font-medium text-emerald-600">Sent to your gym. Waiting for them to confirm.</p>}
 
-      <button type="submit" disabled={!file || submitting || disabled} className="pill-btn">
+      <button type="submit" disabled={!file || submitting || sent || disabled} aria-busy={submitting} className="pill-btn">
         {submitting ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Upload aria-hidden="true" className="h-4 w-4" />}
-        {submitting ? 'Submitting…' : 'Submit for confirmation'}
+        {submitting ? 'Submitting…' : sent ? 'Submitted' : 'Submit for confirmation'}
       </button>
     </form>
   )

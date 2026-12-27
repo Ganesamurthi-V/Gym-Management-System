@@ -19,6 +19,12 @@ export async function POST(req: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return apiError(401, 'FORBIDDEN', 'Unauthorized')
 
+  // The login that finished the workout, sent by the outbox. It only ever refuses: the row is still filed by auth.uid().
+  const finishedBy = req.headers.get('x-workout-owner')
+  if (finishedBy && finishedBy !== user.id) {
+    return apiError(403, 'FORBIDDEN', 'Another member is signed in. Sign in again as yourself to save this.')
+  }
+
   const { allowed } = await checkRateLimit(user.id, 'POST /api/member/workout-sessions', 20)
   if (!allowed) return apiError(429, 'RATE_LIMITED', 'Too many requests. Please try again later.')
 

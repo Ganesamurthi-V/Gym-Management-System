@@ -1,6 +1,8 @@
 import { Suspense } from 'react' // Force recompile
 import { createClient } from '@/lib/supabase/server'
 import { requireOwnerAccess } from '@/lib/owner/access'
+import { addDaysIso } from '@/lib/progress/plan'
+import { todayIST } from '@/lib/utils'
 import { AttendanceLogClient } from './AttendanceLogClient'
 import { RequestLogger, apiLogger } from '@/lib/logger'
 
@@ -12,10 +14,6 @@ async function getAttendanceLogs(gymId: string, logger: RequestLogger) {
 
   logger.start('FETCH_LOGS')
   // Fetch the last 7 days by default to keep the initial load fast
-  const today = new Date()
-  const sevenDaysAgo = new Date(today)
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
-  
   const { data: logs, error } = await supabase
     .from('attendance')
     .select(`
@@ -23,7 +21,7 @@ async function getAttendanceLogs(gymId: string, logger: RequestLogger) {
       members!fk_attendance_member_same_gym ( id, name, member_number, phone )
     `)
     .eq('gym_id', gymId)
-    .gte('date', sevenDaysAgo.toISOString().split('T')[0])
+    .gte('date', addDaysIso(todayIST(), -7))
     .order('date', { ascending: false })
     .order('created_at', { ascending: false })
     .limit(1000)

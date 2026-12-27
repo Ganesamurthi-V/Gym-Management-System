@@ -8,6 +8,7 @@ import { spring } from '@/lib/motion'
 import { CountUp, Stagger, StaggerItem } from '@/components/ui/motion'
 import { DialRing } from '@/components/member/DialRing'
 import { MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { unsentKeptText } from './outbox'
 
 // ─── Types (mirrored from WorkoutSession) ────────────────────────────────────
 
@@ -254,14 +255,14 @@ export default function WorkoutComplete({ programName, dayLabel, log, totalElaps
         </div>
 
         {/* Save status; never blocks the summary */}
-        <p className="text-center text-[15px] leading-[21px] text-slate-500" role="status">
+        <p className="text-center text-[15px] leading-[21px] text-slate-500" role={saveState === 'error' ? 'alert' : 'status'}>
           {saveState === 'saving' && 'Saving...'}
           {saveState === 'saved' && (
             <>Saved to your history. <Link href="/m/progress/workouts" className="font-bold text-slate-900 underline">View</Link></>
           )}
           {saveState === 'error' && (
             <>
-              <span className="text-red-600">Could not save. Try again</span>{' '}
+              <span className="text-red-600">Could not save. {unsentKeptText()}</span>{' '}
               <button type="button" onClick={onRetrySave} className="min-h-11 px-3 font-bold text-slate-900 underline">
                 Retry
               </button>

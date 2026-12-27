@@ -73,7 +73,8 @@ const ERROR_COPY: Record<string, string> = {
 }
 
 function errorText(err: unknown): string {
-  if (err instanceof GymFlowAPIError) return ERROR_COPY[err.code] ?? err.message
+  // UNKNOWN is a reply with no message of ours in it ("HTTP 502"); do not show that to a member.
+  if (err instanceof GymFlowAPIError && err.code !== 'UNKNOWN') return ERROR_COPY[err.code] ?? err.message
   return 'Something went wrong. Please try again.'
 }
 
@@ -305,6 +306,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
           type="button"
           onClick={pay}
           disabled={busy}
+          aria-busy={busy}
           className="pill-btn"
         >
           {busy ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <CreditCard aria-hidden="true" className="h-5 w-5" />}
@@ -314,8 +316,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
 
       {message && (
         <p
-          role="status"
-          aria-live="polite"
+          role={phase === 'error' ? 'alert' : 'status'}
           className={cn(
             'flex items-start gap-2 rounded-2xl border font-medium',
             phase === 'cancelled' ? 'px-3 py-2 text-sm' : 'p-3 text-sm',

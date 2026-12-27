@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, addDaysIso, adviceFor, buildPlan, buildStructuredPlan, planMessage, targetDateValid, type PlanInput } from '@/lib/progress/plan'
+import { addDays, addDaysIso, buildPlan, buildStructuredPlan, foodList, planMessage, targetDateValid, weekList, type PlanInput } from '@/lib/progress/plan'
 import { bodyProfileSchema } from '@/lib/progress/validate'
 
 const TODAY = '2026-10-28'
@@ -81,17 +81,43 @@ describe('buildPlan progress', () => {
   })
 })
 
-describe('adviceFor', () => {
-  it('computes protein grams for the weight and gives 3 to 4 tips', () => {
-    const tips = adviceFor('lose_fat', 60)
-    expect(tips.length).toBeGreaterThanOrEqual(3)
-    expect(tips.length).toBeLessThanOrEqual(4)
-    expect(tips.join(' ')).toContain('84 to 120 g')
-    for (const g of ['build_muscle', 'gain_weight', 'stay_fit'] as const) {
-      const t = adviceFor(g, 60)
-      expect(t.length).toBeGreaterThanOrEqual(3)
-      expect(t.length).toBeLessThanOrEqual(4)
+describe('weekList and foodList', () => {
+  const values = (l: { rows: { label: string; value: string }[] }) => l.rows.map((r) => [r.label, r.value])
+  const tail = [['Full rest', '1 day'], ['Weigh in', 'Once, same morning'], ['Tape measure', 'Every 4 weeks']]
+
+  it('week: 3 strength days and light cardio for gain goals', () => {
+    for (const g of ['build_muscle', 'gain_weight'] as const) {
+      expect(values(weekList(g))).toEqual([['Strength training', '3 days'], ['Light cardio', '75 to 150 minutes'], ...tail])
     }
+  })
+  it('week: 2 or more strength days otherwise', () => {
+    for (const g of ['lose_fat', 'stay_fit'] as const) {
+      expect(values(weekList(g))).toEqual([['Strength training', '2 days or more'], ['Moderate activity', 'About 150 minutes'], ...tail])
+      expect(weekList(g).note).toBe('Cover all major muscle groups (WHO 2020).')
+    }
+  })
+  it('food: lose_fat', () => {
+    const f = foodList('lose_fat', 60)
+    expect(values(f)).toEqual([
+      ['Protein', '84 to 120 g a day'], ['Calories', '500 to 1,000 less a day'],
+      ['Safe pace', '0.45 to 0.9 kg a week'], ['Sleep', 'Full nights'],
+    ])
+    expect(f.note).toContain('ISSN 2017 and CDC')
+  })
+  it('food: gain goals have no calorie numbers', () => {
+    for (const g of ['build_muscle', 'gain_weight'] as const) {
+      const f = foodList(g, 60)
+      expect(values(f)).toEqual([
+        ['Protein', '84 to 120 g a day'], ['Calories', 'A little above your usual'],
+        ['Healthy pace', '0.25 to 0.5 kg a week'], ['Sleep', 'Full nights'],
+      ])
+      expect(f.note).toContain('not moved in 2 weeks')
+    }
+  })
+  it('food: stay_fit, and no protein row without a weight', () => {
+    expect(values(foodList('stay_fit', 60))).toEqual([['Protein', '84 to 120 g a day'], ['Sleep', 'Full nights']])
+    expect(values(foodList('stay_fit', null))).toEqual([['Sleep', 'Full nights']])
+    expect(foodList('lose_fat', null).rows.map((r) => r.label)).not.toContain('Protein')
   })
 })
 
@@ -128,29 +154,15 @@ describe('buildStructuredPlan', () => {
     expect(last).toEqual({ week: 13, date: '2027-01-27', expectedWeightKg: 72 })
     expect(s.milestones[0].date).toBe(addDays(TODAY, 14))
     expect(s.milestones[0].expectedWeightKg).toBe(78.8)
-    expect(s.nutrition[0]).toContain('112 to 160 g')
-    expect(s.nutrition.join(' ')).toContain('500 to 1,000 kcal')
     expect(s.checkpointsToday?.milestone.date).toBe(s.milestones[0].date)
   })
   it('under 14 days gives one end checkpoint; long plans cap at 8', () => {
     expect(buildStructuredPlan({ ...base, targetWeightKg: 79, targetDate: addDays(TODAY, 10) }, TODAY).milestones).toHaveLength(1)
     expect(buildStructuredPlan({ ...base, targetDate: addDays(TODAY, 730) }, TODAY).milestones).toHaveLength(8)
   })
-  it('too fast adds an extend-days warning', () => {
-    const s = buildStructuredPlan({ ...base, targetWeightKg: 65, targetDate: '2026-12-09' }, TODAY)
-    expect(s.nutrition.some((l) => l.includes('Extend your days'))).toBe(true)
-  })
-  it('build_muscle: 3 strength days, light cardio, no calorie numbers', () => {
-    const s = buildStructuredPlan({ ...base, goal: 'build_muscle', targetWeightKg: 84 }, TODAY)
-    expect(s.weekly[0]).toContain('3 days')
-    expect(s.weekly[1]).toContain('Light cardio')
-    expect(s.nutrition.join(' ')).not.toContain('kcal')
-  })
-  it('stay_fit has no milestones; all lines are short', () => {
+  it('stay_fit has no milestones', () => {
     const s = buildStructuredPlan({ ...base, goal: 'stay_fit' }, TODAY)
     expect(s.milestones).toEqual([])
     expect(s.checkpointsToday).toBeNull()
-    expect(s.nutrition).toHaveLength(1)
-    for (const l of [...s.weekly, ...s.nutrition]) expect(l.length).toBeLessThan(140)
   })
 })

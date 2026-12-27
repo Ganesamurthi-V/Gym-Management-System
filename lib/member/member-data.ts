@@ -45,6 +45,8 @@ import { timed } from '@/lib/perf'
 import { planAllowsMemberApp, computeSubscriptionState } from '@/lib/subscription-utils'
 import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import type { Member, Gym, Membership, Attendance, WorkoutProgram } from '@/types/member-db'
+import { countDaysInWindow, weekWindow } from '@/lib/gamification/periods'
+import { attendedDays } from '@/lib/gamification/streak'
 import { mapMemberGamification } from '@/lib/gamification/mapMemberGamification'
 import { leaderboardRpcArgs, mapLeaderboard } from '@/lib/gamification/mapLeaderboard'
 import type { LeaderboardBoard, LeaderboardRow, MemberGamification } from '@/lib/gamification/types'
@@ -323,13 +325,13 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
   const records = (error ? [] : data ?? []) as Attendance[]
 
   const now = new Date()
-  const startOfWeek = new Date(now)
-  startOfWeek.setDate(now.getDate() - now.getDay())
-  startOfWeek.setHours(0, 0, 0, 0)
-
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
 
-  let thisWeekCount = 0
+  // Same rule as the weekly goal on Home (days in the last seven, IST), so the two pages never disagree.
+  const thisWeekCount = countDaysInWindow(
+    attendedDays(records.map((r) => ({ date: r.date, createdAt: r.created_at }))),
+    weekWindow(now),
+  )
   let thisMonthCount = 0
   const checkedInDates = new Set<string>()
 
@@ -337,7 +339,6 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
     checkedInDates.add(r.date)
     const d = new Date(r.date)
     if (d >= startOfMonth) thisMonthCount++
-    if (d >= startOfWeek) thisWeekCount++
   }
 
   return {

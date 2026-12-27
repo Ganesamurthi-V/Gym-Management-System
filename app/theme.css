@@ -538,3 +538,101 @@
   --c-brand-800: 191 219 254;
   --c-brand-900: 219 234 254;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   Member app palette: charcoal and silver
+   ══════════════════════════════════════════════════════════════════════════════
+   Scoped to pages that render MemberShell (`data-member-app`), so the owner console, /auth and
+   /activate keep their own look. The scope sits on <html> through :has() rather than on the shell
+   itself, because sheets, dialogs and toasts are portalled to <body> and would miss it otherwise.
+   `brand` tints and text become neutrals here; filled controls use `bg-emphasis`, which inverts.
+*/
+:root { --c-hero: 23 24 26; }
+
+html:has([data-member-app]) {
+  /* The 66px floating menu plus the 16px under it. */
+  --bottom-nav-height: 5.125rem;
+
+  --c-surface: 255 255 255;
+  --c-surface-secondary: 244 245 246;
+  --c-surface-card: 255 255 255;
+  --c-surface-border: 228 230 233;
+  --c-surface-sunken: 238 240 242;
+
+  --c-slate-50: 244 245 246;
+  --c-slate-100: 238 240 242;
+  --c-slate-200: 228 230 233;
+  --c-slate-300: 201 205 211;
+  --c-slate-400: 110 115 123;
+  --c-slate-500: 91 96 104;
+  --c-slate-600: 74 79 87;
+  --c-slate-700: 52 55 59;
+  --c-slate-800: 41 43 46;
+  --c-slate-900: 23 24 26;
+
+  --c-brand-50: 238 240 242;
+  --c-brand-100: 230 232 235;
+  --c-brand-200: 201 205 211;
+  --c-brand-600: 23 24 26;
+  --c-brand-700: 23 24 26;
+  --c-brand-800: 23 24 26;
+  --c-brand-900: 23 24 26;
+
+  --c-emphasis: 23 24 26;
+  --c-emphasis-hover: 41 43 46;
+  --c-emphasis-fg: 255 255 255;
+}
+
+/* A phone held sideways is under 500px tall: a slimmer menu (BottomNav), so it hides less of the page. */
+@media (max-height: 500px) {
+  html:has([data-member-app]) { --bottom-nav-height: 3.875rem; }
+}
+
+html.dark:has([data-member-app]) {
+  /* Page, header panel, card: each one step lighter, so cards still float over the panel. */
+  --c-surface-secondary: 16 17 19;
+  --c-hero: 26 27 30;
+  --c-surface: 38 40 44;
+  --c-surface-card: 38 40 44;
+  --c-surface-border: 58 61 66;
+  --c-surface-sunken: 12 13 14;
+
+  --c-slate-50: 28 30 33;
+  --c-slate-100: 48 50 54;
+  --c-slate-200: 58 61 66;
+  --c-slate-300: 90 94 101;
+  --c-slate-400: 150 155 162;
+  --c-slate-500: 180 184 190;
+  --c-slate-600: 200 204 209;
+  --c-slate-700: 214 217 221;
+  --c-slate-800: 232 234 237;
+  --c-slate-900: 245 246 247;
+
+  --c-brand-50: 48 50 54;
+  --c-brand-100: 58 61 66;
+  --c-brand-200: 90 94 101;
+  --c-brand-600: 245 246 247;
+  --c-brand-700: 245 246 247;
+  --c-brand-800: 245 246 247;
+  --c-brand-900: 245 246 247;
+
+  --c-emphasis: 240 241 243;
+  --c-emphasis-hover: 214 217 221;
+  --c-emphasis-fg: 23 24 26;
+}
+
+/* next/font puts --font-sora on <body>, so the member face has to be swapped there too. */
+html body:has([data-member-app]) { --font-sora: var(--font-figtree); }
+
+/* globals.css hides body's sideways overflow, which turns body into a scroll box and stops every
+   `position: sticky` on the page (top bar, Start workout). `clip` hides it without that. */
+html body:has([data-member-app]) { overflow-x: clip; }
+
+/* Shared owner classes and the route progress bar paint literal brand blue. */
+html:has([data-member-app]) .btn-primary {
+  background: rgb(var(--c-emphasis));
+  color: rgb(var(--c-emphasis-fg));
+  box-shadow: none;
+}
+html:has([data-member-app]) .input-field:focus { --tw-ring-color: rgb(var(--c-emphasis)); }
+html:has([data-member-app]) #nprogress .bar { background: #B4B8BE !important; }

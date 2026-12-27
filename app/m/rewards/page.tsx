@@ -3,7 +3,9 @@ import {
   getMemberMemberships,
   getMemberAttendance,
   getMemberGamification,
+  getMemberLeaderboard,
 } from '@/lib/member/member-data'
+import { getMemberNotifications } from '@/lib/member/notifications'
 import { getServerClient } from '@/lib/supabase/server'
 import { startPageTimer, timed } from '@/lib/perf'
 import { evaluateAchievements } from '@/lib/member/achievements/evaluator'
@@ -15,6 +17,7 @@ import {
 } from '@/lib/member/achievements/merge'
 import type { Achievement, MemberStats } from '@/lib/member/achievements/types'
 import { levelFromXp } from '@/lib/gamification/xp'
+import { NotificationBell } from '@/components/member/NotificationBell'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import RewardsClient from './RewardsClient'
 
@@ -51,14 +54,15 @@ async function recordAchievements(codes: string[]): Promise<RecordedAchievement[
 export default async function RewardsPage() {
   const done = startPageTimer('rewards')
 
-  // All four are independent, so this is one round trip. The gamification RPC
+  // All five are independent, so this is one round trip. The gamification RPC
   // takes no argument and resolves the member from auth.uid(); it used to take
   // a member id and trust it, which leaked across gyms.
-  const [data, game, memberships, attendance] = await Promise.all([
+  const [data, game, memberships, attendance, notifications] = await Promise.all([
     getMemberWithGym(),
     getMemberGamification(),
     getMemberMemberships(),
     getMemberAttendance(),
+    getMemberNotifications(),
   ])
   if (!data) {
     done()
@@ -93,7 +97,12 @@ export default async function RewardsPage() {
   // 2. Record it, and read back every unlock the member has ever earned. This
   //    is a second, sequential round trip (it depends on step 1); it is what
   //    stops a streak badge re-locking the day after a missed check-in.
-  const recorded = await recordAchievements(unlockedCodes(evaluated))
+  //    The leaderboard card joins this step: it must come after the plan gate
+  //    above, and here it costs no extra round trip.
+  const [recorded, weekRows] = await Promise.all([
+    recordAchievements(unlockedCodes(evaluated)),
+    getMemberLeaderboard('week'),
+  ])
   // 3. Recorded unlocks win over the live evaluation.
   const allAchievements: Achievement[] = mergeRecordedAchievements(evaluated, recorded)
 
@@ -106,9 +115,10 @@ export default async function RewardsPage() {
   done()
 
   return (
-    <>
-      <MemberTopBar variant="root" title="Rewards" memberName={member.name} />
+    <div className="page-wide">
+      <MemberTopBar variant="root" title="Rewards" memberName={member.name} actions={<NotificationBell latestAt={notifications.items[0]?.at ?? null} />} />
       <RewardsClient
+      weekRows={weekRows}
       xp={game.xp}
       level={level}
       levelTitle={levelTitle}
@@ -121,7 +131,7 @@ export default async function RewardsPage() {
       allAchievements={allAchievements}
       leaderboardsEnabled={game.leaderboardsEnabled}
     />
-    </>
+    </div>
   )
 }
 

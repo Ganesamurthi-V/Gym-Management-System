@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
-import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { RotateCw } from 'lucide-react'
 
 export default function MemberError({
   error,
@@ -15,21 +15,13 @@ export default function MemberError({
   }, [error])
 
   return (
-    <div className="flex min-h-[60dvh] flex-col items-center justify-center px-6 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50">
-        <AlertTriangle className="h-7 w-7 text-red-500" />
-      </div>
-      <h2 className="text-lg font-bold text-slate-900">Something went wrong</h2>
-      <p className="mt-2 max-w-xs text-sm leading-relaxed text-slate-500">
-        We couldn&apos;t load this page. This usually means a temporary connection issue.
-      </p>
-      <button
-        onClick={reset}
-        className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-brand-600 active:scale-95"
-      >
-        <RefreshCw className="h-4 w-4" />
-        Try again
-      </button>
+    <div className="mx-auto flex min-h-[80dvh] w-full max-w-lg flex-col items-center justify-center px-8 py-8 text-center">
+      <span className="flex h-[84px] w-[84px] items-center justify-center rounded-full bg-hero text-hero-silver">
+        <RotateCw aria-hidden="true" className="h-9 w-9" strokeWidth={1.75} />
+      </span>
+      <h1 className="mt-[22px] text-[26px] font-semibold leading-8 tracking-[-0.015em] text-slate-900">This page did not load</h1>
+      <p className="mb-6 mt-2 text-[17px] leading-[25px] text-slate-500">Check your internet connection, then try again.</p>
+      <button type="button" onClick={reset} className="pill-btn">Try again</button>
     </div>
   )
 }

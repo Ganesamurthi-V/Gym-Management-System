@@ -1,6 +1,5 @@
 'use client'
 
-import { Trophy } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { spring } from '@/lib/motion'
 import toast from 'react-hot-toast'
@@ -34,15 +33,12 @@ export function LeaderboardVisibilitySwitch({ initialVisible }: { initialVisible
   }
 
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-        <Trophy aria-hidden="true" className="h-4 w-4" />
-      </span>
+    <div className="flex min-h-[64px] items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <p id="leaderboard-visibility-label" className="text-sm font-semibold text-slate-800">
+        <p id="leaderboard-visibility-label" className="text-base font-semibold leading-[22px] text-slate-900">
           Show me on the gym leaderboard
         </p>
-        <p id="leaderboard-visibility-hint" className="mt-0.5 text-xs leading-relaxed text-slate-500">
+        <p id="leaderboard-visibility-hint" className="text-sm leading-[19px] text-slate-500">
           {visible
             ? 'Other members see your first name and initial with your rank.'
             : 'You are hidden from other members. You can still see your own rank.'}
@@ -56,19 +52,19 @@ export function LeaderboardVisibilitySwitch({ initialVisible }: { initialVisible
         aria-describedby="leaderboard-visibility-hint"
         aria-busy={saving}
         onClick={toggle}
-        // 44px tap target around a 24px-high track.
-        className="tap-target -my-2 -mr-2 flex shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        // 44px tap target around a 32px-high track.
+        className="tap-target flex min-h-[44px] shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-emphasis"
       >
         <span
-          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-            visible ? 'bg-brand-500' : 'bg-slate-300'
+          className={`relative inline-flex h-8 w-[52px] items-center rounded-full transition-colors ${
+            visible ? 'bg-emphasis' : 'bg-slate-300'
           }`}
         >
-          {/* `bg-white` on purpose: the knob sits on a filled control and must not flip in dark mode. */}
+          {/* The knob takes the fill's label colour when on: in dark mode the track is near-white. */}
           <motion.span
-            className="inline-block h-4 w-4 rounded-full bg-white shadow"
+            className={`inline-block h-[26px] w-[26px] rounded-full shadow ${visible ? 'bg-emphasis-fg' : 'bg-[#FFFFFF]'}`}
             initial={false}
-            animate={{ x: visible ? 24 : 4 }}
+            animate={{ x: visible ? 23 : 3 }}
             transition={reduce ? { duration: 0 } : spring}
           />
         </span>

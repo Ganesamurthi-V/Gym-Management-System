@@ -45,6 +45,7 @@
     "infra",
     "demo",
     "_archived",
+    "TokenEconomizer",
     "public/sw.js",
     "app/sw.ts"
   ]

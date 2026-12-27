@@ -1,11 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { Trophy } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { spring } from '@/lib/motion'
 import toast from 'react-hot-toast'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { unwrapAction } from '@/lib/optimistic/errors'
 import { setLeaderboardVisibility } from './actions'
 
 /**
@@ -16,56 +15,30 @@ import { setLeaderboardVisibility } from './actions'
  * looks broken and gets tapped twice.
  */
 export function LeaderboardVisibilitySwitch({ initialVisible }: { initialVisible: boolean }) {
-  const router = useRouter()
   const reduce = useReducedMotion()
-  const [visible, setVisible] = useState(initialVisible)
-  const [saving, setSaving] = useState(false)
-  // A ref as well as state: two taps in the same frame both see `saving` as false.
-  const savingRef = useRef(false)
+  const { value: visible, mutate, isPending } = useOptimistic(initialVisible)
+  const saving = isPending('visibility')
 
-  // The server value can change under us (background refresh, another device).
-  // Adopt it, except mid-save, where it would undo the optimistic state.
-  useEffect(() => {
-    if (!savingRef.current) setVisible(initialVisible)
-  }, [initialVisible])
-
-  async function toggle() {
-    if (savingRef.current) return
-    const previous = visible
-    const next = !previous
-
-    savingRef.current = true
-    setSaving(true)
-    setVisible(next)
-
-    try {
-      const result = await setLeaderboardVisibility(next)
-      if (!result.success) throw new Error(result.error)
-
-      setVisible(result.visible)
-      toast.success(result.visible ? 'You are shown on the leaderboard' : 'You are hidden from the leaderboard')
-      // The Router Cache keeps other tabs' payloads for up to 180 s; without
-      // this the leaderboard would keep showing the old "hidden" state.
-      router.refresh()
-    } catch (err) {
-      setVisible(previous)
-      toast.error(err instanceof Error && err.message ? err.message : 'Could not save. Please try again.')
-    } finally {
-      savingRef.current = false
-      setSaving(false)
-    }
+  function toggle() {
+    const next = !visible
+    // The hook refreshes afterwards: the Router Cache would keep showing the old state for 180 s.
+    void mutate({
+      key: 'visibility',
+      apply: () => next,
+      serverAction: true,
+      commit: async () => unwrapAction(await setLeaderboardVisibility(next)),
+      confirm: (result) => () => (result.success ? result.visible : next),
+      onSuccess: () => { toast.success(next ? 'You are shown on the leaderboard' : 'You are hidden from the leaderboard') },
+    })
   }
 
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-        <Trophy aria-hidden="true" className="h-4 w-4" />
-      </span>
+    <div className="flex min-h-[64px] items-center gap-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <p id="leaderboard-visibility-label" className="text-sm font-semibold text-slate-800">
+        <p id="leaderboard-visibility-label" className="text-base font-semibold leading-[22px] text-slate-900">
           Show me on the gym leaderboard
         </p>
-        <p id="leaderboard-visibility-hint" className="mt-0.5 text-xs leading-relaxed text-slate-500">
+        <p id="leaderboard-visibility-hint" className="text-sm leading-[19px] text-slate-500">
           {visible
             ? 'Other members see your first name and initial with your rank.'
             : 'You are hidden from other members. You can still see your own rank.'}
@@ -79,19 +52,19 @@ export function LeaderboardVisibilitySwitch({ initialVisible }: { initialVisible
         aria-describedby="leaderboard-visibility-hint"
         aria-busy={saving}
         onClick={toggle}
-        // 44px tap target around a 24px-high track.
-        className="tap-target -my-2 -mr-2 flex shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        // 44px tap target around a 32px-high track.
+        className="tap-target flex min-h-[44px] shrink-0 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-emphasis"
       >
         <span
-          className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-            visible ? 'bg-brand-500' : 'bg-slate-300'
+          className={`relative inline-flex h-8 w-[52px] items-center rounded-full transition-colors ${
+            visible ? 'bg-emphasis' : 'bg-slate-300'
           }`}
         >
-          {/* `bg-white` on purpose: the knob sits on a filled control and must not flip in dark mode. */}
+          {/* The knob takes the fill's label colour when on: in dark mode the track is near-white. */}
           <motion.span
-            className="inline-block h-4 w-4 rounded-full bg-white shadow"
+            className={`inline-block h-[26px] w-[26px] rounded-full shadow ${visible ? 'bg-emphasis-fg' : 'bg-[#FFFFFF]'}`}
             initial={false}
-            animate={{ x: visible ? 24 : 4 }}
+            animate={{ x: visible ? 23 : 3 }}
             transition={reduce ? { duration: 0 } : spring}
           />
         </span>

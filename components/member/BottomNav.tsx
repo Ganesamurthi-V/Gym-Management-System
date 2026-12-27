@@ -1,11 +1,15 @@
 'use client'
 
 import Link from 'next/link'
-import { BarChart3, Dumbbell, Home, Trophy } from 'lucide-react'
+import { createLucideIcon, Home, Trophy } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { spring } from '@/lib/motion'
 import { cn } from '@/lib/utils'
+
+// Lucide's own versions are a tilted dumbbell and a chart with axes; the menu uses these plainer shapes.
+const Barbell = createLucideIcon('Barbell', [['path', { d: 'M2 12h20M6 6v12M9 8v8M18 6v12M15 8v8', key: 'barbell' }]])
+const Bars = createLucideIcon('Bars', [['path', { d: 'M5 20V11M12 20V4M19 20v-6', key: 'bars' }]])
 
 /**
  * Four tabs keep each target wide on a 360px phone, so the active tab has room
@@ -21,8 +25,8 @@ const navItems: ReadonlyArray<{
   alsoActiveFor?: readonly string[]
 }> = [
   { href: '/m/home', label: 'Home', icon: Home },
-  { href: '/m/workout', label: 'Workout', icon: Dumbbell },
-  { href: '/m/progress', label: 'Progress', icon: BarChart3 },
+  { href: '/m/workout', label: 'Workout', icon: Barbell, alsoActiveFor: ['/m/progress/workouts'] },
+  { href: '/m/progress', label: 'Progress', icon: Bars },
   { href: '/m/rewards', label: 'Rewards', icon: Trophy, alsoActiveFor: ['/m/leaderboard'] },
 ]
 
@@ -34,18 +38,21 @@ export function BottomNav() {
   const pathname = usePathname()
   if (CHECKOUT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return null
 
+  const isUnder = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
+  // `alsoActiveFor` wins: workout history lives under /m/progress but belongs to Workout.
+  const current =
+    navItems.find((item) => item.alsoActiveFor?.some(isUnder)) ?? navItems.find((item) => isUnder(item.href))
+
   return (
     <nav
       aria-label="Primary navigation"
-      // Floats above the safe area; MemberShell's bottom padding adds the same 0.75rem.
-      style={{ bottom: 'calc(var(--pwa-safe-bottom, 0px) + 0.75rem)' }}
-      className="fixed inset-x-0 z-[var(--z-sticky)] mx-4"
+      // Floats 16px above the safe area. `--bottom-nav-height` (theme.css) covers the pill and that gap, so
+      // MemberShell's padding and anything pinned above the menu stay clear of it.
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--pwa-safe-bottom,0px)+1rem)] [@media(max-height:500px)]:bottom-[calc(var(--pwa-safe-bottom,0px)+0.5rem)] z-[var(--z-sticky)] flex justify-center"
     >
-      <div className="mx-auto flex h-[var(--bottom-nav-height)] max-w-md items-center gap-1 rounded-full border border-surface-border bg-surface-card/90 p-1.5 shadow-lg shadow-ink-950/10 backdrop-blur-md">
-        {navItems.map(({ href, label, icon: Icon, alsoActiveFor }) => {
-          const active = [href, ...(alsoActiveFor ?? [])].some(
-            (base) => pathname === base || pathname.startsWith(`${base}/`),
-          )
+      <div className="pointer-events-auto flex h-[66px] w-[min(calc(100%-2rem),26rem)] items-center md:w-[30rem] [@media(max-height:500px)]:h-[54px] [@media(max-height:500px)]:p-1 gap-0.5 rounded-full border border-surface-border bg-surface-card p-1.5 shadow-[0_14px_30px_-6px_rgba(23,24,26,0.26),0_2px_6px_rgba(23,24,26,0.08)]">
+        {navItems.map(({ href, label, icon: Icon }) => {
+          const active = href === current?.href
           return (
             <Link
               key={href}
@@ -58,21 +65,21 @@ export function BottomNav() {
               prefetch
               aria-current={active ? 'page' : undefined}
               aria-label={label}
-              // Active tab grows (flex-[2]) to fit icon + label; inactive tabs are icon only.
+              // Icons only, except the active tab. The bar is as wide as the cards on a phone; the tabs share that width.
               className={cn(
-                'relative flex h-full min-h-12 min-w-12 items-center justify-center gap-1.5 rounded-full px-2 transition-[flex-grow] duration-200',
-                active ? 'flex-[2.2] font-semibold text-white' : 'flex-1 text-slate-400',
+                'relative flex h-[52px] items-center [@media(max-height:500px)]:h-11 justify-center gap-2 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis',
+                active ? 'min-w-max flex-[1.6] pl-4 pr-5 text-[15px] font-bold text-emphasis-fg' : 'min-w-0 flex-1 text-slate-500',
               )}
             >
               {active && (
                 <motion.span
                   layoutId="member-nav-blob"
                   transition={spring}
-                  className="absolute inset-0 rounded-full bg-brand-500"
+                  className="absolute inset-0 rounded-full bg-emphasis"
                 />
               )}
-              <Icon aria-hidden="true" className="relative h-5 w-5 shrink-0" strokeWidth={active ? 2.5 : 2} />
-              {active && <span className="relative truncate text-xs leading-none">{label}</span>}
+              <Icon aria-hidden="true" className="relative h-[23px] w-[23px] shrink-0" strokeWidth={2} />
+              {active && <span className="relative leading-none">{label}</span>}
             </Link>
           )
         })}

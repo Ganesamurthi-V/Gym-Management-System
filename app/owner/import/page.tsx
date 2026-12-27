@@ -1,5 +1,6 @@
 "use client";
 
+import toast from "react-hot-toast";
 import { useState, useRef, useEffect } from "react";
 import { Upload, ArrowLeft, Check, AlertTriangle, Shuffle, FileSpreadsheet, Zap, X, FolderOpen, Search, Hash, CheckCircle2 } from "lucide-react";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
@@ -12,6 +13,7 @@ import {
   normalizeGender,
   normalizePaymentMode,
   normalizeAge,
+  normalizeAmount,
   normalizeDob,
   normalizeMemberNumber,
   isRecognizedPlan,
@@ -36,6 +38,8 @@ export interface ImportedRow {
   start_date: string;
   /** Exact plan length in months when the sheet states one that differs from the plan label ("18 months" is labelled annual). */
   duration_months?: number;
+  /** The owner says this is a different person from the member with the same name and phone. */
+  add_anyway?: boolean;
   /** Name of the gym's own saved plan the owner linked this row to (the server re-checks it). */
   plan_name?: string;
   /** True when the sheet had no start date column, so today was filled in. The owner must confirm before importing. */
@@ -617,7 +621,22 @@ export default function ImportPage() {
     leaveTo("/owner/import/edit");
   }
 
+  // Anything that throws while the progress screen is up (the spreadsheet library failing to
+  // load offline, storage full) would otherwise leave it spinning for good.
+  function importStepFailed() {
+    setParsing(false);
+    toast.error("Could not process the file. Check your internet and try again.");
+  }
+
   async function applyPlanMappingAndProceed() {
+    try { await buildMappedRows(); } catch { importStepFailed(); }
+  }
+
+  async function processFile(file: File, userMapping?: Record<string, string>) {
+    try { await readFile(file, userMapping); } catch { importStepFailed(); }
+  }
+
+  async function buildMappedRows() {
     let currentState = tempImportState;
     if (!currentState) {
       const stored = sessionStorage.getItem("import_temp_state");
@@ -677,7 +696,7 @@ export default function ImportPage() {
     proceedWithRows(pipelineRows, !!currentState.detectedColumns.member_number);
   }
 
-  async function processFile(file: File, userMapping?: Record<string, string>) {
+  async function readFile(file: File, userMapping?: Record<string, string>) {
     if (!file) return;
     const fileCheck = checkImportFile(file);
     if (!fileCheck.ok) { alert(fileCheck.message); return; }
@@ -860,8 +879,7 @@ export default function ImportPage() {
       if (!['strength', 'cardio', 'both'].includes(category)) category = 'both';
       const rawDate = getCol(row, colMap, "start_date");
       const rawAmount = getCol(row, colMap, "amount");
-      const parsedAmount = parseInt(rawAmount.replace(/[^\d]/g, ""));
-      const amount = (!rawAmount || isNaN(parsedAmount) || parsedAmount === 0) ? "0" : String(parsedAmount);
+      const amount = String(normalizeAmount(rawAmount));
       const payment_mode = normalizePaymentMode(getCol(row, colMap, "payment_mode") || "cash");
       const gender = normalizeGender(getCol(row, colMap, "gender"));
       const age = normalizeAge(getCol(row, colMap, "age"));

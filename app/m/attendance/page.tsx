@@ -1,6 +1,6 @@
 import { getAttendancePageData } from '@/lib/member/member-data'
 import { startPageTimer } from '@/lib/perf'
-import { CountUp, FadeIn } from '@/components/ui/motion'
+import { CountUp } from '@/components/ui/motion'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import AttendanceCalendar from './AttendanceCalendar'
 
@@ -27,30 +27,26 @@ export default async function AttendancePage() {
   ]
 
   const statTile = (
-    <section aria-label="Attendance totals" className="mb-6 grid grid-cols-3 divide-x divide-surface-border border-y border-surface-border text-center">
+    <section aria-label="Attendance totals" className="tile-float grid grid-cols-3 divide-x divide-surface-border p-[18px]">
       {stats.map(({ label, value }) => (
-        <div key={label} className="min-w-0 p-4">
-          <p className="text-3xl font-black leading-none tracking-tight text-slate-900 tabular-nums"><CountUp value={value} /></p>
-          <p className="mt-1 text-xs font-semibold text-slate-500">{label}</p>
+        <div key={label} className="min-w-0 pl-3.5 first:pl-1">
+          <p className="text-[15px] leading-5 text-slate-500">{label}</p>
+          <p className="text-[22px] font-semibold leading-[30px] tabular-nums text-slate-900"><CountUp value={value} /></p>
         </div>
       ))}
     </section>
   )
 
   return (
-    <>
+    <div className="page-wide">
       <MemberTopBar variant="sub" title="Attendance" backHref="/m/home" />
 
-      <div className="page-container pb-6 pt-2">
-        <FadeIn>
-          {/* Calendar first (client component with prev/next month navigation), then the stat tile, then day detail. */}
-          <AttendanceCalendar
-            checkedInDates={[...checkedInDates]}
-            records={records.map(r => ({ id: r.id, date: r.date, session: r.session, check_out_time: r.check_out_time, created_at: r.created_at }))}
-            statsSlot={statTile}
-          />
-        </FadeIn>
-      </div>
-    </>
+      {/* Calendar first (client component with prev/next month navigation), then the totals, then day detail. */}
+      <AttendanceCalendar
+        checkedInDates={[...checkedInDates]}
+        records={records.map(r => ({ id: r.id, date: r.date, session: r.session, check_out_time: r.check_out_time, created_at: r.created_at }))}
+        statsSlot={statTile}
+      />
+    </div>
   )
 }

@@ -124,8 +124,23 @@ export async function sendPushToMembers(
       if (kept.length > 0) rows = kept
     }
 
+    // A blocked member cannot open the app, so nothing is sent to their phone either. Read fresh, like the gym.
+    const { data: blockedRows, error: blockedError } = await db
+      .from('members')
+      .select('id')
+      .eq('gym_id', job.gymId)
+      .eq('portal_suspended', true)
+      .in('id', [...new Set(rows.map(r => r.member_id))])
+    if (blockedError) {
+      logger.error('push_blocked_read_failed', { error: blockedError.message })
+      result.nextCursor = cursor
+      return result
+    }
+    const blocked = new Set((blockedRows ?? []).map(m => String(m.id)))
+
     const byMember = new Map<string, SubRow[]>()
     for (const r of rows) {
+      if (blocked.has(r.member_id)) continue
       if (trialEligible && !trialEligible.has(r.member_id)) continue
       const list = byMember.get(r.member_id) ?? []
       list.push(r)

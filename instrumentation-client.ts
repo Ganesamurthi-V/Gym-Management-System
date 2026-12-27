@@ -4,10 +4,21 @@
 
 import * as Sentry from "@sentry/nextjs";
 import posthog from "posthog-js";
+import { resilientRefresh } from "@/lib/net/resilientRefresh";
+import { NO_RECORDING_KEY, isRecordingHost } from "@/lib/local-host";
 
 const isProd = process.env.NODE_ENV === 'production';
 const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN?.trim();
 const host = process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim();
+
+/** A test account signed in here before (set by PostHogProvider). Storage can be blocked, which means "no". */
+function isTestAccountBrowser(): boolean {
+  try {
+    return window.localStorage.getItem(NO_RECORDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 if (token && host) {
   posthog.init(token, {
@@ -18,6 +29,8 @@ if (token && host) {
     person_profiles: 'identified_only',
     mask_all_text: true,
     session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+    // Dev, staging and test-account sessions were mixed into real owners' recordings; events still flow.
+    disable_session_recording: !isRecordingHost(window.location.hostname) || isTestAccountBrowser(),
     // Forward the browser's PostHog distinct and session IDs on same-origin API requests.
     tracing_headers: [window.location.hostname],
     debug: process.env.NODE_ENV === 'development',
@@ -76,5 +89,8 @@ Sentry.init({
     return event;
   },
 });
+
+// Last, so it wraps the fetch that Sentry and PostHog have already patched.
+window.fetch = resilientRefresh(window.fetch.bind(window));
 
 export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;

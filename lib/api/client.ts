@@ -54,7 +54,7 @@ export class GymFlowAPIError extends Error {
 
 type Json = Record<string, unknown> | unknown[] | null
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   let res: Response
   try {
     res = await fetch(`${resolveBase()}${path}`, {
@@ -63,6 +63,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
+        ...headers,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
@@ -92,7 +93,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   get:    <T = Json>(path: string)                => request<T>('GET', path),
-  post:   <T = Json>(path: string, body?: unknown) => request<T>('POST', path, body),
+  post:   <T = Json>(path: string, body?: unknown, headers?: Record<string, string>) => request<T>('POST', path, body, headers),
   patch:  <T = Json>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   put:    <T = Json>(path: string, body?: unknown) => request<T>('PUT', path, body),
   delete: <T = Json>(path: string, body?: unknown) => request<T>('DELETE', path, body),

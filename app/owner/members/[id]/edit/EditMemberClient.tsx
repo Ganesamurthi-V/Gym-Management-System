@@ -1,12 +1,19 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
 import { ArrowLeft, Check, Edit2, AlertTriangle } from 'lucide-react'
 import type { Member } from '@/types'
 import { formatMemberId } from '@/types'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import {
+  editDrafts, MEMBERS_SCOPE, memberScope, once, patchMembers,
+  type MemberData, type MembersData,
+} from '@/lib/optimistic/members'
 
 type Step = 'form' | 'preview'
 
@@ -14,24 +21,39 @@ interface Props {
   member: Member
 }
 
-export function EditMemberClient({ member }: Props) {
+export function EditMemberClient({ member: serverMember }: Props) {
   const router = useRouter()
+  const serverData = useMemo<MemberData>(() => ({ member: serverMember, memberships: [] }), [serverMember])
+  const { value, mutate, isPending } = useOptimistic(serverData, memberScope(serverMember.id))
+  const mutateList = useOptimisticMutate<MembersData>(MEMBERS_SCOPE)
+  const member = value.member
+  const saving = isPending(member.id)
 
   const [step, setStep] = useState<Step>('form')
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  // What was typed for a save that failed after this page was left.
+  const [draft] = useState(() => editDrafts.get(serverMember.id))
+  useEffect(() => { editDrafts.delete(serverMember.id) }, [serverMember.id])
+  const [error, setError] = useState(draft?.error ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [numError, setNumError] = useState('')
   const [checkingNum, setCheckingNum] = useState(false)
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => (draft?.form ?? {
     name: member.name,
     phone: member.phone,
-    gender: (member.gender ?? '') as 'male' | 'female' | 'other' | '',
+    gender: member.gender ?? '',
     age: member.age ? String(member.age) : '',
     date_of_birth: member.date_of_birth ? member.date_of_birth.slice(0, 10) : '',
     area: member.area ?? '',
     member_number: String(member.member_number),
+  }) as {
+    name: string
+    phone: string
+    gender: 'male' | 'female' | 'other' | ''
+    age: string
+    date_of_birth: string
+    area: string
+    member_number: string
   })
   function update(field: string, value: string) {
     setForm(prev => ({ ...prev, [field]: value }))
@@ -39,16 +61,21 @@ export function EditMemberClient({ member }: Props) {
 
   useEffect(() => {
     const num = parseInt(form.member_number)
-    if (!num || num === member.member_number) { setNumError(''); return }
+    if (!num || num === member.member_number) { setNumError(''); setCheckingNum(false); return }
     setCheckingNum(true)
     setNumError('')
+    let stale = false
     const timer = setTimeout(async () => {
-      const res = await fetch(`/api/members/check-number?number=${num}`)
-      const json = await res.json()
-      setNumError(json.data?.exists ? `${formatMemberId(num)} is already taken` : '')
-      setCheckingNum(false)
+      try {
+        const res = await fetch(`/api/members/check-number?number=${num}`)
+        const json = await res.json()
+        if (!stale) setNumError(json.data?.exists ? `${formatMemberId(num)} is already taken` : '')
+      } catch {
+        // Could not check: the save itself still refuses a taken number.
+      }
+      if (!stale) setCheckingNum(false)
     }, 500)
-    return () => clearTimeout(timer)
+    return () => { stale = true; clearTimeout(timer) }
   }, [form.member_number])
 
   const changes: { field: string; label: string; from: string; to: string }[] = []
@@ -76,34 +103,44 @@ export function EditMemberClient({ member }: Props) {
     setStep('preview')
   }
 
-  async function handleSave() {
-    if (!confirmed) return
-    setLoading(true)
-    setError('')
-    try {
-      const res = await fetch(`/api/members/${member.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          member_number: parseInt(form.member_number),
-          name: form.name.trim(),
-          phone: form.phone.trim(),
-          ...(form.gender ? { gender: form.gender } : { gender: null }),
-          age: form.age ? parseInt(form.age) : null,
-          date_of_birth: form.date_of_birth || null,
-          area: form.area.trim() || null,
-        }),
-      })
-      const result = await res.json()
-      if (!res.ok) throw new Error(result.error?.message || 'Failed to save')
-      
-      toast.success('Member details updated successfully!')
-      router.push(`/owner/members/${member.id}`)
-      router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to save')
-      setLoading(false)
+  function handleSave() {
+    if (!confirmed || saving) return
+    const id = member.id
+    const who = member.name
+    const typed = form
+    const fields = {
+      member_number: parseInt(form.member_number),
+      name: form.name.trim(),
+      phone: form.phone.trim(),
+      gender: form.gender || null,
+      age: form.age ? parseInt(form.age) : null,
+      date_of_birth: form.date_of_birth || null,
+      area: form.area.trim() || null,
     }
+    const save = once(() => api.patch(`/api/members/${id}`, fields))
+
+    mutate({
+      key: id,
+      apply: (d) => ({ ...d, member: { ...d.member, ...fields } }),
+      commit: save,
+      onSuccess: () => toast.success(`${fields.name} updated`),
+      onRollback: (err) => {
+        const why = err instanceof GymFlowAPIError && err.status === 409
+          ? `${formatMemberId(fields.member_number)} may already be taken.`
+          : optimisticErrorMessage(err)
+        const message = `Changes to ${who} were not saved. ${why}`
+        editDrafts.set(id, { form: typed, error: message })
+        toast.error(`${message} Open Edit to retry, your typing is kept.`)
+        return true
+      },
+    })
+    mutateList({
+      key: id,
+      apply: (d) => patchMembers(d, { [id]: fields }),
+      commit: save,
+      onRollback: () => true,
+    })
+    router.push(`/owner/members/${id}`)
   }
 
   // ── Preview ───────────────────────────────────────────────────────────────
@@ -151,7 +188,7 @@ export function EditMemberClient({ member }: Props) {
           <span className="text-sm text-slate-700 font-medium">I have reviewed the changes and confirm they are correct</span>
         </label>
 
-        {error && <p className="text-sm text-red-600 font-medium">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-600 font-medium">{error}</p>}
 
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => setStep('form')}
@@ -159,10 +196,10 @@ export function EditMemberClient({ member }: Props) {
           >
             <ArrowLeft className="w-4 h-4" />Back to Edit
           </button>
-          <button onClick={handleSave} disabled={!confirmed || loading}
+          <button onClick={handleSave} disabled={!confirmed || saving} aria-busy={saving}
             className="flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-brand-500 to-brand-600 text-white font-semibold text-sm rounded-2xl shadow-md shadow-brand-200 hover:from-brand-600 hover:to-brand-700 transition-all disabled:opacity-40"
           >
-            <Check className="w-4 h-4" />{loading ? 'Saving...' : 'Save to Server'}
+            <Check className="w-4 h-4" />{saving ? 'Saving...' : 'Save to Server'}
           </button>
         </div>
       </div>
@@ -183,7 +220,7 @@ export function EditMemberClient({ member }: Props) {
       <div className="card p-5">
         <form onSubmit={handlePreview} className="space-y-5">
           {error && (
-            <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
+            <div role="alert" className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium">{error}</div>
           )}
 
           <div>

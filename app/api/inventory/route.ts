@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { withAuth } from '@/lib/api/withAuth'
 import { boundedInt, boundedNumber, boundedText, MAX_MONEY, MAX_STOCK } from '@/app/api/_guard'
 import { deleteCache } from '@/lib/cache'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic'
  * Create new inventory product(s). Accepts an array of variant rows.
  * Server determines gym_id from the authenticated user.
  */
-export const POST = withAuth('INVENTORY_POST', async (req: NextRequest, { supabase, gym, log }) => {
+export const POST = settlesIdempotencyKey(withAuth('INVENTORY_POST', async (req: NextRequest, { supabase, gym, log }) => {
   let body: { variants?: Array<Record<string, unknown>> }
   try { body = await req.json() } catch {
     return NextResponse.json(
@@ -86,6 +87,11 @@ export const POST = withAuth('INVENTORY_POST', async (req: NextRequest, { supaba
     })
   }
 
+  // A retry after a lost response must not create the products twice. Claimed only after
+  // validation so a 400 does not burn the key.
+  const duplicate = await claimIdempotencyKey(req, gym.id, 'inventory-create')
+  if (duplicate) return duplicate
+
   const { data, error } = await supabase
     .from('inventory')
     .insert(rows)
@@ -108,4 +114,4 @@ export const POST = withAuth('INVENTORY_POST', async (req: NextRequest, { supaba
     { success: true, data },
     { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
   )
-})
+}))

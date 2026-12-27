@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import posthog from 'posthog-js'
-import { motion } from 'framer-motion'
-import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
-import { spring } from '@/lib/motion'
-import { cn, formatCurrency } from '@/lib/utils'
+import { Check, Clock, AlertCircle } from 'lucide-react'
+import { DialRing } from '@/components/member/DialRing'
+import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { DetailRows } from '@/components/member/Rows'
+import { formatCurrency } from '@/lib/utils'
 import type { RenewalCategory, RenewalPageData, RenewalPlanOption } from '@/types/renewal'
-import UpiPayPanel, { focusRing as focus } from './UpiPayPanel'
+import UpiPayPanel from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
+import { useRefresh } from '@/lib/hooks/useRefresh'
+import { submitProof } from './submitProof'
 import { RENEW_DRAFT_KEY, loadDraft, saveDraft } from './paymentDraft'
 import type { PaymentReceipt } from './RazorpayPayButton'
 import RenewStepper from './RenewStepper'
@@ -25,11 +27,11 @@ const fmtDate = (iso: string) =>
 const CATEGORIES: { key: RenewalCategory; label: string }[] = [
   { key: 'strength', label: 'Strength' },
   { key: 'cardio', label: 'Cardio' },
-  { key: 'both', label: 'Strength + Cardio' },
+  { key: 'both', label: 'Strength and cardio' },
 ]
 
 export default function RenewClient({ data }: { data: RenewalPageData }) {
-  const router = useRouter()
+  const [, refreshPage] = useRefresh()
   const { options, latest } = data
 
   const [categoryPick, setCategoryPick] = useState<RenewalCategory | null>(null)
@@ -76,20 +78,32 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
 
   if (latest?.status === 'pending') {
     return (
-      <section className="tile p-5" aria-live="polite">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
-            <Clock aria-hidden="true" className="h-5 w-5" />
-          </span>
-          <h2 className="text-base font-bold text-slate-900">Waiting for your gym to confirm</h2>
-        </div>
-        <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-          <div><dt className="text-xs text-slate-500">Plan</dt><dd className="font-semibold text-slate-800">{latest.planName}</dd></div>
-          <div><dt className="text-xs text-slate-500">Amount</dt><dd className="font-semibold text-slate-800">{formatCurrency(latest.amount)}</dd></div>
-          <div><dt className="text-xs text-slate-500">Submitted</dt><dd className="font-semibold text-slate-800">{fmtDate(latest.createdAt)}</dd></div>
-        </dl>
-        <p className="mt-4 text-xs text-slate-500">You&apos;ll get a WhatsApp confirmation when it&apos;s approved.</p>
-      </section>
+      <>
+        <MemberHero overlap>
+          <div className="flex flex-col items-center pb-1 pt-2.5 text-center" aria-live="polite">
+            <DialRing size={148} value={0.5} label="Waiting">
+              <Clock aria-hidden="true" className="h-11 w-11" strokeWidth={1.75} />
+            </DialRing>
+            <HeroTitle className="mt-[18px]">Waiting for your gym</HeroTitle>
+            <HeroText className="mt-0.5">They will confirm your payment.</HeroText>
+          </div>
+        </MemberHero>
+        <MemberBody overlap>
+          <section aria-label="Your request" className="tile-float px-[18px] py-1">
+            <DetailRows
+              rows={[
+                { label: 'Plan', value: latest.planName },
+                { label: 'Amount', value: formatCurrency(latest.amount) },
+                { label: 'Submitted', value: fmtDate(latest.createdAt) },
+              ]}
+            />
+          </section>
+          <p className="my-1 text-center text-base leading-[23px] text-slate-500">
+            You&apos;ll get a WhatsApp message when it&apos;s approved.
+          </p>
+          <Link href="/m/membership" className="pill-btn">Back to membership</Link>
+        </MemberBody>
+      </>
     )
   }
 
@@ -99,181 +113,99 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
     Date.now() - new Date(latest.reviewedAt).getTime() < APPROVED_VISIBLE_MS
   ) {
     return (
-      <section className="rounded-3xl border border-emerald-200 bg-emerald-50 p-5" aria-live="polite">
-        <p className="flex items-center gap-2 text-sm font-bold text-emerald-600">
-          <CheckCircle2 aria-hidden="true" className="h-5 w-5" />
-          Your membership was renewed.
-        </p>
-        <Link
-          href="/m/membership"
-          className={cn('mt-4 inline-flex min-h-[44px] items-center rounded-full bg-brand-500 px-5 text-sm font-bold text-white', focus)}
-        >
-          Back to membership
-        </Link>
-      </section>
+      <>
+        <MemberHero overlap={false}>
+          <div className="flex flex-col items-center pt-2.5 text-center" aria-live="polite">
+            <DialRing size={128} value={1} label="Approved">
+              <Check aria-hidden="true" className="h-11 w-11" strokeWidth={2.5} />
+            </DialRing>
+            <HeroTitle className="mt-4">Your membership was renewed.</HeroTitle>
+          </div>
+        </MemberHero>
+        <MemberBody>
+          <Link href="/m/membership" className="pill-btn">Back to membership</Link>
+        </MemberBody>
+      </>
     )
   }
 
   // Online payment alone is enough to renew in the app; without it the UPI QR is required, as before.
   if (options.plans.length === 0 || (!upi && !options.online)) {
     return (
-      <section className="tile p-5">
-        <p className="text-sm font-bold text-slate-900">Online renewal isn&apos;t available</p>
-        <p className="mt-1 text-sm text-slate-500">
-          Your gym hasn&apos;t set up online renewal yet. Please renew at the front desk.
-        </p>
-      </section>
+      <>
+        <MemberHero>
+          <HeroTitle>Online renewal isn&apos;t available</HeroTitle>
+          <HeroText className="mt-0.5 break-words">{options.gymName}</HeroText>
+        </MemberHero>
+        <MemberBody>
+          <section className="tile p-[18px]">
+            <p className="text-base text-slate-500">
+              Your gym hasn&apos;t set up online renewal yet. Please renew at the front desk.
+            </p>
+          </section>
+          <Link href="/m/membership" className="pill-btn">Back to membership</Link>
+        </MemberBody>
+      </>
     )
   }
 
   const submit = async (file: File, txn: string): Promise<string | null> => {
     if (!plan) return 'Please choose a plan.'
-    try {
-      const body = new FormData()
-      body.append('plan_key', plan.key)
-      body.append('file', file)
-      if (txn) body.append('transaction_id', txn)
-      // No Content-Type: the browser sets the multipart boundary.
-      const res = await fetch('/api/member/renewal', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        body,
+    const body = new FormData()
+    body.append('plan_key', plan.key)
+    body.append('file', file)
+    if (txn) body.append('transaction_id', txn)
+    const { error, refresh } = await submitProof(body)
+    if (!error) {
+      posthog.capture('renewal_request_submitted', {
+        payment_method: 'upi_proof',
+        membership_category: plan.category,
+        duration_months: plan.months,
       })
-      const json = await res.json().catch(() => null)
-      if (res.ok && json?.success) {
-        posthog.capture('renewal_request_submitted', {
-          payment_method: 'upi_proof',
-          membership_category: plan.category,
-          duration_months: plan.months,
-        })
-        router.refresh()
-        return null
-      }
-      return json?.error?.message ?? 'Something went wrong. Please try again.'
-    } catch {
-      return 'Could not reach the server. Check your connection and try again.'
     }
+    if (refresh) refreshPage()
+    return error
   }
 
-  if (options.online) {
-    return (
-      <div className="space-y-5">
-        {latest?.status === 'rejected' && (
-          <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
-            <p className="flex items-center gap-2 text-sm font-bold text-amber-600">
-              <AlertCircle aria-hidden="true" className="h-4 w-4" />
-              Your last request was not approved
-            </p>
-            {latest.rejectReason && <p className="mt-1 text-sm text-slate-600">{latest.rejectReason}</p>}
-          </div>
-        )}
-        <RenewStepper
-          categories={categories}
-          category={category}
-          plans={plans}
-          plan={plan}
-          onCategory={(c) => { setCategoryPick(c); setPlanKey(null) }}
-          onPlan={setPlanKey}
-          onPaid={(receipt) => {
-            if (!plan) return
-            posthog.capture('online_renewal_paid', {
-              membership_category: plan.category,
-              duration_months: plan.months,
-              amount: plan.price,
-            })
-            setPaid({ receipt, plan })
-          }}
-        />
-      </div>
-    )
-  }
-
-  const stepTitle = 'text-base font-bold text-slate-900'
-  const showCategories = categories.length > 1
-  const planStep = showCategories ? 2 : 1
-  const cardLabel =
-    'tile flex min-h-[56px] cursor-pointer items-center gap-3 p-4 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-brand-500'
+  const rejected = latest?.status === 'rejected' && (
+    <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
+      <p className="flex items-center gap-2 text-[15px] font-bold text-amber-700">
+        <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+        Your last request was not approved
+      </p>
+      {latest.rejectReason && <p className="mt-1 break-words text-[15px] text-slate-600">{latest.rejectReason}</p>}
+      {!options.online && <p className="mt-1 text-sm text-slate-500">You can start again below.</p>}
+    </div>
+  )
 
   return (
-    <div className="space-y-6">
-      {latest?.status === 'rejected' && (
-        <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
-          <p className="flex items-center gap-2 text-sm font-bold text-amber-600">
-            <AlertCircle aria-hidden="true" className="h-4 w-4" />
-            Your last request was not approved
-          </p>
-          {latest.rejectReason && <p className="mt-1 text-sm text-slate-600">{latest.rejectReason}</p>}
-          <p className="mt-1 text-xs text-slate-500">You can start again below.</p>
-        </div>
-      )}
-
-      {showCategories && (
-        <fieldset>
-          <legend className={stepTitle}>1. Choose a category</legend>
-          <div className="mt-3 space-y-2">
-            {categories.map((c) => (
-              <motion.label key={c.key} animate={{ scale: category === c.key ? 1.02 : 1 }} transition={spring} className={cn(cardLabel, category === c.key && 'border-brand-500 ring-2 ring-brand-500')}>
-                <input
-                  type="radio"
-                  name="category"
-                  value={c.key}
-                  checked={category === c.key}
-                  onChange={() => { setCategoryPick(c.key); setPlanKey(null) }}
-                  className="h-4 w-4 accent-brand-500"
-                />
-                <span className="text-base font-bold text-slate-900">{c.label}</span>
-              </motion.label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-
-      {category && (
-        <fieldset>
-          <legend className={stepTitle}>{planStep}. Choose a plan</legend>
-          <div className="mt-3 space-y-2">
-            {plans.map((p) => (
-              <motion.label key={p.key} animate={{ scale: planKey === p.key ? 1.02 : 1 }} transition={spring} className={cn(cardLabel, planKey === p.key && 'border-brand-500 ring-2 ring-brand-500')}>
-                <input
-                  type="radio"
-                  name="plan"
-                  value={p.key}
-                  checked={planKey === p.key}
-                  onChange={() => setPlanKey(p.key)}
-                  className="h-4 w-4 accent-brand-500"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-slate-900">{p.name}</span>
-                  <span className="block text-xs text-slate-500">{durationLabel(p.months)}</span>
-                </span>
-                <span className="text-base font-bold tracking-tight text-slate-900">{formatCurrency(p.price)}</span>
-              </motion.label>
-            ))}
-          </div>
-        </fieldset>
-      )}
-
-      {plan && !options.online && upi && (
-        <section aria-labelledby="pay-title">
-          <h2 id="pay-title" className={stepTitle}>{planStep + 1}. Pay {formatCurrency(plan.price)}</h2>
-          <div className="tile mt-3 flex items-center justify-between bg-brand-50 p-4">
-            <div>
-              <p className="text-xs text-slate-500">{plan.name} · {durationLabel(plan.months)}</p>
-              <p className="text-xs font-bold uppercase tracking-widest text-brand-600">Amount to pay</p>
-            </div>
-            <p className="text-3xl font-bold tracking-tight text-slate-900">{formatCurrency(plan.price)}</p>
-          </div>
+    <RenewStepper
+      gymName={options.gymName}
+      notice={rejected || undefined}
+      categories={categories}
+      category={category}
+      plans={plans}
+      plan={plan}
+      onCategory={(c) => { setCategoryPick(c); setPlanKey(null) }}
+      onPlan={setPlanKey}
+      onPaid={(receipt) => {
+        if (!plan) return
+        posthog.capture('online_renewal_paid', {
+          membership_category: plan.category,
+          duration_months: plan.months,
+          amount: plan.price,
+        })
+        setPaid({ receipt, plan })
+      }}
+      manualPay={!options.online && plan && upi ? (
+        <>
           <UpiPayPanel upi={upi} amount={plan.price} note={`Renewal ${plan.name}`} />
-        </section>
-      )}
-
-      {plan && !options.online && (
-        <section aria-labelledby="proof-title">
-          <h2 id="proof-title" className={stepTitle}>{planStep + 2}. Upload proof</h2>
-          <ProofUpload onSubmit={submit} />
-        </section>
-      )}
-    </div>
+          <section aria-labelledby="proof-title" className="mt-6">
+            <h2 id="proof-title" className="text-[19px] font-bold leading-[25px] text-slate-900">Send your payment proof</h2>
+            <ProofUpload onSubmit={submit} />
+          </section>
+        </>
+      ) : undefined}
+    />
   )
 }

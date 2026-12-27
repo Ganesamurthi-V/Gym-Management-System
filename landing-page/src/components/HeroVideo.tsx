@@ -8,9 +8,10 @@ import '../styles/home.css';
 // Two cuts of the same film: the 16:9 one for a laptop and the 9:16 one for a phone. A
 // portrait phone shows a 16:9 film as a thin strip with its text too small to read;
 // the 9:16 cut is laid out for the tall frame, with the same script and narration.
+// /video is cached for 30 days (public/_headers): give a new film a new file name.
 const FILMS = {
-  wide: { src: '/video/gymflow-launch.mp4', poster: '/video/gymflow-launch-poster.webp', w: 1600, h: 900 },
-  tall: { src: '/video/gymflow-launch-portrait.mp4', poster: '/video/gymflow-launch-portrait-poster.webp', w: 720, h: 1280 },
+  wide: { src: '/video/gymflow-story.mp4', poster: '/video/gymflow-story-poster.webp', w: 1920, h: 1080 },
+  tall: { src: '/video/gymflow-story-portrait.mp4', poster: '/video/gymflow-story-portrait-poster.webp', w: 1080, h: 1920 },
 } as const;
 
 /**
@@ -25,7 +26,7 @@ export function HeroVideo() {
   const wide = useMediaQuery('(min-width: 768px)');
   const film = wide ? FILMS.wide : FILMS.tall;
 
-  // Autoplay is a decision made once: an 8 MB film is not something to start on
+  // Autoplay is a decision made once: a 9 MB film is not something to start on
   // Data Saver or 2g, and motion that starts by itself is what reduced motion
   // asks not to get. Those visitors get the poster and a play button instead.
   const [auto] = useState(() => !prefersReducedMotion() && connectionAllowsDecoration());
@@ -176,7 +177,7 @@ export function HeroVideo() {
           setEnded(true);
         }}
         onPause={() => setPlaying(false)}
-        aria-label="A one-minute film: how gyms are run today, and the GymFlow owner console and member app."
+        aria-label="A one-minute film: how a gym loses a member called Prakash, and how GymFlow brings him back."
       />
 
       {!started && (

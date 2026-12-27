@@ -10,6 +10,7 @@ import { generateDailyReportPDF } from '@/lib/pdf'
 import type { DashboardStats, MemberWithStatus } from '@/types'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
+import { api } from '@/lib/api/client'
 
 interface Props {
   gymName: string
@@ -17,44 +18,42 @@ interface Props {
   expiringMembers: MemberWithStatus[]
   gymId: string
   pendingRenewals: number
+  totalMembers: number
 }
 
-export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendingRenewals }: Props) {
+export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendingRenewals, totalMembers }: Props) {
   const [generatingPDF, setGeneratingPDF] = useState(false)
   const [expiringFilter, setExpiringFilter] = useState<'week' | 'month'>('week')
   const [monthMembers, setMonthMembers] = useState<MemberWithStatus[] | null>(null)
   const [fetchingMonth, setFetchingMonth] = useState(false)
+  const [monthFailed, setMonthFailed] = useState(false)
+  const [pdfFailed, setPdfFailed] = useState(false)
 
   // Auto-refresh dashboard when memberships or attendance changes.
   useGymRealtime(gymId, ['members', 'memberships', 'attendance'])
 
   useEffect(() => {
-    if (expiringFilter === 'month' && monthMembers === null && !fetchingMonth) {
+    // A failure stops here until "Try again": without that guard a failed load refetches forever.
+    if (expiringFilter === 'month' && monthMembers === null && !fetchingMonth && !monthFailed) {
       setFetchingMonth(true)
-      const fetchMonth = async () => {
-        const res = await fetch('/api/dashboard/expiring')
-        const json = await res.json()
-        if (res.ok && json.data) {
-          setMonthMembers(json.data)
-        }
-        setFetchingMonth(false)
-      }
-      fetchMonth()
+      api.get<{ data: MemberWithStatus[] }>('/api/dashboard/expiring')
+        .then(json => setMonthMembers(json.data))
+        .catch(() => setMonthFailed(true))
+        .finally(() => setFetchingMonth(false))
     }
-  }, [expiringFilter, gymId, monthMembers, fetchingMonth])
+  }, [expiringFilter, gymId, monthMembers, fetchingMonth, monthFailed])
 
   // Daily Report PDF
   async function handleDailyPDF() {
     setGeneratingPDF(true)
+    setPdfFailed(false)
     try {
-      const res = await fetch('/api/dashboard/daily-report')
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error?.message || 'Failed to fetch report data')
-
+      const json = await api.get<{ data: Omit<Parameters<typeof generateDailyReportPDF>[0], 'gymName'> }>('/api/dashboard/daily-report')
       const { payments, newMembers, date } = json.data
       generateDailyReportPDF({ gymName, date, payments, newMembers })
     } catch (err) {
       console.error('PDF generation failed:', err)
+      setPdfFailed(true)
     } finally {
       setGeneratingPDF(false)
     }
@@ -79,8 +78,16 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
         </Link>
       )}
 
-      {/* Stats Grid — 2 cols mobile, 3 cols tablet, 6 cols desktop */}
-      <div {...tourAttr('dashStats')} className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 sm:gap-3">
+      {/* Stats Grid — 2 cols mobile, 3 cols tablet, 7 cols desktop. Total Members takes the whole first
+          row below xl, so the six cards under it still fill their rows evenly. */}
+      <div {...tourAttr('dashStats')} className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7 gap-2 sm:gap-3">
+        {/* A new owner looked for the member list from here and tapped Attendance instead (PostHog, Dec 2026). */}
+        <StatCard
+          Icon={Users} tone="brand"
+          label="Total Members" value={totalMembers}
+          href="/owner/members"
+          className="col-span-2 sm:col-span-3 xl:col-span-1"
+        />
         <StatCard
           Icon={Users} tone="green"
           label="Active" value={stats.total_active}
@@ -126,6 +133,8 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
               expiringFilter={expiringFilter}
               setExpiringFilter={setExpiringFilter}
               fetchingMonth={fetchingMonth}
+              monthFailed={monthFailed}
+              onRetryMonth={() => setMonthFailed(false)}
             />
           </motion.div>
         </div>
@@ -161,6 +170,7 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
               badge={stats.total_dues > 0 ? formatCurrency(stats.total_dues) : undefined}
             />
           </div>
+          {pdfFailed && <p role="alert" className="text-xs font-semibold text-red-600">Could not create the report. Check your connection and try again.</p>}
         </div>
       </div>
 
@@ -172,12 +182,16 @@ function ExpiringContent({
   expiringMembers,
   expiringFilter,
   setExpiringFilter,
-  fetchingMonth
+  fetchingMonth,
+  monthFailed,
+  onRetryMonth
 }: {
   expiringMembers: MemberWithStatus[],
   expiringFilter: 'week' | 'month',
   setExpiringFilter: (f: 'week' | 'month') => void,
-  fetchingMonth: boolean
+  fetchingMonth: boolean,
+  monthFailed: boolean,
+  onRetryMonth: () => void
 }) {
   return (
     <>
@@ -198,7 +212,14 @@ function ExpiringContent({
           <Link href="/owner/members?filter=expiring" className="text-brand-600 text-sm font-semibold">See all</Link>
         </div>
       </div>
-      {expiringMembers.length === 0 ? (
+      {expiringFilter === 'month' && monthFailed ? (
+        <div className="p-8 text-center" role="alert">
+          <p className="text-red-600 text-sm font-semibold">Could not load this month. Check your connection.</p>
+          <button type="button" onClick={onRetryMonth} className="min-h-[44px] px-3 text-sm font-semibold text-brand-600">Try again</button>
+        </div>
+      ) : expiringFilter === 'month' && fetchingMonth ? (
+        <div className="p-8 text-center text-slate-400 text-sm" aria-busy="true">Loading...</div>
+      ) : expiringMembers.length === 0 ? (
         <div className="p-8 text-center">
           <p className="text-2xl mb-1">🎉</p>
           <p className="text-slate-400 text-sm">No members expiring this {expiringFilter}</p>
@@ -231,7 +252,7 @@ function ExpiringContent({
  * a background from one family and a value colour from another, which the old call sites did
  * in one case (a blue-500 border with a brand-600 value).
  */
-type StatTone = 'green' | 'blue' | 'amber' | 'red' | 'cyan' | 'orange'
+type StatTone = 'brand' | 'green' | 'blue' | 'amber' | 'red' | 'cyan' | 'orange'
 
 /*
   Light mode fills the whole card with the tone. Dark mode does not, and that is deliberate.
@@ -252,6 +273,7 @@ type StatTone = 'green' | 'blue' | 'amber' | 'red' | 'cyan' | 'orange'
   keeps every chip separated while staying far enough under the glyph to leave it readable.
 */
 const STAT_TONES: Record<StatTone, { card: string; iconBg: string; value: string; glyph: string }> = {
+  brand:  { card: 'bg-brand-50 border-brand-500 dark:bg-surface dark:border-slate-200',   iconBg: 'bg-brand-100 dark:bg-brand-200', value: 'text-brand-700',  glyph: 'text-brand-600' },
   green:  { card: 'bg-green-50 border-green-500 dark:bg-surface dark:border-slate-200',   iconBg: 'bg-green-100 dark:bg-green-200',  value: 'text-green-700',  glyph: 'text-green-600' },
   blue:   { card: 'bg-blue-50 border-blue-500 dark:bg-surface dark:border-slate-200',     iconBg: 'bg-blue-100 dark:bg-blue-200',   value: 'text-blue-700',   glyph: 'text-blue-600' },
   amber:  { card: 'bg-amber-50 border-amber-500 dark:bg-surface dark:border-slate-200',   iconBg: 'bg-amber-100 dark:bg-amber-200', value: 'text-amber-700',  glyph: 'text-amber-600' },
@@ -394,18 +416,18 @@ function QuickAction({ href, onClick, disabled, anchor, Icon, tone, label, badge
     )
   }
   return (
-    <button onClick={onClick} disabled={disabled} {...tourAttr(anchor)} className={`w-full ${shell}`}>
+    <button onClick={onClick} disabled={disabled} aria-busy={disabled} {...tourAttr(anchor)} className={`w-full ${shell}`}>
       {body}
     </button>
   )
 }
 
-function StatShell({ Icon, tone, label, children, href }: {
-  Icon: StatIcon; tone: StatTone; label: string; children: React.ReactNode; href?: string
+function StatShell({ Icon, tone, label, children, href, className }: {
+  Icon: StatIcon; tone: StatTone; label: string; children: React.ReactNode; href?: string; className?: string
 }) {
   const t = STAT_TONES[tone]
   const content = (
-    <div className={`card border p-3 xs:p-3.5 md:p-4 hover:shadow-md transition-all ${t.card}`}>
+    <div className={`card border p-3 xs:p-3.5 md:p-4 hover:shadow-md transition-all ${t.card} ${href ? '' : className ?? ''}`}>
       <div className={`w-7 h-7 xs:w-8 xs:h-8 rounded-xl flex items-center justify-center mb-2 ${t.iconBg}`}>
         {/* The glyph colour comes from the tone too, so the icon can never be left on a hue
             that no longer matches the card it sits in. */}
@@ -415,15 +437,15 @@ function StatShell({ Icon, tone, label, children, href }: {
       <p className="text-[10px] xs:text-xs text-slate-500 mt-1 leading-tight">{label}</p>
     </div>
   )
-  if (href) return <Link href={href}>{content}</Link>
+  if (href) return <Link href={href} className={className}>{content}</Link>
   return content
 }
 
-function StatCard({ Icon, tone, label, value, href }: {
-  Icon: StatIcon; tone: StatTone; label: string; value: number; href?: string
+function StatCard({ Icon, tone, label, value, href, className }: {
+  Icon: StatIcon; tone: StatTone; label: string; value: number; href?: string; className?: string
 }) {
   return (
-    <StatShell Icon={Icon} tone={tone} label={label} href={href}>
+    <StatShell Icon={Icon} tone={tone} label={label} href={href} className={className}>
       <p className={`text-xl xs:text-2xl font-bold leading-none ${STAT_TONES[tone].value}`}>{value}</p>
     </StatShell>
   )

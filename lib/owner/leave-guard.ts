@@ -39,3 +39,11 @@ export function isInAppNavigationAway(href: string, current: string): boolean {
   if (target.origin !== here.origin) return false
   return target.pathname !== here.pathname || target.search !== here.search
 }
+
+/** Marks the extra history entry that lets the browser back button ask before leaving. */
+export const LEAVE_GUARD_STATE_KEY = '__gfLeaveGuard'
+
+/** Whether a history.state is the guard entry already, so it is not pushed twice. */
+export function isLeaveGuardState(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && (state as Record<string, unknown>)[LEAVE_GUARD_STATE_KEY] === true
+}

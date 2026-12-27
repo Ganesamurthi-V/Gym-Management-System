@@ -1,9 +1,12 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Loader2, Search, UserMinus, UserPlus, Users, X } from 'lucide-react'
 import { toast } from 'react-hot-toast'
-import { useRouter } from 'next/navigation'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
+import { assignMembers, unassignMembers, type Assignments } from './assignments'
 
 interface MemberRow {
   id: string
@@ -20,15 +23,70 @@ interface Props {
 
 type Mode = 'idle' | 'assign_specific' | 'assign_all' | 'deassign'
 
+/** The assignments route answers `{ error: string }`, not the usual error object. */
+async function sendAssignments(method: 'POST' | 'DELETE', body: unknown): Promise<{ message: string }> {
+  const res = await fetch('/api/programs/assignments', {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    body: JSON.stringify(body),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok || !json?.success) {
+    const message = typeof json?.error === 'string' ? json.error : undefined
+    throw new GymFlowAPIError(res.status, message ? 'ASSIGNMENT_FAILED' : 'UNKNOWN', message ?? `HTTP ${res.status}`)
+  }
+  return json
+}
+
+async function getJson(url: string) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+/**
+ * A save can outlive the dialog that started it (close, reopen), and each dialog loads its own
+ * list, so the outcome is told to whichever dialog for that program is open now.
+ */
+type Listener = (change: ((value: Assignments) => Assignments) | 'reload') => void
+const listeners = new Map<string, Listener>()
+
 export default function AssignMembersModal({ programId, programName, onClose }: Props) {
-  const router = useRouter()
   const [mode, setMode] = useState<Mode>('idle')
   const [members, setMembers] = useState<MemberRow[]>([])
-  const [assignedIds, setAssignedIds] = useState<Set<string>>(new Set())
+  const [stored, setStored] = useState<Assignments>({ assigned: [], saving: [] })
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
-  const [submitting, setSubmitting] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  /** Counts confirmed saves, so a list requested before one of them is not shown after it. */
+  const changes = useRef(0)
+
+  // Scoped by program: a save still in flight when the dialog closes is still shown when it reopens.
+  const { value, mutate } = useOptimistic(stored, `program-assignments:${programId}`)
+  const assignedIds = useMemo(() => new Set(value.assigned), [value.assigned])
+  const savingIds = useMemo(() => new Set(value.saving), [value.saving])
+
+  // What a failed save may safely restore depends on where the owner is by then.
+  const alive = useRef(true)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  const loadAssigned = useCallback(async (): Promise<string[]> => {
+    for (;;) {
+      const before = changes.current
+      const json = await getJson(`/api/programs/assignments?programId=${programId}`)
+      if (before === changes.current) return json?.memberIds ?? []
+    }
+  }, [programId])
 
   // Load members + current assignments on open
   useEffect(() => {
@@ -36,20 +94,18 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
 
     async function load() {
       setLoading(true)
+      setLoadFailed(false)
       try {
         // Fetch all members via API (limit 500 for the modal)
-        const membersRes = await fetch('/api/members?limit=500&offset=0')
-        const membersJson = await membersRes.json()
-
-        const res = await fetch(`/api/programs/assignments?programId=${programId}`)
-        const json = await res.json()
+        const membersJson = await getJson('/api/members?limit=500&offset=0')
+        const assigned = await loadAssigned()
 
         if (cancelled) return
 
         setMembers(membersJson?.data ?? [])
-        setAssignedIds(new Set(json?.memberIds ?? []))
+        setStored({ assigned, saving: [] })
       } catch {
-        toast.error('Failed to load members')
+        if (!cancelled) setLoadFailed(true)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -57,7 +113,20 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
 
     void load()
     return () => { cancelled = true }
-  }, [programId])
+  }, [loadAssigned, attempt])
+
+  useEffect(() => {
+    listeners.set(programId, change => {
+      if (change !== 'reload') {
+        changes.current++
+        return setStored(change)
+      }
+      loadAssigned().then(assigned => setStored({ assigned, saving: [] })).catch(() => {})
+    })
+    return () => {
+      listeners.delete(programId)
+    }
+  }, [programId, loadAssigned])
 
   const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => {
@@ -69,75 +138,64 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   }, [])
 
   const selectAllUnassigned = useCallback(() => {
-    const unassigned = members.filter(m => !assignedIds.has(m.id))
+    const unassigned = members.filter(m => !assignedIds.has(m.id) && !savingIds.has(m.id))
     setSelectedIds(new Set(unassigned.map(m => m.id)))
-  }, [members, assignedIds])
+  }, [members, assignedIds, savingIds])
 
   const selectAllAssigned = useCallback(() => {
-    const assigned = members.filter(m => assignedIds.has(m.id))
+    const assigned = members.filter(m => assignedIds.has(m.id) && !savingIds.has(m.id))
     setSelectedIds(new Set(assigned.map(m => m.id)))
-  }, [members, assignedIds])
+  }, [members, assignedIds, savingIds])
 
   const deselectAll = useCallback(() => {
     setSelectedIds(new Set())
   }, [])
 
-  async function handleAssign() {
-    if (submitting) return
-    setSubmitting(true)
-
-    try {
-      const payload = mode === 'assign_all'
+  /**
+   * Shows the change and goes straight back to the start of the dialog, so more members can be
+   * picked while this batch saves. A failure undoes this batch only and picks it again.
+   */
+  function save(ids: string[], removing: boolean) {
+    const from = mode
+    const change = removing ? unassignMembers : assignMembers
+    const body = removing
+      ? { programId, memberIds: ids }
+      : from === 'assign_all'
         ? { programId, mode: 'all', memberIds: [] }
-        : { programId, mode: 'specific', memberIds: [...selectedIds] }
+        : { programId, mode: 'specific', memberIds: ids }
 
-      const res = await fetch('/api/programs/assignments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-
-      const json = await res.json()
-
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error ?? 'Assignment failed')
-      }
-
-      toast.success(json.message)
-      router.refresh()
-      onClose()
-    } catch (err: any) {
-      toast.error(err?.message ?? 'Failed to assign members')
-    } finally {
-      setSubmitting(false)
-    }
+    setSaveError(null)
+    resetToIdle()
+    void mutate({
+      key: `${removing ? 'remove' : 'add'}:${ids.join(',')}`,
+      apply: v => change(v, ids, true),
+      commit: async () => {
+        const json = await sendAssignments(removing ? 'DELETE' : 'POST', body)
+        listeners.get(programId)?.(v => change(v, ids))
+        return json
+      },
+      confirm: () => v => change(v, ids),
+      onSuccess: json => toast.success(json.message),
+      onRollback: err => {
+        // A lost reply may have been saved after all, and only the server knows.
+        void whenReachable(err).then(() => listeners.get(programId)?.('reload'))
+        if (!alive.current || modeRef.current !== 'idle') return false
+        setMode(from)
+        setSelectedIds(new Set(from === 'assign_all' ? [] : ids))
+        setSaveError(optimisticErrorMessage(err))
+        return true
+      },
+    })
   }
 
-  async function handleDeassign() {
-    if (submitting || selectedIds.size === 0) return
-    setSubmitting(true)
+  function handleAssign() {
+    // "All" is shown as every member loaded here; the server assigns every member of the gym.
+    save(mode === 'assign_all' ? members.map(m => m.id) : [...selectedIds], false)
+  }
 
-    try {
-      const res = await fetch('/api/programs/assignments', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ programId, memberIds: [...selectedIds] }),
-      })
-
-      const json = await res.json()
-
-      if (!res.ok || !json.success) {
-        throw new Error(json?.error ?? 'Failed to remove assignments')
-      }
-
-      toast.success(json.message)
-      router.refresh()
-      onClose()
-    } catch (err: any) {
-      toast.error(err?.message ?? 'Failed to remove members')
-    } finally {
-      setSubmitting(false)
-    }
+  function handleDeassign() {
+    if (selectedIds.size === 0) return
+    save([...selectedIds], true)
   }
 
   const filtered = members.filter(m => {
@@ -153,7 +211,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   const unassignedFiltered = filtered.filter(m => !assignedIds.has(m.id))
   const assignedFiltered = filtered.filter(m => assignedIds.has(m.id))
 
-  const resetToIdle = () => { setMode('idle'); setSelectedIds(new Set()); setSearch('') }
+  function resetToIdle() { setMode('idle'); setSelectedIds(new Set()); setSearch('') }
 
   return (
     <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
@@ -176,7 +234,6 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
           </div>
           <button
             onClick={onClose}
-            disabled={submitting}
             aria-label="Close"
             className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
           >
@@ -187,7 +244,20 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
 
-          {loading ? (
+          {saveError && <p role="alert" className="text-sm font-medium text-red-600">{saveError}</p>}
+
+          {loadFailed ? (
+            <div className="text-center py-10">
+              <p role="alert" className="text-sm text-slate-500 mb-3">We could not load your members.</p>
+              <button
+                type="button"
+                onClick={() => setAttempt(n => n + 1)}
+                className="px-4 py-2 rounded-xl bg-brand-50 text-brand-700 text-sm font-bold"
+              >
+                Try again
+              </button>
+            </div>
+          ) : loading ? (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
               <p className="text-sm text-slate-500">Loading members...</p>
@@ -253,8 +323,12 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                 <div className="mt-4 rounded-xl bg-slate-50 border border-slate-100 px-4 py-3">
                   <p className="text-xs font-semibold text-slate-500">
                     Currently assigned: <span className="text-brand-600">{assignedIds.size} member{assignedIds.size === 1 ? '' : 's'}</span>
+                    {value.saving.length > 0 && <span aria-busy="true"> (saving...)</span>}
                   </p>
                 </div>
+              )}
+              {assignedIds.size === 0 && value.saving.length > 0 && (
+                <p className="text-xs font-semibold text-slate-500" aria-busy="true">Saving...</p>
               )}
             </div>
 
@@ -329,6 +403,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                       type="checkbox"
                       checked={selectedIds.has(m.id)}
                       onChange={() => toggleSelect(m.id)}
+                      disabled={savingIds.has(m.id)}
                       className="sr-only"
                     />
                     <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
@@ -342,6 +417,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                       <p className="text-sm font-semibold text-slate-800 truncate">{m.name}</p>
                       <p className="text-xs text-slate-400">GF{String(m.member_number).padStart(4, '0')} · {m.phone}</p>
                     </div>
+                    {savingIds.has(m.id) && <span className="text-xs font-semibold text-slate-500">Saving...</span>}
                   </label>
                 ))}
               </div>
@@ -394,7 +470,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                 {unassignedFiltered.map(m => (
                   <label
                     key={m.id}
-                    className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${
+                    className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${savingIds.has(m.id) ? 'opacity-60' : ''} ${
                       selectedIds.has(m.id)
                         ? 'bg-brand-50 border border-brand-200'
                         : 'hover:bg-slate-50 border border-transparent'
@@ -404,6 +480,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                       type="checkbox"
                       checked={selectedIds.has(m.id)}
                       onChange={() => toggleSelect(m.id)}
+                      disabled={savingIds.has(m.id)}
                       className="sr-only"
                     />
                     <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
@@ -417,6 +494,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                       <p className="text-sm font-semibold text-slate-800 truncate">{m.name}</p>
                       <p className="text-xs text-slate-400">GF{String(m.member_number).padStart(4, '0')} · {m.phone}</p>
                     </div>
+                    {savingIds.has(m.id) && <span className="text-xs font-semibold text-slate-500">Saving...</span>}
                   </label>
                 ))}
 
@@ -437,6 +515,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                           <p className="text-sm font-semibold text-slate-600 truncate">{m.name}</p>
                           <p className="text-xs text-slate-400">GF{String(m.member_number).padStart(4, '0')} · {m.phone}</p>
                         </div>
+                        {savingIds.has(m.id) && <span className="text-xs font-semibold text-slate-500">Saving...</span>}
                       </div>
                     ))}
                   </>
@@ -451,8 +530,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
           <div className="flex gap-3 p-5 border-t border-slate-100 flex-shrink-0">
             <button
               type="button"
-              onClick={resetToIdle}
-              disabled={submitting}
+              onClick={() => { setSaveError(null); resetToIdle() }}
               className="flex-1 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-100 transition-colors disabled:opacity-50"
             >
               Back
@@ -462,25 +540,19 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
               <button
                 type="button"
                 onClick={handleDeassign}
-                disabled={submitting || selectedIds.size === 0}
+                disabled={selectedIds.size === 0}
                 className="flex-1 py-2.5 rounded-xl bg-red-500 text-white font-bold text-sm hover:bg-red-700 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2"
               >
-                {submitting ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Removing...</>
-                ) : (
-                  <><UserMinus className="w-4 h-4" /> Remove {selectedIds.size}</>
-                )}
+                <UserMinus className="w-4 h-4" /> Remove {selectedIds.size}
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleAssign}
-                disabled={submitting || (mode === 'assign_specific' && selectedIds.size === 0)}
+                disabled={mode === 'assign_specific' ? selectedIds.size === 0 : members.length === 0}
                 className="flex-1 py-2.5 rounded-xl bg-brand-500 text-white font-bold text-sm hover:bg-brand-600 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2"
               >
-                {submitting ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Assigning...</>
-                ) : mode === 'assign_all' ? (
+                {mode === 'assign_all' ? (
                   <><Users className="w-4 h-4" /> Assign All</>
                 ) : (
                   <><UserPlus className="w-4 h-4" /> Assign {selectedIds.size}</>

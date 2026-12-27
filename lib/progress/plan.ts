@@ -171,19 +171,16 @@ export interface Milestone { week: number; date: string; expectedWeightKg: numbe
 
 export interface StructuredPlan {
   milestones: Milestone[]
-  weekly: string[]
-  nutrition: string[]
   /** Next milestone dated today or later, and kg the current weight is from its expected weight (current minus expected). */
   checkpointsToday: { milestone: Milestone; diffKg: number } | null
 }
 
 /**
  * Milestones on a straight line from the current weight to the target on the target date (about every 2 weeks,
- * at most 8; one end checkpoint under 14 days), plus the weekly template and eating lines. No milestones for stay_fit.
+ * at most 8; one end checkpoint under 14 days). No milestones for stay_fit.
  */
 export function buildStructuredPlan(input: PlanInput, today: string): StructuredPlan {
   const { goal, currentWeightKg: current, targetWeightKg: target } = input
-  const gain = goal === 'build_muscle' || goal === 'gain_weight'
   const days = dayNumber(input.targetDate) - dayNumber(today)
 
   const milestones: Milestone[] = []
@@ -204,58 +201,47 @@ export function buildStructuredPlan(input: PlanInput, today: string): Structured
   const next = milestones.find((m) => m.date >= today)
   const checkpointsToday = next ? { milestone: next, diffKg: r1(current - next.expectedWeightKg) } : null
 
-  const weekly = [
-    gain
-      ? 'Strength training on 3 days, covering all major muscle groups (WHO 2020).'
-      : 'Strength training on at least 2 days, covering all major muscle groups (WHO 2020).',
-    gain
-      ? 'Light cardio only on your other days, about 75 to 150 minutes a week.'
-      : 'About 150 minutes of moderate activity a week, split over your other days (WHO 2020).',
-    'Take one full rest day.',
-    'Weigh in once a week, on the same morning.',
-    'Take tape measurements every 4 weeks.',
-  ]
-
-  const nutrition = [
-    `Protein: about ${Math.round(current * 1.4)} to ${Math.round(current * 2.0)} g a day, for your ${r1(current)} kg (ISSN 2017).`,
-  ]
-  if (goal === 'lose_fat') {
-    nutrition.push('A daily calorie deficit of roughly 500 to 1,000 kcal gives the healthy 0.45 to 0.9 kg a week (CDC).')
-    const p = buildPlan(input, today)
-    if (p?.verdict === 'too_fast' && p.suggestedDate) {
-      nutrition.push(`Your target needs more than 0.9 kg a week. Extend your days, to ${mediumDate(p.suggestedDate)} or later.`)
-    }
-  } else if (gain) {
-    nutrition.push('Eat a little above your usual, and add more only if your weight has not moved in 2 weeks.')
-  }
-
-  return { milestones, weekly, nutrition, checkpointsToday }
+  return { milestones, checkpointsToday }
 }
 
-/** 3 to 4 short tips for the goal. Protein grams are for the member's current weight. */
-export function adviceFor(goal: BodyGoal, weightKg: number): string[] {
-  const lo = Math.round(weightKg * 1.4)
-  const hi = Math.round(weightKg * 2.0)
-  const protein = `If you train, about ${lo} to ${hi} g of protein a day is a good range at ${r1(weightKg)} kg.`
-  const activity = 'Aim for 150 to 300 minutes of moderate activity a week (or 75 to 150 vigorous).'
-  const strength = 'Do strength work on 2 or more days a week, covering all major muscle groups.'
-  const sleep = 'Regular, full nights of sleep help recovery.'
+export interface PlanRow { label: string; value: string }
+export interface PlanList { rows: PlanRow[]; note: string }
 
+const isGain = (goal: BodyGoal) => goal === 'build_muscle' || goal === 'gain_weight'
+
+/** The weekly template. */
+export function weekList(goal: BodyGoal): PlanList {
+  const gain = isGain(goal)
+  return {
+    rows: [
+      { label: 'Strength training', value: gain ? '3 days' : '2 days or more' },
+      gain
+        ? { label: 'Light cardio', value: '75 to 150 minutes' }
+        : { label: 'Moderate activity', value: 'About 150 minutes' },
+      { label: 'Full rest', value: '1 day' },
+      { label: 'Weigh in', value: 'Once, same morning' },
+      { label: 'Tape measure', value: 'Every 4 weeks' },
+    ],
+    note: 'Cover all major muscle groups (WHO 2020).',
+  }
+}
+
+/** Eating and recovery. Protein grams need a weight, so the row is left out without one. */
+export function foodList(goal: BodyGoal, weightKg: number | null): PlanList {
+  const rows: PlanRow[] = []
+  if (weightKg != null) {
+    rows.push({ label: 'Protein', value: `${Math.round(weightKg * 1.4)} to ${Math.round(weightKg * 2.0)} g a day` })
+  }
+  const pace = paceFor(goal)
+  const perWeek = pace ? `${pace.min} to ${pace.max} kg a week` : ''
+  let note = 'Protein is for people who train. ISSN 2017. Not medical advice.'
   if (goal === 'lose_fat') {
-    return [
-      'A safe pace is about 0.45 to 0.9 kg a week. Losing faster risks losing muscle, bone and water instead of fat.',
-      protein,
-      `${activity} ${strength}`,
-      sleep,
-    ]
+    rows.push({ label: 'Calories', value: '500 to 1,000 less a day' }, { label: 'Safe pace', value: perWeek })
+    note = 'Losing faster can cost muscle, bone and water instead of fat. Protein is for people who train. ISSN 2017 and CDC. Not medical advice.'
+  } else if (isGain(goal)) {
+    rows.push({ label: 'Calories', value: 'A little above your usual' }, { label: 'Healthy pace', value: perWeek })
+    note = 'Eat more only if your weight has not moved in 2 weeks. Early gains include water; muscle is about 0.9 kg a month for beginners. ISSN 2017. Not medical advice.'
   }
-  if (goal === 'build_muscle' || goal === 'gain_weight') {
-    return [
-      'A healthy pace is about 0.25 to 0.5 kg a week. Early scale gains include water and glycogen, so real muscle gain is slower, around 0.9 kg a month for beginners.',
-      protein,
-      strength,
-      sleep,
-    ]
-  }
-  return [protein, activity, strength, sleep]
+  rows.push({ label: 'Sleep', value: 'Full nights' })
+  return { rows, note }
 }

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { Sora } from 'next/font/google'
+import { Figtree, Sora } from 'next/font/google'
 import NextTopLoader from 'nextjs-toploader'
 import { AppToaster } from '@/components/layout/AppToaster'
 import { ThemeProvider } from '@/components/theme/ThemeProvider'
@@ -7,6 +7,8 @@ import { THEME_BOOTSTRAP_SCRIPT } from '@/lib/theme/theme'
 import './globals.css'
 
 const sora = Sora({ subsets: ['latin'], variable: '--font-sora', display: 'swap' })
+// Member app face, switched on in theme.css. Not preloaded: owner and auth pages never use it.
+const figtree = Figtree({ subsets: ['latin'], variable: '--font-figtree', display: 'swap', preload: false })
 
 /**
  * Root layout for the unified app at app.thegymflow.in.
@@ -69,7 +71,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         bg-surface-secondary, not bg-surface: the page is the layer beneath cards, so in dark
         mode it must be the darkest surface rather than the card colour.
       */}
-      <body className={`${sora.variable} font-sans antialiased bg-surface-secondary text-slate-900`}>
+      <body className={`${sora.variable} ${figtree.variable} font-sans antialiased bg-surface-secondary text-slate-900`}>
         <ThemeProvider>
           <NextTopLoader
             color="#2563EB"

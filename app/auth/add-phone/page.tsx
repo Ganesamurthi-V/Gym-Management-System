@@ -85,10 +85,13 @@ export default function AddPhonePage() {
   return (
     <AuthShell maxWidth={420} aside={<AuthAside {...AUTH_ASIDE.owner} note={undefined} />}>
       <div className="space-y-[var(--auth-gap-md)]">
-        <div>
-          <h1 className={authHeading}>Add your mobile number</h1>
-          <p className={authSub}>We use it to reach you about your gym account.</p>
-        </div>
+        {/* Hidden while the auto-finalize check runs, so Google sign-ins (which skip the number) never see this copy. */}
+        {!checking && (
+          <div>
+            <h1 className={authHeading}>Add your mobile number</h1>
+            <p className={authSub}>We use it to reach you about your gym account.</p>
+          </div>
+        )}
 
         {error && (
           <div

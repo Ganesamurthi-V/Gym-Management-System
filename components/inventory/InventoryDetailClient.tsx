@@ -4,12 +4,20 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { invalidateInventoryCache, invalidateInventoryItemCache } from '@/app/owner/inventory/actions'
 import { format } from 'date-fns'
+import { formatIST } from '@/lib/utils'
 import {
-  Package, Pencil, Trash2, ShoppingCart, X, Loader2,
+  Package, Pencil, Trash2, ShoppingCart, X,
   CheckCircle2, ShieldAlert, Tag, ArrowLeft, Clock
 } from 'lucide-react'
 import Link from 'next/link'
-import { idempotencyKeyFor, isDuplicateResponse } from '@/lib/api/idempotency-client'
+import { isDuplicateResponse, newSubmission, postOnce, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic, useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { isTempId, removeById, tempId } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import {
+  inventoryError, settleWithin, siblingRows, stockAfterSale, withProduct, withSale, withVariant, withoutSale,
+} from '@/lib/optimistic/inventory'
 
 interface InventoryProduct {
   id: string
@@ -47,30 +55,14 @@ interface Props {
   siblings: Partial<InventoryProduct>[]
 }
 
-export default function InventoryDetailClient({ product: initialProduct, gymId, sales, siblings }: Props) {
-  const router = useRouter()
+type Sibling = Partial<InventoryProduct> & { id: string }
 
-  const [product, setProduct] = useState(initialProduct)
+const EMPTY_VARIANT = {
+  variant_name: '', sku: '', cost_price: '', selling_price: '', member_price: '', initial_stock: '', low_stock_threshold: ''
+}
 
-  // Sync product when prop changes from router.refresh()
-  useEffect(() => {
-    setProduct(initialProduct)
-  }, [initialProduct])
-
-  // Modal states
-  const [showEditModal, setShowEditModal] = useState(false)
-  const [showSellModal, setShowSellModal] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [showAddVariantModal, setShowAddVariantModal] = useState(false)
-  const [deletingSaleId, setDeletingSaleId] = useState<string | null>(null)
-
-  // Action states
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
-
-  // Edit form
-  const [editForm, setEditForm] = useState({
+function formFrom(product: InventoryProduct) {
+  return {
     product_name: product.product_name,
     brand: product.brand || '',
     category: product.category || '',
@@ -82,208 +74,271 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
     member_price: product.member_price ? String(product.member_price) : '',
     initial_stock: String(product.initial_stock),
     low_stock_threshold: product.low_stock_threshold ? String(product.low_stock_threshold) : '',
-  })
+  }
+}
+
+export default function InventoryDetailClient({ product: serverProduct, gymId, sales: serverSales, siblings: serverSiblings }: Props) {
+  const router = useRouter()
+
+  const server = useMemo(
+    () => ({ product: serverProduct, sales: serverSales, siblings: serverSiblings as Sibling[] }),
+    [serverProduct, serverSales, serverSiblings],
+  )
+  // Scoped by product, so leaving and coming back while a save is in flight still shows it as saving.
+  const { value, mutate, isPending } = useOptimistic(server, `inventory-item:${serverProduct.id}`)
+  const { product, sales } = value
+  const siblings = siblingRows(value.siblings, product)
+  // The list page (InventoryRows) shows this scope, so a delete started here is already applied there.
+  const mutateList = useOptimisticMutate<{ id: string }[]>('inventory')
+
+  // Sell, edit and sale delete all write the stock count, so only one of them saves at a time.
+  const stockBusy = isPending('stock')
+  const variantBusy = isPending('variant')
+
+  // Modal states
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [showSellModal, setShowSellModal] = useState(false)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [showAddVariantModal, setShowAddVariantModal] = useState(false)
+
+  // Action states
+  const [editError, setEditError] = useState('')
+  const [sellError, setSellError] = useState('')
+  const [variantError, setVariantError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  // Edit form
+  const [editForm, setEditForm] = useState(() => formFrom(product))
+  /** The stock shown when the edit dialog was opened. */
+  const openedStock = useRef('')
 
   // Add Variant form
-  const [addVariantForm, setAddVariantForm] = useState({
-    variant_name: '',
-    sku: '',
-    cost_price: '',
-    selling_price: '',
-    member_price: '',
-    initial_stock: '',
-    low_stock_threshold: ''
-  })
+  const [addVariantForm, setAddVariantForm] = useState(EMPTY_VARIANT)
 
   // Sell form
   const [sellQty, setSellQty] = useState('1')
   const [sellUnitPrice, setSellUnitPrice] = useState(String(product.selling_price))
   const [sellPaymentMode, setSellPaymentMode] = useState('cash')
-  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+  const idemSlot: IdempotencySlot = useRef(null)
+  const variantSlot = useRef<{ fingerprint: string; key: string } | null>(null)
+
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const modalOpen = useRef(false)
+  modalOpen.current = showEditModal || showSellModal || showDeleteConfirm || showAddVariantModal
+
+  /** A failed save may reopen its dialog only if the user is still here and not in another one. */
+  const canReopen = () => mounted.current && !modalOpen.current
+  /** Deleted on another device: this page is about to go, and a dialog on it would take the message with it. */
+  const productGone = (err: unknown) => err instanceof GymFlowAPIError && err.status === 404
+
+  const flash = (message: string, ms = 3000) => {
+    setSuccess(message)
+    setTimeout(() => setSuccess(''), ms)
+  }
 
   // --- Handlers ---
 
-  const handleEdit = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const res = await fetch(`/api/inventory/${product.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          product_name: editForm.product_name,
-          brand: editForm.brand || null,
-          category: editForm.category || null,
-          sku: editForm.sku || null,
-          description: editForm.description || null,
-          variant_name: editForm.variant_name,
-          cost_price: parseFloat(editForm.cost_price),
-          selling_price: parseFloat(editForm.selling_price),
-          member_price: editForm.member_price ? parseFloat(editForm.member_price) : null,
-          initial_stock: parseInt(editForm.initial_stock, 10),
-          low_stock_threshold: editForm.low_stock_threshold ? parseInt(editForm.low_stock_threshold, 10) : null,
-        }),
-      })
-      const result = await res.json()
-      if (!res.ok) throw new Error(result.error?.message || 'Failed to update')
-
-      setProduct(prev => ({
-        ...prev,
-        product_name: editForm.product_name,
-        brand: editForm.brand || null,
-        category: editForm.category || null,
-        sku: editForm.sku || null,
-        description: editForm.description || null,
-        variant_name: editForm.variant_name,
-        cost_price: parseFloat(editForm.cost_price),
-        selling_price: parseFloat(editForm.selling_price),
-        member_price: editForm.member_price ? parseFloat(editForm.member_price) : null,
-        initial_stock: parseInt(editForm.initial_stock, 10),
-        low_stock_threshold: editForm.low_stock_threshold ? parseInt(editForm.low_stock_threshold, 10) : null,
-      }))
-
-      setShowEditModal(false)
-      setSuccess('Product updated successfully')
-      await invalidateInventoryItemCache(gymId, product.id)
-      router.refresh()
-      setTimeout(() => setSuccess(''), 3000)
-    } catch (err: any) {
-      setError(err.message || 'Failed to update')
-    } finally {
-      setLoading(false)
-    }
+  const openEdit = () => {
+    setEditForm(formFrom(product))
+    openedStock.current = String(product.initial_stock)
+    setEditError('')
+    setShowEditModal(true)
   }
 
-  const handleSell = async () => {
+  const openSell = () => {
+    // Opened afresh, so this is a new sale: a key left over from a lost response would make the
+    // server call it a duplicate and drop it. The dialog reopened by a failed save keeps its key.
+    newSubmission(idemSlot)
+    setSellUnitPrice(String(product.selling_price))
+    setSellError('')
+    setShowSellModal(true)
+  }
+
+  const handleEdit = () => {
+    const body = {
+      product_name: editForm.product_name,
+      brand: editForm.brand || null,
+      category: editForm.category || null,
+      sku: editForm.sku || null,
+      description: editForm.description || null,
+      variant_name: editForm.variant_name,
+      cost_price: parseFloat(editForm.cost_price),
+      selling_price: parseFloat(editForm.selling_price),
+      member_price: editForm.member_price ? parseFloat(editForm.member_price) : null,
+      // Only when the owner changed it: sending the old number back wiped out a sale made meanwhile on another phone.
+      ...(editForm.initial_stock !== openedStock.current && { initial_stock: parseInt(editForm.initial_stock, 10) }),
+      low_stock_threshold: editForm.low_stock_threshold ? parseInt(editForm.low_stock_threshold, 10) : null,
+    }
+    if (![body.cost_price, body.selling_price, body.initial_stock ?? 0].every(n => n >= 0)) {
+      setEditError('Enter the cost price, selling price and stock as 0 or more.')
+      return
+    }
+    setShowEditModal(false)
+    setEditError('')
+    setSuccess('')
+    void mutate({
+      key: 'stock',
+      apply: v => withProduct(v, body),
+      commit: async () => {
+        await api.patch(`/api/inventory/${product.id}`, body)
+        await settleWithin(invalidateInventoryItemCache(gymId, product.id))
+      },
+      onSuccess: () => flash('Product updated successfully'),
+      onRollback: err => {
+        if (!canReopen() || productGone(err)) return false
+        setEditError(optimisticErrorMessage(err))
+        setShowEditModal(true)
+        return true
+      },
+    })
+  }
+
+  const handleSell = () => {
     const qty = parseInt(sellQty, 10)
     const unitPrice = parseFloat(sellUnitPrice)
-    if (!qty || qty < 1 || isNaN(unitPrice) || unitPrice < 0) return
+    if (stockBusy || !qty || qty < 1 || qty > product.initial_stock || isNaN(unitPrice) || unitPrice < 0) return
 
-    setLoading(true)
-    setError('')
-    try {
-      const payload = {
-        inventoryId: product.id,
-        quantity: qty,
-        unitPrice: unitPrice,
-        paymentMode: sellPaymentMode,
-      }
-      const res = await fetch('/api/inventory/sell', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Idempotency-Key': idempotencyKeyFor(idemSlot, payload) },
-        body: JSON.stringify(payload),
-      })
-      idemSlot.current = null
+    const payload = {
+      inventoryId: product.id,
+      quantity: qty,
+      unitPrice: unitPrice,
+      paymentMode: sellPaymentMode,
+    }
+    const row: InventorySale = {
+      id: tempId(),
+      product_name: product.product_name,
+      variant_name: product.variant_name,
+      quantity: qty,
+      unit_price: unitPrice,
+      total_price: qty * unitPrice,
+      payment_mode: sellPaymentMode,
+      sold_at: new Date().toISOString(),
+    }
+    const stock = stockAfterSale(product.initial_stock, qty)
+    setShowSellModal(false)
+    setSellError('')
+    setSuccess('')
 
-      // 409 DUPLICATE_REQUEST: this sale is already saved. Close and refresh, no error.
-      if (await isDuplicateResponse(res)) {
-        setShowSellModal(false)
+    void mutate({
+      key: 'stock',
+      apply: v => withSale(v, row, stock),
+      commit: async () => {
+        const res = await postSettled(idemSlot, '/api/inventory/sell', payload)
+
+        // 409 DUPLICATE_REQUEST: this sale is already saved. Not an error; the refresh shows it.
+        let saved: { remaining_stock: number; sale: { total_price: number } } | null = null
+        if (!(await isDuplicateResponse(res))) {
+          const data = await res.json().catch(() => null)
+          if (!res.ok || !data) throw inventoryError(res.status, data)
+          saved = data
+        }
+        await settleWithin(invalidateInventoryItemCache(gymId, product.id))
+        return saved
+      },
+      // Already recorded: the server value has the sale, so adding our guess would count it twice.
+      confirm: saved => v => saved ? withSale(v, { ...row, total_price: saved.sale.total_price }, saved.remaining_stock) : v,
+      onSuccess: saved => {
         setSellQty('1')
-        await invalidateInventoryItemCache(gymId, product.id)
-        router.refresh()
-        return
-      }
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-
-      setProduct(prev => ({ ...prev, initial_stock: data.remaining_stock }))
-      setShowSellModal(false)
-      setSellQty('1')
-      setSuccess(`Sold ${qty} unit${qty > 1 ? 's' : ''} — ₹${data.sale.total_price}`)
-      await invalidateInventoryItemCache(gymId, product.id)
-      router.refresh()
-      setTimeout(() => setSuccess(''), 4000)
-    } catch (err: any) {
-      setError(err.message || 'Failed to sell')
-    } finally {
-      setLoading(false)
-    }
+        flash(saved ? `Sold ${qty} unit${qty > 1 ? 's' : ''} — ₹${saved.sale.total_price}` : 'Sale recorded', 4000)
+      },
+      onRollback: err => {
+        if (!canReopen() || productGone(err)) return false
+        setSellError(optimisticErrorMessage(err))
+        setShowSellModal(true)
+        return true
+      },
+    })
   }
 
-  const handleDelete = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const res = await fetch('/api/inventory/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inventoryId: product.id }),
-      })
-
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-
-      await invalidateInventoryCache(gymId)
-      router.push('/owner/inventory')
-      router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete')
-      setLoading(false)
-    }
+  const handleDelete = () => {
+    const id = product.id
+    setShowDeleteConfirm(false)
+    void mutateList({
+      key: id,
+      apply: list => removeById(list, id),
+      commit: async () => {
+        const res = await fetch('/api/inventory/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({ inventoryId: id }),
+        })
+        if (!res.ok) throw inventoryError(res.status, await res.json().catch(() => null))
+        await settleWithin(invalidateInventoryCache(gymId))
+      },
+    })
+    router.push('/owner/inventory')
   }
 
-  const handleDeleteSale = async (saleId: string) => {
+  const handleDeleteSale = (sale: InventorySale) => {
     if (!confirm('Are you sure you want to delete this sale? The stock will be restored.')) return
-    
-    setDeletingSaleId(saleId)
-    setError('')
-    try {
-      const res = await fetch(`/api/inventory/sales/${saleId}`, {
-        method: 'DELETE',
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-      
-      setSuccess(`Sale deleted and ${data.restoredQuantity} units restored to stock.`)
-      setTimeout(() => setSuccess(''), 4000)
-      await invalidateInventoryItemCache(gymId, product.id)
-      router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to delete sale')
-    } finally {
-      setDeletingSaleId(null)
-    }
+
+    const stock = product.initial_stock + sale.quantity
+    setSuccess('')
+    void mutate({
+      key: 'stock',
+      apply: v => withoutSale(v, sale.id, stock),
+      commit: async () => {
+        const res = await fetch(`/api/inventory/sales/${sale.id}`, {
+          method: 'DELETE',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        })
+        const data = await res.json().catch(() => null)
+        if (!res.ok || !data) throw inventoryError(res.status, data)
+        await settleWithin(invalidateInventoryItemCache(gymId, product.id))
+        return data as { restoredQuantity: number }
+      },
+      onSuccess: data => flash(`Sale deleted and ${data.restoredQuantity} units restored to stock.`, 4000),
+    })
   }
 
-  const handleAddVariant = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const res = await fetch('/api/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          variants: [{
-            product_name: product.product_name,
-            brand: product.brand,
-            category: product.category,
-            description: product.description,
-            variant_name: addVariantForm.variant_name,
-            sku: addVariantForm.sku || null,
-            cost_price: parseFloat(addVariantForm.cost_price),
-            selling_price: parseFloat(addVariantForm.selling_price),
-            member_price: addVariantForm.member_price ? parseFloat(addVariantForm.member_price) : null,
-            initial_stock: parseInt(addVariantForm.initial_stock, 10),
-            low_stock_threshold: addVariantForm.low_stock_threshold ? parseInt(addVariantForm.low_stock_threshold, 10) : null,
-          }],
-        }),
-      })
-      const result = await res.json()
-      if (!res.ok) throw new Error(result.error?.message || 'Failed to add variant')
-
-      setShowAddVariantModal(false)
-      setAddVariantForm({
-        variant_name: '', sku: '', cost_price: '', selling_price: '', member_price: '', initial_stock: '', low_stock_threshold: ''
-      })
-      setSuccess('Variant added successfully')
-      await invalidateInventoryCache(gymId)
-      router.refresh()
-      setTimeout(() => setSuccess(''), 3000)
-    } catch (err: any) {
-      setError(err.message || 'Failed to add variant')
-    } finally {
-      setLoading(false)
+  const handleAddVariant = () => {
+    const variant = {
+      product_name: product.product_name,
+      brand: product.brand,
+      category: product.category,
+      description: product.description,
+      variant_name: addVariantForm.variant_name,
+      sku: addVariantForm.sku || null,
+      cost_price: parseFloat(addVariantForm.cost_price),
+      selling_price: parseFloat(addVariantForm.selling_price),
+      member_price: addVariantForm.member_price ? parseFloat(addVariantForm.member_price) : null,
+      initial_stock: parseInt(addVariantForm.initial_stock, 10),
+      low_stock_threshold: addVariantForm.low_stock_threshold ? parseInt(addVariantForm.low_stock_threshold, 10) : null,
     }
+    if (![variant.cost_price, variant.selling_price, variant.initial_stock].every(n => n >= 0)) {
+      setVariantError('Enter the cost price, selling price and stock as 0 or more.')
+      return
+    }
+    const row: Sibling = { ...variant, id: tempId() }
+    setShowAddVariantModal(false)
+    setVariantError('')
+    setSuccess('')
+
+    void mutate({
+      key: 'variant',
+      apply: v => withVariant(v, row),
+      commit: async () => {
+        const res = await postOnce<{ data: { id: string }[] }>(variantSlot, '/api/inventory', { variants: [variant] })
+        await settleWithin(invalidateInventoryCache(gymId))
+        return res?.data[0]
+      },
+      // Saved by an earlier attempt: the server value already has it.
+      confirm: saved => v => saved ? withVariant(v, { ...row, id: saved.id }) : v,
+      onSuccess: () => {
+        setAddVariantForm(EMPTY_VARIANT)
+        flash('Variant added successfully')
+      },
+      onRollback: err => {
+        if (!canReopen()) return false
+        setVariantError(optimisticErrorMessage(err))
+        setShowAddVariantModal(true)
+        return true
+      },
+    })
   }
 
   const [dateRange, setDateRange] = useState(() => {
@@ -324,8 +379,8 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
   return (
     <div className="w-full flex flex-col gap-4 pb-4 xs:pb-2">
       {/* Header */}
-      <div className="flex-none flex flex-col xs:flex-row xs:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 xs:gap-3">
+      <div className="flex-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 xs:gap-3 min-w-0">
           <Link href="/owner/inventory" className="w-8 h-8 xs:w-9 xs:h-9 flex items-center justify-center rounded-xl bg-surface border border-slate-200 text-slate-500 hover:bg-slate-50 transition-all flex-shrink-0">
             <ArrowLeft className="w-4 h-4 xs:w-5 xs:h-5" />
           </Link>
@@ -336,15 +391,17 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <button
-            onClick={() => setShowEditModal(true)}
-            className="h-9 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 bg-surface border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
+            onClick={openEdit}
+            disabled={stockBusy}
+            className="h-9 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 bg-surface border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors"
           >
             <Pencil className="w-3.5 h-3.5" />
             Edit
           </button>
           <button
-            onClick={() => setShowSellModal(true)}
-            disabled={product.initial_stock === 0}
+            onClick={openSell}
+            disabled={product.initial_stock === 0 || stockBusy}
+            aria-busy={stockBusy}
             className="h-9 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 bg-blue-500 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white transition-colors border border-blue-600"
           >
             <ShoppingCart className="w-3.5 h-3.5" />
@@ -353,7 +410,8 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
           </button>
           <button
             onClick={() => setShowDeleteConfirm(true)}
-            className="h-9 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 bg-surface border border-red-200 text-red-500 hover:bg-red-50 transition-colors"
+            disabled={stockBusy || variantBusy}
+            className="h-9 px-4 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 bg-surface border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-50 transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">Delete</span>
@@ -362,23 +420,16 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
       </div>
 
       {/* Status messages */}
-      {error && (
-        <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center gap-2.5">
-          <ShieldAlert className="w-5 h-5 shrink-0" />
-          <p>{error}</p>
-          <button onClick={() => setError('')} className="ml-auto"><X className="w-4 h-4" /></button>
-        </div>
-      )}
       {success && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-sm font-medium flex items-center gap-2.5">
+        <div role="status" className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-sm font-medium flex items-center gap-2.5">
           <CheckCircle2 className="w-5 h-5 shrink-0" />
           <p>{success}</p>
         </div>
       )}
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 xs:gap-6">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-3 xl:grid-cols-4 gap-4 xs:gap-6">
         {/* Left Col: Product Details */}
-        <div className="md:col-span-1 flex flex-col gap-4 min-h-0">
+        <div className="lg:col-span-1 flex flex-col gap-4 min-h-0">
           {/* Sales Summary Card */}
           <div className="card p-5 space-y-3 border-slate-100">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Sales Summary</h3>
@@ -401,14 +452,24 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest">Variants</h3>
               <button 
-                onClick={() => setShowAddVariantModal(true)}
-                className="text-[10px] font-bold uppercase tracking-widest text-brand-600 bg-brand-50 hover:bg-brand-100 py-1.5 px-2.5 rounded-lg transition-colors flex items-center gap-1"
+                onClick={() => { setVariantError(''); setShowAddVariantModal(true) }}
+                disabled={variantBusy}
+                aria-busy={variantBusy}
+                className="text-[10px] font-bold uppercase tracking-widest text-brand-600 bg-brand-50 hover:bg-brand-100 py-1.5 px-2.5 rounded-lg disabled:opacity-60 transition-colors flex items-center gap-1"
               >
                 + Add Variant
               </button>
             </div>
             <div className="space-y-2">
-              {siblings.map(sib => (
+              {siblings.map(sib => isTempId(sib.id) ? (
+                <div key={sib.id} aria-busy="true" className="p-3 rounded-xl border border-slate-100 opacity-60">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-bold text-slate-700">{sib.variant_name}</p>
+                    <p className="text-xs font-bold text-slate-500">₹{sib.selling_price}</p>
+                  </div>
+                  <p className="text-[10px] font-bold uppercase text-slate-500 mt-1">Saving...</p>
+                </div>
+              ) : (
                 <Link 
                   key={sib.id} 
                   href={`/owner/inventory/${sib.id}`}
@@ -475,9 +536,9 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
         </div>
 
         {/* Right Col: Sales History */}
-        <div className="md:col-span-2 xl:col-span-3 flex flex-col min-h-0 h-full">
+        <div className="lg:col-span-2 xl:col-span-3 flex flex-col min-h-0 h-full">
           <div className="card flex flex-col h-full overflow-hidden">
-            <div className="flex-none px-5 py-4 border-b border-slate-100 bg-surface flex items-center justify-between">
+            <div className="flex-none px-5 py-4 border-b border-slate-100 bg-surface flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
                   <ShoppingCart className="w-4 h-4" />
@@ -488,7 +549,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                 </div>
               </div>
               
-              <div className="flex items-center gap-2 border border-slate-200 rounded-lg px-3 py-1.5 bg-surface text-sm text-slate-600">
+              <div className="flex flex-wrap items-center gap-2 border border-slate-200 rounded-lg px-3 py-1.5 bg-surface text-sm text-slate-600">
                 <Clock className="w-4 h-4 text-slate-400" />
                 <input 
                   type="date" 
@@ -532,11 +593,11 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-surface">
                     {filteredSales.map(sale => (
-                      <tr key={sale.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={sale.id} aria-busy={isTempId(sale.id) && stockBusy} className={`hover:bg-slate-50/80 transition-colors ${isTempId(sale.id) && stockBusy ? 'opacity-60' : ''}`}>
                         <td className="px-5 py-3 text-sm text-slate-600 font-medium">
                           <div className="flex items-center gap-2">
                             <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            {format(new Date(sale.sold_at), 'dd MMM yyyy, h:mm a')}
+                            {formatIST(sale.sold_at, 'dd MMM yyyy, h:mm a')}
                           </div>
                         </td>
                         <td className="px-5 py-3 text-sm font-bold text-slate-900 text-right">{sale.quantity}</td>
@@ -552,14 +613,18 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                           </span>
                         </td>
                         <td className="px-5 py-3">
+                          {isTempId(sale.id) ? (
+                            stockBusy && <span className="text-[10px] font-bold uppercase text-slate-500">Saving</span>
+                          ) : (
                           <button
-                            onClick={() => handleDeleteSale(sale.id)}
-                            disabled={deletingSaleId === sale.id}
+                            onClick={() => handleDeleteSale(sale)}
+                            disabled={stockBusy}
                             className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-50"
                             title="Delete Sale"
                           >
-                            {deletingSaleId === sale.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -607,7 +672,7 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                   )}
                   <div className="flex justify-between items-start">
                     <div>
-                      <p className="text-xs font-medium text-slate-500 mb-0.5">{format(act.date, 'dd MMM yyyy, h:mm a')}</p>
+                      <p className="text-xs font-medium text-slate-500 mb-0.5">{formatIST(act.date, 'dd MMM yyyy, h:mm a')}</p>
                       <p className="text-sm font-medium text-slate-900">{act.title}</p>
                     </div>
                     {act.tag && (
@@ -776,15 +841,16 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                   className="input-field resize-none h-20"
                 />
               </div>
+              {editError && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{editError}</p>}
             </div>
             <div className="p-5 border-t border-slate-100 flex justify-end gap-2 sticky bottom-0 bg-surface">
               <button onClick={() => setShowEditModal(false)} className="btn-secondary py-2 px-4 text-xs">Cancel</button>
               <button
                 onClick={handleEdit}
-                disabled={loading || !editForm.product_name || !editForm.variant_name}
+                disabled={stockBusy || !editForm.product_name || !editForm.variant_name}
                 className="btn-primary py-2 px-6 text-xs flex items-center gap-1.5"
               >
-                {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                <CheckCircle2 className="w-3.5 h-3.5" />
                 Save Changes
               </button>
             </div>
@@ -866,15 +932,16 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                   </p>
                 </div>
               )}
+              {sellError && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{sellError}</p>}
             </div>
             <div className="p-5 border-t border-slate-100 flex justify-end gap-2">
               <button onClick={() => setShowSellModal(false)} className="btn-secondary py-2 px-4 text-xs">Cancel</button>
               <button
                 onClick={handleSell}
-                disabled={loading || parseInt(sellQty) < 1 || parseInt(sellQty) > product.initial_stock || isNaN(parseFloat(sellUnitPrice)) || parseFloat(sellUnitPrice) < 0}
+                disabled={stockBusy || parseInt(sellQty) < 1 || parseInt(sellQty) > product.initial_stock || isNaN(parseFloat(sellUnitPrice)) || parseFloat(sellUnitPrice) < 0}
                 className="btn-primary py-2 px-6 text-xs flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-700 disabled:opacity-50"
               >
-                {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShoppingCart className="w-3.5 h-3.5" />}
+                <ShoppingCart className="w-3.5 h-3.5" />
                 Confirm Sale
               </button>
             </div>
@@ -900,10 +967,10 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                 <button onClick={() => setShowDeleteConfirm(false)} className="btn-secondary py-2 px-5 text-sm">Cancel</button>
                 <button
                   onClick={handleDelete}
-                  disabled={loading}
+                  disabled={stockBusy || variantBusy}
                   className="py-2 px-5 text-sm font-bold text-white bg-red-500 hover:bg-red-700 rounded-xl transition-colors flex items-center gap-1.5"
                 >
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                  <Trash2 className="w-4 h-4" />
                   Delete
                 </button>
               </div>
@@ -1014,15 +1081,16 @@ export default function InventoryDetailClient({ product: initialProduct, gymId, 
                   />
                 </div>
               </div>
+              {variantError && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{variantError}</p>}
             </div>
             <div className="p-5 border-t border-slate-100 flex justify-end gap-2 sticky bottom-0 bg-surface">
               <button onClick={() => setShowAddVariantModal(false)} className="btn-secondary py-2 px-4 text-xs">Cancel</button>
               <button
                 onClick={handleAddVariant}
-                disabled={loading || !addVariantForm.variant_name || !addVariantForm.cost_price || !addVariantForm.selling_price || !addVariantForm.initial_stock}
+                disabled={variantBusy || !addVariantForm.variant_name || !addVariantForm.cost_price || !addVariantForm.selling_price || !addVariantForm.initial_stock}
                 className="btn-primary py-2 px-6 text-xs flex items-center gap-1.5"
               >
-                {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                <CheckCircle2 className="w-3.5 h-3.5" />
                 Add Variant
               </button>
             </div>

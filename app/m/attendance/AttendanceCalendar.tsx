@@ -1,9 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, CalendarCheck, Clock, Check, Minus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CalendarCheck, CalendarDays, Clock } from 'lucide-react'
+import { HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { cn } from '@/lib/utils'
 
-const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 interface AttendanceRecord {
   id: string
@@ -16,7 +18,7 @@ interface AttendanceRecord {
 interface Props {
   checkedInDates: string[]
   records: AttendanceRecord[]
-  /** Server-rendered block shown between the calendar and the day detail (the stat tile). */
+  /** Server-rendered card shown between the calendar and the day detail (the totals). */
   statsSlot?: React.ReactNode
 }
 
@@ -69,6 +71,11 @@ function formatTime(isoStr: string): string {
   return new Date(isoStr).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 }
 
+const monthButton =
+  'flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-40'
+
+const cardTitle = 'pt-3.5 text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900'
+
 export default function AttendanceCalendar({ checkedInDates, records, statsSlot }: Props) {
   const now = new Date()
   const todayStr = now.toISOString().slice(0, 10)
@@ -108,33 +115,42 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
   }
 
   return (
-    <>
-      {/* Attendance overview */}
-      <section className="mb-6">
+    // From md the panel becomes a card beside the totals, so a wide or sideways screen shows both.
+    <div className="md:mx-auto md:grid md:max-w-[64rem] md:grid-cols-2 md:items-start md:gap-5 md:px-6">
+      {/* The calendar is the header panel of this screen. */}
+      <MemberHero overlap className="md:mt-4 md:rounded-[36px] md:pb-5 md:[&>.page-container]:px-4 [@media(max-height:500px)]:md:mt-2 [@media(max-height:500px)]:md:pb-3">
+        <HeroTitle className="sr-only">Attendance</HeroTitle>
+
         {/* Month navigation */}
-        <div className="mb-4 flex items-center justify-between">
-          <button type="button" onClick={goBack} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-card transition-transform active:scale-95" aria-label="Previous month">
-            <ChevronLeft className="h-4 w-4 text-slate-600" />
+        <div className="-mx-2.5 flex items-center justify-between">
+          <button type="button" onClick={goBack} className={monthButton} aria-label="Previous month">
+            <ChevronLeft aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
           </button>
-          <button type="button" onClick={goToToday} className="min-h-[44px] text-base font-bold tracking-tight text-slate-900 transition-colors hover:text-brand-600">
-            {monthName}
-          </button>
-          <button type="button" onClick={goForward} disabled={isCurrentMonth} className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-card transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed" aria-label="Next month">
-            <ChevronRight className="h-4 w-4 text-slate-600" />
+          <h2>
+            <button
+              type="button"
+              onClick={goToToday}
+              className="min-h-[44px] rounded-full px-3 text-[22px] font-semibold leading-7 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+            >
+              {monthName}
+            </button>
+          </h2>
+          <button type="button" onClick={goForward} disabled={isCurrentMonth} className={monthButton} aria-label="Next month">
+            <ChevronRight aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
           </button>
         </div>
 
         {/* Day headers */}
-        <div className="mb-2 grid grid-cols-7 text-center">
-          {DOW.map((d, i) => (
-            <span key={i} className="text-xs font-bold text-slate-500">{d}</span>
+        <div aria-hidden="true" className="mt-2.5 grid grid-cols-7 text-center text-sm font-semibold text-hero-muted">
+          {DOW.map((d) => (
+            <span key={d}>{d}</span>
           ))}
         </div>
 
-        {/* Weeks grid — circles with checkmark (present) or dash (absent) */}
-        <div key={`${year}-${month}`} className="animate-rise-in space-y-2">
+        {/* Weeks grid: a silver circle is a day attended, a white ring is today. */}
+        <div key={`${year}-${month}`} className="mt-2.5 animate-rise-in space-y-2 [@media(max-height:500px)]:mt-1 [@media(max-height:500px)]:space-y-0">
           {weeks.map((week, wi) => (
-            <div key={wi} className="grid grid-cols-7 gap-1">
+            <div key={wi} className="grid grid-cols-7">
               {week.map((cell, ci) => {
                 if (!cell.day) return <div key={ci} />
                 const isSelected = cell.dateStr === selectedDate
@@ -144,31 +160,21 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
                     key={ci}
                     type="button"
                     onClick={() => handleDateTap(cell.dateStr)}
-                    className={`
-                      mx-auto flex h-10 w-10 items-center justify-center rounded-full transition-all cursor-pointer
-                      ${cell.isToday ? 'ring-2 ring-brand-500 ring-offset-2 ring-offset-surface' : ''}
-                      ${cell.checked
-                        ? isSelected
-                          ? 'bg-brand-500 shadow-md shadow-brand-200 scale-110'
-                          : 'bg-brand-500 hover:bg-brand-600'
-                        : cell.isPast
-                        ? isSelected
-                          ? 'bg-slate-300 scale-110'
-                          : 'bg-slate-100 hover:bg-slate-200'
-                        : isSelected
-                        ? 'bg-slate-200 ring-2 ring-brand-300 scale-110'
-                        : 'bg-slate-50 hover:bg-slate-100'
-                      }
-                    `}
+                    className="group flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center px-px focus-visible:outline-none"
                     aria-label={`${cell.dateStr}${cell.checked ? ' - Present' : cell.isPast ? ' - Absent' : ''}`}
+                    aria-pressed={isSelected}
                   >
-                    {cell.checked ? (
-                      <Check className="h-4 w-4 text-white" strokeWidth={3} />
-                    ) : cell.isPast ? (
-                      <Minus className="h-3.5 w-3.5 text-slate-400" strokeWidth={2.5} />
-                    ) : (
-                      <span className="text-[10px] font-semibold text-slate-400">{cell.day}</span>
-                    )}
+                    <span
+                      className={cn(
+                        'flex aspect-square w-full max-w-[42px] items-center justify-center rounded-full text-base font-semibold tabular-nums group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-white',
+                        cell.checked ? 'bg-hero-silver text-ink-950' : cell.isToday ? 'text-white' : 'text-hero-muted',
+                        !cell.checked && !cell.isPast && !cell.isToday && 'opacity-70',
+                        cell.isToday && (cell.checked ? 'border-[3px] border-hero ring-2 ring-white' : 'border-2 border-white'),
+                        isSelected && 'outline outline-2 outline-offset-[3px] outline-white',
+                      )}
+                    >
+                      {cell.day}
+                    </span>
                   </button>
                 )
               })}
@@ -177,92 +183,80 @@ export default function AttendanceCalendar({ checkedInDates, records, statsSlot 
         </div>
 
         {/* Legend */}
-        <div className="mt-4 flex items-center justify-center gap-5">
-          <div className="flex items-center gap-1.5">
-            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-brand-500">
-              <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />
-            </span>
-            <span className="text-xs text-slate-500">Present</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-100">
-              <Minus className="h-2.5 w-2.5 text-slate-400" strokeWidth={2.5} />
-            </span>
-            <span className="text-xs text-slate-500">Absent</span>
-          </div>
+        <div className="mt-3 flex items-center justify-center gap-5 text-[13px] text-hero-muted">
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full bg-hero-silver" />
+            Present
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full border border-hero-line" />
+            Absent
+          </span>
         </div>
-      </section>
+      </MemberHero>
 
-      {statsSlot}
+      <MemberBody overlap className="md:mt-0 md:px-0 md:pt-4 [@media(max-height:500px)]:md:pt-2">
+        {statsSlot}
 
-      {/* Details section below */}
-      {selectedDate ? (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-slate-700">{formatDateFull(selectedDate)}</h2>
-          {selectedRecords.length > 0 ? (
-            <div className="divide-y divide-slate-100">
-              {selectedRecords.map((r) => (
-                <div key={r.id} className="flex items-center justify-between py-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-                      <CalendarCheck className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <p className="text-sm font-semibold text-slate-800 capitalize">{r.session ?? 'Check-in'} session</p>
-                      {r.created_at && (
-                        <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
-                          <Clock className="h-3 w-3" />
-                          Check-in: {formatTime(r.created_at)}
-                        </p>
-                      )}
+        {/* Details section below */}
+        {selectedDate ? (
+          <section className="tile px-[18px] pb-1.5">
+            <h2 className={cardTitle}>{formatDateFull(selectedDate)}</h2>
+            {selectedRecords.length > 0 ? (
+              <div className="divide-y divide-surface-border">
+                {selectedRecords.map((r) => {
+                  const times = [
+                    r.created_at && `In ${formatTime(r.created_at)}`,
+                    r.check_out_time && `${r.created_at ? 'out' : 'Out'} ${formatTime(r.check_out_time)}`,
+                  ].filter(Boolean).join(', ')
+                  return (
+                    <div key={r.id} className="flex min-h-[64px] items-center gap-3.5 py-2">
+                      <Clock aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
+                      <div className="min-w-0">
+                        <p className="text-base font-semibold leading-[22px] text-slate-900 first-letter:uppercase">{r.session ?? 'Check-in'} session</p>
+                        {times && <p className="text-sm leading-[19px] text-slate-500">{times}</p>}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="flex min-h-[64px] items-center gap-3.5 py-2">
+                <CalendarCheck aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
+                <p className="text-[15px] text-slate-500">No check-in recorded on this day</p>
+              </div>
+            )}
+          </section>
+        ) : records.length > 0 ? (
+          <section className="tile px-[18px] pb-1.5">
+            <h2 className={cardTitle}>Recent check-ins</h2>
+            <div className="divide-y divide-surface-border">
+              {records.slice(0, 20).map((r) => {
+                const detail = [
+                  r.session ?? 'Check-in',
+                  r.created_at && formatTime(r.created_at),
+                  r.check_out_time && `out ${formatTime(r.check_out_time)}`,
+                ].filter(Boolean).join(', ')
+                return (
+                  <div key={r.id} className="flex min-h-[64px] items-center gap-3.5 py-2">
+                    <CalendarDays aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
+                    <div className="min-w-0">
+                      <p className="text-base font-semibold leading-[22px] text-slate-900">{formatDateFull(r.date).split(',').slice(0, 2).join(',')}</p>
+                      <p className="text-sm leading-[19px] text-slate-500 first-letter:uppercase">{detail}</p>
                     </div>
                   </div>
-                  {r.check_out_time && (
-                    <p className="text-xs font-medium text-slate-500">Out: {formatTime(r.check_out_time)}</p>
-                  )}
-                </div>
-              ))}
+                )
+              })}
             </div>
-          ) : (
-            <div className="flex items-center gap-3 py-3">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-card text-slate-400">
-                <CalendarCheck className="h-4 w-4" />
-              </span>
-              <p className="text-sm text-slate-500">No check-in recorded on this day</p>
-            </div>
-          )}
-        </section>
-      ) : (
-        <section>
-          <h2 className="mb-3 text-sm font-semibold text-slate-700">Recent check-ins</h2>
-          {records.length > 0 ? (
-            <div className="divide-y divide-slate-100">
-              {records.slice(0, 20).map((r) => (
-                <div key={r.id} className="flex items-center justify-between py-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-                      <CalendarCheck className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <p className="text-sm font-semibold text-slate-800">{formatDateFull(r.date).split(',').slice(0, 2).join(',')}</p>
-                      <p className="text-xs capitalize text-slate-400">{r.session ?? 'Check-in'} session</p>
-                    </div>
-                  </div>
-                  {r.check_out_time && (
-                    <p className="text-xs text-slate-400">Out: {formatTime(r.check_out_time)}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center py-10 text-center">
-              <CalendarCheck className="mb-2 h-10 w-10 text-slate-300" />
-              <p className="text-sm font-bold text-slate-600">No check-ins recorded yet</p>
-              <p className="mt-1 text-xs text-slate-400">Your attendance history will appear here.</p>
-            </div>
-          )}
-        </section>
-      )}
-    </>
+          </section>
+        ) : (
+          <section className="tile flex flex-col items-center px-5 py-10 text-center">
+            <CalendarCheck aria-hidden="true" className="mb-3 h-10 w-10 text-slate-600" />
+            <h2 className="text-base font-bold text-slate-900">No check-ins recorded yet</h2>
+            <p className="mt-1 text-[15px] text-slate-500">Your attendance history will appear here.</p>
+          </section>
+        )}
+      </MemberBody>
+    </div>
   )
 }

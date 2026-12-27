@@ -1,10 +1,19 @@
 'use client'
 
-import { useState, useRef, useCallback, useEffect } from 'react'
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, AlertTriangle, Edit2, Search, Trash2, MapPin } from 'lucide-react'
+import { toast } from 'react-hot-toast'
 import { formatMemberId } from '@/types'
+import { parseRupees, todayIST, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import {
+  bulkDraft, failedIdsFrom, inGroups, MEMBERS_SCOPE, namesList, patchMembers, removeMembers,
+  type MembersData,
+} from '@/lib/optimistic/members'
 
 interface MemberRow {
   id: string
@@ -43,12 +52,17 @@ const cls = 'px-2 py-1.5 text-sm border border-slate-200 rounded-lg focus:outlin
 
 export function EditMembersClient({ members }: Props) {
   const router = useRouter()
+  const mutate = useOptimisticMutate<MembersData>(MEMBERS_SCOPE)
 
   const [step, setStep] = useState<Step>('edit')
   const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
-  const [error, setError] = useState('')
+  // What a failed save left behind, so it can be retried.
+  const [restored] = useState(() => ({ ...bulkDraft }))
+  useEffect(() => {
+    Object.assign(bulkDraft, { edits: {}, selected: [], error: '' })
+  }, [])
+  const [error, setError] = useState(restored.error)
   const [activeAreaId, setActiveAreaId] = useState<string | null>(null)
   const [areaSuggestions, setAreaSuggestions] = useState<Record<string, Array<{ id: string; name: string; district: string }>>>({})
   const [areaMeta, setAreaMeta] = useState<Record<string, AreaMeta>>({})
@@ -91,8 +105,7 @@ export function EditMembersClient({ members }: Props) {
     matches.sort((a, b) => Number(b.id.startsWith(q)) - Number(a.id.startsWith(q)) || a.name.localeCompare(b.name))
     setAreaSuggestions(prev => ({ ...prev, [memberId]: matches.slice(0, 6) }))
   }, [members])
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [deleting, setDeleting] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(restored.selected))
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
   function toggleSelect(id: string) {
@@ -104,30 +117,57 @@ export function EditMembersClient({ members }: Props) {
     else setSelected(new Set(filtered.map(m => m.id)))
   }
 
-  async function handleBulkDelete() {
-    setDeleting(true)
-    setError('')
-    try {
-      const ids = Array.from(selected)
-      if (ids.length > 0) {
-        const res = await fetch('/api/members/bulk', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids }),
-        })
-        const result = await res.json()
-        if (!res.ok) throw new Error(result.error?.message || 'Failed to delete')
-      }
-      router.push('/owner/members')
-      router.refresh()
-    } catch (err: any) {
-      setError('Failed to delete: ' + (err.message || 'Unknown error'))
-      setDeleting(false)
-      setShowDeleteConfirm(false)
-    }
+  /** A second bulk change would be ignored while one is saving, so say so instead. */
+  function stillSaving() {
+    if (!bulkDraft.saving) return false
+    setError('Your previous changes are still saving. Try again in a moment.')
+    setShowDeleteConfirm(false)
+    return true
   }
 
-  const [edits, setEdits] = useState<Record<string, EditedRow>>(() => {
+  function handleBulkDelete() {
+    if (stillSaving()) return
+    const ids = Array.from(selected).filter(id => members.some(m => m.id === id))
+    if (ids.length === 0) { setShowDeleteConfirm(false); return }
+    const who = namesList(members.filter(m => ids.includes(m.id)).map(m => m.name))
+    const typed = drafts as Record<string, Record<string, string>>
+    bulkDraft.saving = true
+    mutate({
+      key: 'bulk',
+      apply: (d) => removeMembers(d, ids),
+      commit: async () => {
+        try {
+          return await inGroups(ids.map(id => ({ id })), async (group) => {
+            await api.delete('/api/members/bulk', { ids: group.map(m => m.id) })
+            return []
+          })
+        } finally {
+          bulkDraft.saving = false
+        }
+      },
+      confirm: ({ failed }) => (d) => removeMembers(d, ids.filter(id => !failed.includes(id))),
+      onSuccess: ({ failed, reason }) => {
+        if (failed.length === 0) {
+          toast.success(`${ids.length} member${ids.length !== 1 ? 's' : ''} deleted`)
+          return
+        }
+        const message = `Deleted ${ids.length - failed.length} of ${ids.length}. ${optimisticErrorMessage(reason)} The other ${failed.length} are still selected in Edit Members.`
+        Object.assign(bulkDraft, { selected: failed, edits: typed, error: message })
+        toast.error(message, { duration: 8000 })
+      },
+      onRollback: (err) => {
+        const message = `Not deleted: ${who}. ${optimisticErrorMessage(err)}`
+        Object.assign(bulkDraft, { selected: ids, edits: typed, error: message })
+        toast.error(message)
+        return true
+      },
+    })
+    router.push('/owner/members')
+  }
+
+  // Only what was typed is held; everything else comes from the server rows.
+  const [drafts, setDrafts] = useState<Record<string, Partial<EditedRow>>>(() => restored.edits)
+  const edits = useMemo(() => {
     const map: Record<string, EditedRow> = {}
     members.forEach(m => {
       map[m.id] = {
@@ -139,13 +179,14 @@ export function EditMembersClient({ members }: Props) {
         age: m.age ? String(m.age) : '',
         area: m.area ?? '',
         pending_amount: String(m.pending_amount ?? 0),
+        ...drafts[m.id],
       }
     })
     return map
-  })
+  }, [members, drafts])
 
   function updateField(id: string, field: keyof EditedRow, value: string) {
-    setEdits(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
+    setDrafts(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
   }
 
   const changes = members.filter(m => {
@@ -169,69 +210,94 @@ export function EditMembersClient({ members }: Props) {
 
   function handlePreview() {
     if (changes.length === 0) { setError('No changes made.'); return }
+    const wrong = changes.filter(({ edited }) => edited.pending_amount && parseRupees(edited.pending_amount) === null)
+    if (wrong.length > 0) { setError(`Pending due of ${namesList(wrong.map(c => c.original.name))}: ${WHOLE_RUPEES_MESSAGE}`); return }
     setError('')
     setConfirmed(false)
     setStep('preview')
   }
 
-  async function handleSave() {
-    if (!confirmed) return
-    setLoading(true)
-    setError('')
-    try {
-      // Track members whose pending dues transition from >0 to 0 in this save,
-      // so we can stop their active payment_due_reminder cycle (same behaviour as
-      // DuesClient). Collected during the loop and fired only after every update
-      // succeeds, so we never cancel a cycle for a row that failed to save.
-      const duesCleared: { memberId: string; phone: string }[] = []
+  function handleSave() {
+    if (!confirmed || stillSaving()) return
 
-      const updates = changes.map(({ original, edited }) => {
-        const newPending = parseInt(edited.pending_amount) || 0
-        const phone = edited.phone.trim()
-        if ((original.pending_amount ?? 0) > 0 && newPending === 0 && phone.replace(/\D/g, '').length >= 10) {
-          duesCleared.push({ memberId: original.id, phone })
-        }
-        return {
-          id: original.id,
-          member_number: parseInt(edited.member_number) || original.member_number,
-          name: edited.name.trim(),
-          phone: edited.phone.trim(),
-          gender: edited.gender || null,
-          age: edited.age ? parseInt(edited.age) : null,
-          area: edited.area.trim() || null,
-          pending_amount: newPending,
-        }
-      })
+    // Track members whose pending dues transition from >0 to 0 in this save,
+    // so we can stop their active payment_due_reminder cycle (same behaviour as
+    // DuesClient). Fired only after the server confirms, and only for rows that saved.
+    const duesCleared: string[] = []
 
-      const res = await fetch('/api/members/bulk', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
-      })
-      const result = await res.json()
-      if (!res.ok && res.status !== 207) {
-        throw new Error(result.error?.message || 'Failed to save changes')
+    const updates = changes.map(({ original, edited }) => {
+      const newPending = parseInt(edited.pending_amount) || 0
+      const phone = edited.phone.trim()
+      if ((original.pending_amount ?? 0) > 0 && newPending === 0 && phone.replace(/\D/g, '').length >= 10) {
+        duesCleared.push(original.id)
       }
+      return {
+        id: original.id,
+        member_number: parseInt(edited.member_number) || original.member_number,
+        name: edited.name.trim(),
+        phone: edited.phone.trim(),
+        gender: (edited.gender || null) as 'male' | 'female' | 'other' | null,
+        age: edited.age ? parseInt(edited.age) : null,
+        area: edited.area.trim() || null,
+        pending_amount: newPending,
+      }
+    })
+    const ids = updates.map(u => u.id)
+    const fieldsById = Object.fromEntries(updates.map(({ id, ...fields }) => [id, fields]))
+    const nameOf = (id: string) => members.find(m => m.id === id)?.name ?? 'a member'
+    const typed = drafts as Record<string, Record<string, string>>
 
-      // Stop the due-reminder cycle for members who were just cleared to zero.
-      // Fire-and-forget — never blocks the redirect or fails the save.
-      if (duesCleared.length > 0) {
-        const dueDate = new Date().toISOString().slice(0, 10)
-        for (const { memberId } of duesCleared) {
+    bulkDraft.saving = true
+    mutate({
+      key: 'bulk',
+      apply: (d) => patchMembers(d, fieldsById),
+      /** Resolves to the ids that did not save (the server answers 207 for a partial failure). */
+      commit: async () => {
+        try {
+          return await inGroups(updates, async (group) => {
+            const res = await api.patch<{ success: boolean; error?: { code: string; message: string } }>('/api/members/bulk', { updates: group })
+            if (res.success) return []
+            const failed = failedIdsFrom(res.error?.message ?? '', group.map(u => u.id))
+            if (failed.length === 0) throw new GymFlowAPIError(207, 'UNKNOWN', res.error?.message ?? '')
+            return failed
+          })
+        } finally {
+          bulkDraft.saving = false
+        }
+      },
+      confirm: ({ failed }) => (d) => patchMembers(d, Object.fromEntries(
+        Object.entries(fieldsById).filter(([id]) => !failed.includes(id)),
+      )),
+      onSuccess: ({ failed, reason }) => {
+        // Stop the due-reminder cycle for members who were just cleared to zero.
+        // Fire-and-forget.
+        const dueDate = todayIST()
+        for (const memberId of duesCleared.filter(id => !failed.includes(id))) {
           fetch('/api/whatsapp/automation/due-cleared', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             body: JSON.stringify({ memberId, dueDate }),
           }).catch(() => {})
         }
-      }
-
-      router.push('/owner/members')
-      router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to save changes')
-      setLoading(false)
-    }
+        if (failed.length === 0) {
+          toast.success(`${ids.length} member${ids.length !== 1 ? 's' : ''} updated`)
+          return
+        }
+        const message = `Saved ${ids.length - failed.length} of ${ids.length}. Not saved: ${namesList(failed.map(nameOf))}. ${reason ? optimisticErrorMessage(reason) : 'Check their details (a Member ID may already be in use).'}`
+        Object.assign(bulkDraft, {
+          edits: Object.fromEntries(failed.map(id => [id, typed[id]])),
+          error: message,
+        })
+        toast.error(`${message} Your typing is kept in Edit Members.`, { duration: 8000 })
+      },
+      onRollback: (err) => {
+        const message = `Changes not saved for ${namesList(ids.map(nameOf))}. ${optimisticErrorMessage(err)}`
+        Object.assign(bulkDraft, { edits: typed, error: message })
+        toast.error(`${message} Your typing is kept in Edit Members.`, { duration: 8000 })
+        return true
+      },
+    })
+    router.push('/owner/members')
   }
 
   // ── Preview ───────────────────────────────────────────────────────────────
@@ -312,7 +378,7 @@ export function EditMembersClient({ members }: Props) {
           </span>
         </label>
 
-        {error && <p className="text-sm text-red-600 font-medium">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-600 font-medium">{error}</p>}
 
         <div className="grid grid-cols-2 gap-3">
           <button onClick={() => setStep('edit')}
@@ -320,11 +386,11 @@ export function EditMembersClient({ members }: Props) {
           >
             <ArrowLeft className="w-4 h-4" />Back to Edit
           </button>
-          <button onClick={handleSave} disabled={!confirmed || loading}
+          <button onClick={handleSave} disabled={!confirmed}
             className="flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-brand-500 to-brand-600 text-white font-semibold text-sm rounded-2xl shadow-md shadow-brand-200 hover:from-brand-600 hover:to-brand-700 transition-all disabled:opacity-40"
           >
             <Check className="w-4 h-4" />
-            {loading ? 'Saving...' : `Save ${changes.length} Changes`}
+            {`Save ${changes.length} Changes`}
           </button>
         </div>
       </div>
@@ -356,7 +422,7 @@ export function EditMembersClient({ members }: Props) {
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600 font-medium">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600 font-medium">{error}</p>}
 
       {/* Bulk delete bar */}
       {selected.size > 0 && (
@@ -397,10 +463,9 @@ export function EditMembersClient({ members }: Props) {
               </button>
               <button
                 onClick={handleBulkDelete}
-                disabled={deleting}
-                className="py-2.5 bg-red-500 text-white font-semibold text-sm rounded-xl hover:bg-red-600 transition-all disabled:opacity-60"
+                className="py-2.5 bg-red-500 text-white font-semibold text-sm rounded-xl hover:bg-red-600 transition-all"
               >
-                {deleting ? 'Deleting...' : 'Yes, Delete'}
+                Yes, Delete
               </button>
             </div>
           </div>

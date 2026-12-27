@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasUnsavedMemberInput, isInAppNavigationAway } from '@/lib/owner/leave-guard'
+import { hasUnsavedMemberInput, isInAppNavigationAway, isLeaveGuardState, LEAVE_GUARD_STATE_KEY } from '@/lib/owner/leave-guard'
 
 const blank = { name: '', phone: '', gender: '', age: '', date_of_birth: '', area: '' }
 
@@ -41,5 +41,17 @@ describe('isInAppNavigationAway', () => {
 
   it('is false for an address it cannot read', () => {
     expect(isInAppNavigationAway('http://[bad', here)).toBe(false)
+  })
+})
+
+describe('isLeaveGuardState', () => {
+  it('is false for a plain or missing history state', () => {
+    expect(isLeaveGuardState(null)).toBe(false)
+    expect(isLeaveGuardState(undefined)).toBe(false)
+    expect(isLeaveGuardState({ __NA: true })).toBe(false)
+  })
+
+  it('is true for the guard entry, which keeps the router state beside the flag', () => {
+    expect(isLeaveGuardState({ __NA: true, [LEAVE_GUARD_STATE_KEY]: true })).toBe(true)
   })
 })

@@ -5,12 +5,15 @@ import Link from 'next/link'
 import { Plus, Search, Calendar, Target, Clock, Dumbbell } from 'lucide-react'
 import type { WorkoutProgramSummary } from '@/types'
 import { tourAttr } from '@/lib/tours/anchors'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
 
 interface Props {
   programs: WorkoutProgramSummary[]
 }
 
-export default function ProgramsList({ programs }: Props) {
+export default function ProgramsList({ programs: serverPrograms }: Props) {
+  // Deleting happens on the program's page; the shared scope takes the row off this list at once.
+  const { value: programs } = useOptimistic(serverPrograms, 'programs')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'published' | 'draft'>('all')
 

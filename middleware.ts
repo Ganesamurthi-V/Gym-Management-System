@@ -306,8 +306,9 @@ export async function middleware(request: NextRequest) {
        * exemption the two guards would ping-pong forever:
        *   /m/home → /auth/login?error=not_member → /m/home → ...
        * Letting the login page render lets it clear the dead session.
+       * `error=suspended` is the same for a member the owner has blocked.
        */
-      const isNotMemberEscape = request.nextUrl.searchParams.get('error') === 'not_member'
+      const isNotMemberEscape = ['not_member', 'suspended'].includes(request.nextUrl.searchParams.get('error') ?? '')
 
       if (!isSetupPath && !isNotMemberEscape) {
         return redirectTo(roleHome)

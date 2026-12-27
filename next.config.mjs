@@ -74,6 +74,9 @@ const withSerwist = withSerwistInit({
   swSrc: 'app/sw.ts',
   swDest: 'public/sw.js',
   disable: process.env.NODE_ENV === 'development',
+  // The default reloads the page on every reconnect, which on patchy 4G wiped half-filled forms and
+  // open dialogs. Pages resync themselves (useRealtimeChannel, useOptimistic).
+  reloadOnOnline: false,
   additionalPrecacheEntries: [
     {
       url: '/offline.html',

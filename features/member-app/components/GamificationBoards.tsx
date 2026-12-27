@@ -235,7 +235,8 @@ export function CurrentLeaders({
   settings,
   awards,
   periods,
-  pendingKey,
+  isPending,
+  prizesSaving,
   onAward,
   onUndo,
   onEditPrizes,
@@ -244,10 +245,12 @@ export function CurrentLeaders({
   settings: GamificationSettings
   awards: GamificationAward[]
   periods: Record<PrizeBoard, string>
-  /** Key of the award action in flight (`award:<board>:<memberId>` / `undo:<awardId>`), or null. */
-  pendingKey: string | null
+  /** Keyed `prize:<board>:<memberId>`: marking and undoing the same prize cannot overlap. */
+  isPending: (key: string) => boolean
+  /** The prize texts are still being saved; awarding now would record the old one. */
+  prizesSaving: boolean
   onAward: (board: PrizeBoard, memberId: string) => void
-  onUndo: (awardId: string) => void
+  onUndo: (award: GamificationAward) => void
   onEditPrizes: () => void
 }) {
   const recent = awards.slice(0, 5)
@@ -311,8 +314,7 @@ export function CurrentLeaders({
                     const memberId = leader.memberId as string
                     const award = findAward(awards, board, memberId, periods[board])
                     const earlier = award ? undefined : findOverlappingAward(awards, board, memberId, periods[board])
-                    const awarding = pendingKey === `award:${board}:${memberId}`
-                    const undoing = award ? pendingKey === `undo:${award.id}` : false
+                    const saving = isPending(`prize:${board}:${memberId}`)
 
                     return (
                       <li key={memberId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -334,25 +336,26 @@ export function CurrentLeaders({
                             </span>
                             <button
                               type="button"
-                              onClick={() => onUndo(award.id)}
-                              disabled={pendingKey !== null}
+                              onClick={() => onUndo(award)}
+                              disabled={saving}
                               aria-label={`Undo prize awarded to ${leader.displayName}`}
                               className="inline-flex items-center gap-1 min-h-[36px] px-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-50"
                             >
                               <Undo2 className="w-3.5 h-3.5" />
-                              {undoing ? 'Undoing...' : 'Undo'}
+                              Undo
                             </button>
                           </div>
                         ) : (
                           <button
                             type="button"
                             onClick={() => onAward(board, memberId)}
-                            disabled={!prize || pendingKey !== null}
+                            disabled={!prize || saving || prizesSaving}
+                            aria-busy={saving}
                             aria-describedby={!prize ? `no-prize-${board}` : undefined}
                             className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-brand-500 text-white text-xs font-semibold hover:bg-brand-600 transition-colors disabled:opacity-50"
                           >
                             <Award className="w-3.5 h-3.5" />
-                            {awarding ? 'Saving...' : 'Mark prize awarded'}
+                            {saving ? 'Saving...' : 'Mark prize awarded'}
                           </button>
                         )}
                       </li>

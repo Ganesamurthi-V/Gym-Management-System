@@ -50,6 +50,7 @@ describe('IMPORT_STORAGE_KEYS', () => {
       'import_column_mapping_applied',
       'import_temp_state',
       'import_max_step',
+      'import_confirm_key',
     ])
   })
 })

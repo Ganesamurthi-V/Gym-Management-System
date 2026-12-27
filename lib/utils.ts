@@ -45,8 +45,27 @@ export function getDaysRemaining(endDate: string): number {
   return differenceInDays(parseISO(endDate), parseISO(today))
 }
 
+const IST_OFFSET_MS = 330 * 60_000
+
+/**
+ * Format a moment as Indian wall-clock time on any machine. Plain format() uses the machine's own
+ * zone: the server (UTC) and the phone (IST) then render different text, and React discards the page.
+ */
+export function formatIST(at: string | Date, pattern: string): string {
+  const ms = (typeof at === 'string' ? parseISO(at) : at).getTime()
+  return format(parseISO(new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 19)), pattern)
+}
+
 export function formatDate(date: string): string {
-  return format(parseISO(date), 'dd MMM yyyy')
+  // A plain day has no zone; a timestamp is shown as the Indian day it fell on.
+  return date.length > 10 ? formatIST(date, 'dd MMM yyyy') : format(parseISO(date), 'dd MMM yyyy')
+}
+
+export const WHOLE_RUPEES_MESSAGE = 'Enter whole rupees only, for example 1500'
+
+/** A typed amount, or null when it is not whole rupees. parseInt would save 1500.75 as 1500 and 1e3 as 1. */
+export function parseRupees(text: string): number | null {
+  return /^\d{1,8}(\.0*)?$/.test(text.trim()) ? parseInt(text, 10) : null
 }
 
 export function formatCurrency(amount: number): string {

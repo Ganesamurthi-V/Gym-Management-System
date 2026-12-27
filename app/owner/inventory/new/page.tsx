@@ -1,9 +1,11 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Package, Plus, Trash2 } from 'lucide-react'
+import { GymFlowAPIError } from '@/lib/api/client'
+import { postOnce } from '@/lib/api/idempotency-client'
 
 interface VariantForm {
   variantName: string
@@ -19,6 +21,7 @@ export default function NewInventoryPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const idemSlot = useRef<{ fingerprint: string; key: string } | null>(null)
 
   // Shared Product State
   const [productDetails, setProductDetails] = useState({
@@ -89,18 +92,12 @@ export default function NewInventoryPage() {
         low_stock_threshold: v.lowStockThreshold ? parseInt(v.lowStockThreshold, 10) : null
       }))
 
-      const res = await fetch('/api/inventory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ variants: variantsToInsert }),
-      })
-      const result = await res.json()
-      if (!res.ok) throw new Error(result.error?.message || 'Failed to save product')
+      await postOnce(idemSlot, '/api/inventory', { variants: variantsToInsert })
 
       router.push('/owner/inventory')
       router.refresh()
-    } catch (err: any) {
-      setError(err.message || 'Failed to save product')
+    } catch (err) {
+      setError(err instanceof GymFlowAPIError && err.code !== 'UNKNOWN' ? err.message : 'Failed to save product')
       setLoading(false)
     }
   }
@@ -120,7 +117,7 @@ export default function NewInventoryPage() {
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {error && (
-          <div className="p-4 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">
+          <div role="alert" className="p-4 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm font-medium">
             {error}
           </div>
         )}
@@ -350,7 +347,7 @@ export default function NewInventoryPage() {
           <Link href="/owner/inventory" className="btn-secondary px-6">
             Cancel
           </Link>
-          <button type="submit" disabled={loading} className="btn-primary px-8">
+          <button type="submit" disabled={loading} aria-busy={loading} className="btn-primary px-8">
             {loading ? 'Saving...' : 'Save Product & Variants'}
           </button>
         </div>

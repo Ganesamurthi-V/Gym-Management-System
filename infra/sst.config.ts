@@ -101,6 +101,11 @@ export default $config({
       path: '..',
       // The default OpenNext release rejects Next 15.5.28. 4.x is the first release that accepts it.
       openNextVersion: '4.1.13',
+      // On a push, CI builds while the checks still run; the upload waits for them. Keep the version in step
+      // with openNextVersion above.
+      ...(process.env.WAIT_FOR_CHECK === 'true'
+        ? { buildCommand: 'npx --yes @opennextjs/aws@4.1.13 build && node infra/wait-for-check.mjs' }
+        : {}),
       // One distribution serves every host the middleware routes by hostname. The certificate was
       // requested by hand in us-east-1 (CloudFront needs it there), and DNS stays outside AWS until cutover.
       // Only the production stage owns the domain: another stage (for example a streaming test) would

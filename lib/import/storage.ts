@@ -41,6 +41,8 @@ export const IMPORT_STORAGE_KEYS = [
   // The parsed sheet held while plans are mapped: a full copy of every row.
   'import_temp_state',
   'import_max_step',
+  // Idempotency key of the last confirm; its fingerprint holds the rows.
+  'import_confirm_key',
 ] as const
 
 export type ImportStorageKey = (typeof IMPORT_STORAGE_KEYS)[number]

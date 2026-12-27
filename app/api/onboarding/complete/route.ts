@@ -3,7 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
 import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { roleFromClaims } from '@/lib/auth/roles'
-import { ownerMobileFromUser } from '@/lib/auth/phone'
+import { ownerPhoneGateSatisfied } from '@/lib/auth/phone'
 import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritableById } from '@/lib/subscriptionGuard'
@@ -361,7 +361,7 @@ export async function POST(req: NextRequest) {
       // No gym yet, so this call would create it. It must honour the same mobile-number gate as
       // /api/auth/finalize-registration. user_metadata is user-editable, so this is a "we asked"
       // check, not a security boundary.
-      if (!ownerMobileFromUser(user)) {
+      if (!ownerPhoneGateSatisfied(user)) {
         return errorResponse('PHONE_REQUIRED', 'Add your mobile number to continue.', 403)
       }
 

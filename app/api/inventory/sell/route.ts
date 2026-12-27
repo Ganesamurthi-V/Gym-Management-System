@@ -1,15 +1,24 @@
 import { createClient } from '@/lib/supabase/server'
 import { NextRequest, NextResponse } from 'next/server'
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { recordOwnerAction } from '@/lib/activity/record'
-import { invalidateInventoryItemCache } from '@/app/owner/inventory/actions'
 import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { deleteCache } from '@/lib/cache'
+import { cacheKeys } from '@/lib/cache-keys'
 import { passesCsrf, UUID_RE, boundedInt, boundedNumber, MAX_MONEY } from '@/app/api/_guard'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 
-export async function POST(req: NextRequest) {
+/** Never throws: the sale is already saved, and an error answer here made the owner record it a second time. */
+const dropSaleCaches = (gymId: string, inventoryId: string) => Promise.all([
+  deleteCache(cacheKeys.inventoryItem(gymId, inventoryId)),
+  deleteCache(cacheKeys.inventorySales(gymId, inventoryId)),
+  deleteCache(`inventory:${gymId}`),
+  // The payments page lists inventory sales and caches them for 5 minutes.
+  deleteCache(`gym:${gymId}:payments_page:allTime`),
+])
+
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('INVENTORY_SELL')
   try {
     if (!passesCsrf(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -76,8 +85,7 @@ export async function POST(req: NextRequest) {
       const result = rpcData as {
         product_name: string; quantity: number; total_price: number; remaining_stock: number
       }
-      await invalidateInventoryItemCache(gym.id, inventoryId)
-      await deleteCache(`gym:${gym.id}:payments_page:allTime`)
+      await dropSaleCaches(gym.id, inventoryId)
       recordOwnerAction(supabase, req, 'INVENTORY_SELL')
       return NextResponse.json({
         success: true,
@@ -165,9 +173,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Stock changed while selling. Check the sales list and try again.' }, { status: 409 })
     }
 
-    await invalidateInventoryItemCache(gym.id, inventoryId)
-    // The payments page lists inventory sales and caches them for 5 minutes.
-    await deleteCache(`gym:${gym.id}:payments_page:allTime`)
+    await dropSaleCaches(gym.id, inventoryId)
 
     recordOwnerAction(supabase, req, 'INVENTORY_SELL')
     return NextResponse.json({
@@ -179,4 +185,4 @@ export async function POST(req: NextRequest) {
     log.error('Unhandled exception in POST /api/inventory/sell', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
-}
+})

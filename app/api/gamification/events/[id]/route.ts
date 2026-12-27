@@ -144,8 +144,10 @@ export const PATCH = route('GAMIFICATION_EVENT_PATCH', async (req, ctx, id) => {
     }
   }
 
-  // Cross-field rules must hold for the merged result, not just the patch.
-  const merged = createEventSchema.safeParse({ ...current, ...patch })
+  // Cross-field rules must hold for the merged result, not just the patch. The schema is strict, so
+  // the stored row's own columns come off first (they made every PATCH fail validation).
+  const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...stored } = current
+  const merged = createEventSchema.safeParse({ ...stored, ...patch })
   if (!merged.success) {
     return apiError(400, 'VALIDATION_ERROR', merged.error.issues[0]?.message ?? 'Invalid event')
   }

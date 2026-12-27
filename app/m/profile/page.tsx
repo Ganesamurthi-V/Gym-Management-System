@@ -1,12 +1,12 @@
 import Link from 'next/link'
-import {
-  User, Phone, Mail, MapPin, Calendar, CalendarCheck, ChevronRight, Heart, Shield, CreditCard,
-} from 'lucide-react'
+import { Calendar, CreditCard } from 'lucide-react'
 import { getMembershipPageData } from '@/lib/member/member-data'
-import { formatDate, formatPlan } from '@/lib/member/member-utils'
+import { formatDate, shortPlanName } from '@/lib/member/member-utils'
 import { startPageTimer } from '@/lib/perf'
 import { LogoutButton } from '@/components/member/LogoutButton'
-import { MemberTopBar } from '@/components/member/MemberTopBar'
+import { initialsOf, MemberTopBar } from '@/components/member/MemberTopBar'
+import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { DetailRows, LinkRow } from '@/components/member/Rows'
 import { ThemeToggle } from '@/components/theme/ThemeToggle'
 import { LeaderboardVisibilitySwitch } from './LeaderboardVisibilitySwitch'
 import { MembershipWalletCard } from './MembershipWalletCard'
@@ -18,35 +18,23 @@ import { isPushConfigured, vapidPublicKey } from '@/lib/push/config'
 // Dynamic via the auth cookie; see the note in home/page.tsx on why a
 // route-level `revalidate` cannot be used for per-user pages.
 
-function InfoRow({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: React.ComponentType<{ className?: string }>
-  label: string
-  value: string | null | undefined
-}) {
-  if (!value) return null
+type Row = { label: string; value: string | null | undefined }
+
+function filled(rows: Row[]) {
+  return rows.filter((r): r is { label: string; value: string } => Boolean(r.value))
+}
+
+function GroupCard({ title, children }: Readonly<{ title: string; children: React.ReactNode }>) {
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-        <Icon className="h-4 w-4" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-xs text-slate-500">{label}</p>
-        <p className="mt-0.5 text-sm font-semibold text-slate-800 break-words">{value}</p>
-      </div>
-    </div>
+    <section className="tile px-[18px] pb-1.5 pt-4">
+      <h2 className="text-[19px] font-bold leading-[25px] text-slate-900">{title}</h2>
+      {children}
+    </section>
   )
 }
 
-function GroupTitle({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <h2 className="mb-2 px-2 text-xs font-bold uppercase tracking-widest text-slate-500">{children}</h2>
-}
-
-const actionLink =
-  'tap-target flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500'
+const cardLink =
+  'tap-target flex min-h-[54px] items-center justify-center px-3 text-base font-bold text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emphasis'
 
 export default async function ProfilePage() {
   const done = startPageTimer('profile')
@@ -66,138 +54,140 @@ export default async function ProfilePage() {
 
   const pushKey = isPushConfigured() ? vapidPublicKey() : null
   const memberCode = member.member_code ?? `GF${String(member.member_number).padStart(5, '0')}`
-  const initials = member.name.trim().split(/\s+/).filter(Boolean).slice(0, 2)
-    .map((part) => Array.from(part)[0]?.toUpperCase() ?? '').join('') || 'M'
-  const hasPersonal = Boolean(
-    member.phone || member.email || member.gender || member.date_of_birth || member.area || member.blood_group,
-  )
+  const personal = filled([
+    { label: 'Phone', value: member.phone },
+    { label: 'Email', value: member.email },
+    { label: 'Gender', value: member.gender ? member.gender.charAt(0).toUpperCase() + member.gender.slice(1) : null },
+    { label: 'Date of birth', value: member.date_of_birth ? formatDate(member.date_of_birth) : null },
+    { label: 'Area', value: member.area },
+    { label: 'Blood group', value: member.blood_group },
+    { label: 'Medical notes', value: member.medical_notes },
+  ])
+  const emergency = filled([
+    { label: 'Name', value: member.emergency_name },
+    { label: 'Phone', value: member.emergency_phone },
+  ])
 
   return (
-    <>
-      <MemberTopBar variant="sub" title="Me" backHref="/m/home" actions={<ThemeToggle />} />
+    <div className="page-wide">
+      <MemberTopBar
+        variant="sub"
+        title="Me"
+        backHref="/m/home"
+        actions={
+          // The shared toggle is drawn for a light surface; restyled here for the dark bar.
+          <div className="[&>div]:rounded-full [&>div]:border-hero-line [&>div]:bg-hero-raised [&_button:focus-visible]:ring-white [&_button]:h-11 [&_button]:w-11 [&_button]:rounded-full [&_button[aria-checked=false]]:text-hero-muted [&_button[aria-checked=true]]:bg-hero-silver [&_button[aria-checked=true]]:text-ink-950">
+            <ThemeToggle />
+          </div>
+        }
+      />
 
-      <div className="page-container pb-6 pt-2">
-        <Stagger className="space-y-5">
-          {/* Identity */}
-          <StaggerItem>
-            <div className="flex items-center gap-4">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-2xl font-bold text-white shadow-md">
-                {initials}
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-2xl font-bold tracking-tight text-slate-900">{member.name}</p>
-                <p className="truncate text-xs text-slate-500">
-                  <span className="font-bold">{memberCode}</span> · {gym.name}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">Member since {formatDate(member.created_at)}</p>
-              </div>
-            </div>
-          </StaggerItem>
+      <MemberHero overlap>
+        <div className="flex items-center gap-[18px] pb-1 pt-1.5 max-[359px]:gap-3.5">
+          <span
+            aria-hidden="true"
+            className="ml-1.5 flex h-[84px] w-[84px] shrink-0 items-center justify-center rounded-full border border-hero-line bg-hero-raised text-[30px] font-semibold outline outline-1 outline-offset-[5px] outline-hero-line max-[359px]:h-[60px] max-[359px]:w-[60px] max-[359px]:text-[22px]"
+          >
+            {initialsOf(member.name)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <HeroTitle className="break-words max-[359px]:text-xl">{member.name}</HeroTitle>
+            <HeroText className="mt-0.5 break-words">
+              {memberCode}, {gym.name}
+            </HeroText>
+            <p className="text-[15px] leading-[21px] text-hero-muted">Member since {formatDate(member.created_at)}</p>
+          </div>
+        </div>
+      </MemberHero>
 
+      <MemberBody overlap>
+        {/* From md: personal and emergency cards form the right column, the rest the left one. */}
+        <Stagger className="flex flex-col gap-3.5 md:grid md:grid-cols-2 md:grid-rows-[repeat(5,auto)_1fr] md:items-start md:[&>*]:col-start-1">
           {/* Membership wallet card + its actions */}
           <StaggerItem>
-            <div className="space-y-3">
+            <section aria-label="Membership" className="tile-float overflow-hidden">
               {latest ? (
                 <MembershipWalletCard
-                  plan={formatPlan(latest.plan)}
+                  plan={shortPlanName(latest.plan)}
                   status={status}
                   endDate={formatDate(latest.end_date)}
                   daysLeft={daysLeft}
                   memberCode={memberCode}
                 />
               ) : (
-                <section className="tile flex flex-col items-center py-8 text-center">
-                  <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100">
-                    <CreditCard className="h-7 w-7 text-slate-400" />
+                <div className="flex items-center gap-3.5 p-5">
+                  <CreditCard aria-hidden="true" className="h-6 w-6 shrink-0 text-slate-600" />
+                  <div className="min-w-0">
+                    <p className="text-[19px] font-bold leading-[25px] text-slate-900">No active membership</p>
+                    <p className="text-[15px] leading-[21px] text-slate-500">Contact your gym to get started.</p>
                   </div>
-                  <p className="text-sm font-bold text-slate-700">No active membership</p>
-                  <p className="mt-1 text-xs text-slate-500">Contact your gym to get started.</p>
-                </section>
+                </div>
               )}
-              <div className="flex flex-wrap gap-2">
-                {member.pending_amount > 0 && (
-                  <Pressable className="w-full">
-                    <Link href="/m/membership/pay-due" className={`${actionLink} w-full bg-red-600 text-white`}>
-                      Pay dues {formatCurrency(member.pending_amount)}
-                    </Link>
-                  </Pressable>
-                )}
+              <div className="grid grid-cols-2 divide-x divide-surface-border border-t border-surface-border">
+                <Link href="/m/membership" className={cardLink}>Details</Link>
+                <Link href="/m/membership/renew" className={cardLink}>Renew</Link>
               </div>
-            </div>
+            </section>
           </StaggerItem>
+
+          {member.pending_amount > 0 && (
+            <StaggerItem>
+              <div className="tile flex items-center justify-between gap-3 p-[18px]">
+                <p className="min-w-0">
+                  <span className="block text-[17px] font-bold leading-[23px] text-red-600">{formatCurrency(member.pending_amount)} pending</span>
+                  <span className="block text-[15px] leading-5 text-slate-500">Pay here or at the desk</span>
+                </p>
+                <Pressable className="shrink-0">
+                  <Link
+                    href="/m/membership/pay-due"
+                    className="flex min-h-[46px] items-center rounded-full border border-emphasis px-[22px] text-base font-bold text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
+                  >
+                    Pay dues
+                  </Link>
+                </Pressable>
+              </div>
+            </StaggerItem>
+          )}
 
           {/* Attendance calendar */}
           <StaggerItem>
             <Pressable>
-              <Link
-                href="/m/attendance"
-                className="tile flex min-h-[64px] items-center gap-3 p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
-                  <CalendarCheck aria-hidden="true" className="h-5 w-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-slate-900">Show attendance</span>
-                  <span className="block text-xs text-slate-500">See the days you checked in</span>
-                </span>
-                <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />
-              </Link>
+              <div className="tile">
+                <LinkRow href="/m/attendance" icon={Calendar} title="Attendance" detail="See the days you checked in" />
+              </div>
             </Pressable>
           </StaggerItem>
 
-          {/* Personal details */}
-          {hasPersonal && (
-            <StaggerItem>
-              <section>
-                <GroupTitle>Personal details</GroupTitle>
-                <div className="divide-y divide-surface-border overflow-hidden rounded-3xl border border-surface-border bg-surface-card">
-                  <InfoRow icon={Phone}  label="Phone"       value={member.phone} />
-                  <InfoRow icon={Mail}   label="Email"       value={member.email} />
-                  <InfoRow icon={User}   label="Gender"      value={member.gender ? member.gender.charAt(0).toUpperCase() + member.gender.slice(1) : null} />
-                  <InfoRow icon={Calendar} label="Date of Birth" value={member.date_of_birth ? formatDate(member.date_of_birth) : null} />
-                  <InfoRow icon={MapPin} label="Area"        value={member.area} />
-                  <InfoRow icon={Heart}  label="Blood Group" value={member.blood_group} />
-                </div>
-              </section>
-            </StaggerItem>
-          )}
+          {(personal.length > 0 || emergency.length > 0) && (
+            <div className="flex flex-col gap-3.5 md:!col-start-2 md:row-span-6 md:row-start-1">
+            {personal.length > 0 && (
+              <StaggerItem>
+                <GroupCard title="Personal details">
+                  <DetailRows rows={personal} />
+                </GroupCard>
+              </StaggerItem>
+            )}
 
-          {/* Emergency contact */}
-          {(member.emergency_name || member.emergency_phone) && (
-            <StaggerItem>
-              <section>
-                <GroupTitle>Emergency contact</GroupTitle>
-                <div className="divide-y divide-surface-border overflow-hidden rounded-3xl border border-surface-border bg-surface-card">
-                  <InfoRow icon={User}  label="Contact Name"   value={member.emergency_name} />
-                  <InfoRow icon={Phone} label="Contact Phone"  value={member.emergency_phone} />
-                </div>
-              </section>
-            </StaggerItem>
-          )}
-
-          {/* Medical */}
-          {member.medical_notes && (
-            <StaggerItem>
-              <section>
-                <GroupTitle>Medical notes</GroupTitle>
-                <div className="overflow-hidden rounded-3xl border border-surface-border bg-surface-card">
-                  <InfoRow icon={Shield} label="Notes" value={member.medical_notes} />
-                </div>
-              </section>
-            </StaggerItem>
+            {emergency.length > 0 && (
+              <StaggerItem>
+                <GroupCard title="Emergency contact">
+                  <DetailRows rows={emergency} />
+                </GroupCard>
+              </StaggerItem>
+            )}
+            </div>
           )}
 
           {/* Leaderboard opt-out. Seeded from the member row this page already
               loads, so the switch costs no extra query. `!== false`: before the
               20261012 migration the column is absent, and the default is shown. */}
           <StaggerItem>
-            <section>
-              <GroupTitle>Preferences</GroupTitle>
-              <div className="divide-y divide-surface-border overflow-hidden rounded-3xl border border-surface-border bg-surface-card">
+            <GroupCard title="Preferences">
+              <div className="divide-y divide-surface-border">
                 <LeaderboardVisibilitySwitch initialVisible={member.show_on_leaderboard !== false} />
                 {pushKey && <PushToggle publicKey={pushKey} />}
               </div>
-            </section>
+            </GroupCard>
           </StaggerItem>
 
           {/* Sign out */}
@@ -205,7 +195,7 @@ export default async function ProfilePage() {
             <LogoutButton />
           </StaggerItem>
         </Stagger>
-      </div>
-    </>
+      </MemberBody>
+    </div>
   )
 }

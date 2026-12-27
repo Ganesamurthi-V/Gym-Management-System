@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api/client'
 import type { GymEvent } from '@/lib/gamification/events'
+import type { Completion, EventsData } from '../utils/optimistic'
 
 export type OwnerEvent = GymEvent & { completionCount: number; pendingRewardCount: number }
 
@@ -16,19 +17,37 @@ export type OwnerEvent = GymEvent & { completionCount: number; pendingRewardCoun
  * counts ("2 rewards to hand over") never go stale behind the Router Cache.
  */
 export function useGymEvents() {
-  const [events, setEvents] = useState<OwnerEvent[] | null>(null)
+  const [state, setState] = useState<{ events: OwnerEvent[] | null; completions: Record<string, Completion[]> }>({
+    events: null,
+    completions: {},
+  })
   const [error, setError] = useState(false)
   const alive = useRef(true)
+  // A list requested before a save must not overwrite what the save returned.
+  const latest = useRef(0)
+  const loaded = useRef(false)
 
   const reload = useCallback(async () => {
+    const request = ++latest.current
     try {
       const res = await api.get<{ data: { events: OwnerEvent[] } }>('/api/gamification/events')
-      if (!alive.current) return
-      setEvents(res.data.events)
+      if (!alive.current || request !== latest.current) return
+      loaded.current = true
+      setState(prev => ({ ...prev, events: res.data.events }))
       setError(false)
     } catch {
       if (alive.current) setError(true)
     }
+  }, [])
+
+  /** Writes what the server returned into the fetched data. */
+  const update = useCallback((change: (data: EventsData) => EventsData) => {
+    // Before the first load there is nothing to protect, and dropping that load would leave the card empty.
+    if (loaded.current) latest.current++
+    setState(prev => {
+      const next = change({ events: prev.events ?? [], completions: prev.completions })
+      return { events: prev.events && next.events, completions: next.completions }
+    })
   }, [])
 
   useEffect(() => {
@@ -39,5 +58,5 @@ export function useGymEvents() {
     }
   }, [reload])
 
-  return { events, error, reload }
+  return { events: state.events, completions: state.completions, error, reload, update }
 }

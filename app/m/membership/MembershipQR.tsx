@@ -7,7 +7,7 @@ interface Props {
 }
 
 /**
- * Compact QR block shown at the top of the Membership page so a member can
+ * Compact QR block shown in the sheet on Me so a member can
  * check in without navigating to the full card. Reuses the same `qrcode`
  * library and encoding (the raw member code) as MembershipCardClient, loaded
  * lazily so it stays out of the initial bundle.
@@ -22,22 +22,21 @@ export default function MembershipQR({ memberCode }: Props) {
     import('qrcode').then((QRCode) => {
       QRCode.toCanvas(canvas, memberCode, {
         width: 200,
-        margin: 1,
-        color: { dark: '#1e40af', light: '#ffffff' },
+        margin: 2,
+        color: { dark: '#17181A', light: '#FFFFFF' },
       }).catch(() => {})
     })
   }, [memberCode])
 
   return (
-    <section className="tile flex flex-col items-center p-6">
-      <p className="mb-4 text-sm font-bold text-slate-700">Show this at the gym entrance</p>
-      {/* White plate keeps the QR scannable in dark mode, where the card
-          surface is near-black. */}
-      <div className="rounded-2xl bg-white p-3">
-        <canvas ref={canvasRef} className="rounded-lg" />
+    <section className="flex flex-col items-center text-center">
+      <p className="mb-4 text-base text-slate-500">Show this at the gym entrance</p>
+      {/* Literal white plate keeps the QR scannable in dark mode, where the
+          sheet surface is near-black. */}
+      <div className="max-w-full rounded-2xl bg-white p-2">
+        <canvas ref={canvasRef} className="!h-auto max-w-full" />
       </div>
-      <p className="mt-3 font-mono text-sm font-bold tracking-widest text-slate-700">{memberCode}</p>
-      <p className="mt-1 text-xs text-slate-500">Scan to verify membership</p>
+      <p className="mt-3 text-2xl font-semibold tracking-[0.04em] text-slate-900">{memberCode}</p>
     </section>
   )
 }

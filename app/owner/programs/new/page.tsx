@@ -8,6 +8,8 @@ import ExerciseBuilder from '@/components/programs/ExerciseBuilder'
 
 export default function CreateProgramPage() {
   const [step, setStep] = useState(1)
+  // Kept here because the builder unmounts when the owner goes back to step 1.
+  const [newId] = useState(() => crypto.randomUUID())
   const [programData, setProgramData] = useState<ProgramSetupData>({
     name: '',
     summary: '',
@@ -53,6 +55,7 @@ export default function CreateProgramPage() {
           />
         ) : (
           <ExerciseBuilder
+            newId={newId}
             programData={programData}
             onBack={() => setStep(1)}
           />

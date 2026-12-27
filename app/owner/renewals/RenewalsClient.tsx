@@ -1,11 +1,15 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { useRouter } from 'next/navigation'
+import toast from 'react-hot-toast'
 import { addMonths, format, parseISO } from 'date-fns'
 import { Eye, Check, X, Loader2 } from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { removeById } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
+import { decideRequest } from '@/lib/optimistic/money'
 import { cn, formatCurrency, formatDate, todayIST } from '@/lib/utils'
 import { formatMemberId } from '@/types'
 import type { OwnerRenewalRequest, DueApproveResult } from '@/types/renewal'
@@ -18,7 +22,23 @@ interface Props {
   online: OwnerOnlinePayment[]
 }
 
-type Dialog = { kind: 'approve' | 'reject'; req: OwnerRenewalRequest } | null
+/** `draft` and `error` are set when a failed decision reopens the dialog. */
+type Draft = { start?: string; reason?: string }
+type Dialog = { kind: 'approve' | 'reject'; req: OwnerRenewalRequest; draft?: Draft; error?: string } | null
+
+/** `stale`: someone else had already decided the request. */
+type Outcome = { stale: boolean; collected?: number; newPending?: number }
+
+async function postDecision(path: string, body?: unknown): Promise<Outcome> {
+  try {
+    const res = await api.post<{ data?: Partial<DueApproveResult> }>(path, body)
+    return { stale: false, ...res.data }
+  } catch (err) {
+    // Not a failure to undo: the request must not come back as pending.
+    if (err instanceof GymFlowAPIError && err.code === 'NOT_PENDING') return { stale: true }
+    throw err
+  }
+}
 
 function fmtTimestamp(iso: string): string {
   return new Intl.DateTimeFormat('en-IN', {
@@ -38,24 +58,26 @@ function endDateFor(start: string, months: number): string {
 }
 
 export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, online }: Props) {
-  const router = useRouter()
   const [tab, setTab] = useState<'pending' | 'reviewed'>('pending')
-  const [pending, setPending] = useState(pendingProp)
-  const [reviewed, setReviewed] = useState(reviewedProp)
-  const [prevPending, setPrevPending] = useState(pendingProp)
-  const [prevReviewed, setPrevReviewed] = useState(reviewedProp)
-  // Resync when router.refresh() delivers new server props.
-  if (pendingProp !== prevPending) { setPrevPending(pendingProp); setPending(pendingProp) }
-  if (reviewedProp !== prevReviewed) { setPrevReviewed(reviewedProp); setReviewed(reviewedProp) }
+  const serverLists = useMemo(() => ({ pending: pendingProp, reviewed: reviewedProp }), [pendingProp, reviewedProp])
+  const { value, mutate, isPending } = useOptimistic(serverLists, 'renewals')
+  const { pending, reviewed } = value
 
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ text: string; info?: boolean } | null>(null)
   const [cardError, setCardError] = useState<{ id: string; text: string } | null>(null)
   const [proofImage, setProofImage] = useState<string | null>(null)
+  // Read by a rollback that happens after later renders.
+  const openRef = useRef({ busy: false, mounted: false })
+  openRef.current.busy = dialog !== null || proofImage !== null
+  useEffect(() => {
+    openRef.current.mounted = true
+    return () => { openRef.current.mounted = false }
+  }, [])
 
   async function viewProof(req: OwnerRenewalRequest) {
-    if (busyId) return
+    if (busyId === req.id) return
     setBusyId(req.id)
     setCardError(null)
     // Open the tab synchronously so popup blockers allow it; point it at the PDF once known.
@@ -72,14 +94,52 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
     } catch (err) {
       setCardError({ id: req.id, text: err instanceof GymFlowAPIError ? err.message : 'Could not load the proof.' })
     } finally {
-      setBusyId(null)
+      setBusyId(current => (current === req.id ? null : current))
     }
   }
 
-  function done(text: string) {
+  function decide(kind: 'approve' | 'reject', req: OwnerRenewalRequest, draft: Draft = {}) {
+    const decision = {
+      status: kind === 'approve' ? 'approved' as const : 'rejected' as const,
+      reviewedAt: new Date().toISOString(),
+      rejectReason: draft.reason,
+    }
     setDialog(null)
-    setMessage(text)
-    router.refresh()
+    setMessage(null)
+
+    void mutate({
+      key: req.id,
+      apply: lists => decideRequest(lists, req, decision),
+      commit: () => postDecision(
+        `/api/renewal-requests/${req.id}/${kind}`,
+        kind === 'reject' ? { reason: draft.reason } : draft.start ? { start_date: draft.start } : undefined,
+      ),
+      // Already decided elsewhere: we do not know how, so only take it out of Pending and let the refresh show it.
+      confirm: ({ stale }) => lists => stale
+        ? { ...lists, pending: removeById(lists.pending, req.id) }
+        : decideRequest(lists, req, decision),
+      onSuccess: ({ stale, collected, newPending }) => {
+        if (stale) setMessage({ text: 'This request was already handled.', info: true })
+        else if (kind === 'reject') setMessage({ text: 'Request rejected' })
+        else if (req.kind !== 'due') setMessage({ text: 'Membership renewed' })
+        else if (collected !== undefined && newPending !== undefined) {
+          const lower = collected < req.amount ? ` (the member's balance was lower than the ${formatCurrency(req.amount)} requested)` : ''
+          setMessage({ text: `Dues updated: ${formatCurrency(collected)} collected, ${formatCurrency(newPending)} still pending${lower}` })
+        }
+      },
+      onRollback: err => {
+        const open = openRef.current
+        const error = optimisticErrorMessage(err)
+        if (open.mounted && err instanceof GymFlowAPIError && err.code === 'NOTHING_DUE') {
+          setMessage({ text: err.message, info: true })
+        } else if (open.mounted && !open.busy) {
+          setDialog({ kind, req, draft, error })
+        } else {
+          toast.error(`${req.memberName}: ${error}`)
+        }
+        return true
+      },
+    })
   }
 
   return (
@@ -105,8 +165,11 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
       </div>
 
       {message && (
-        <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-medium px-4 py-2.5 flex items-center justify-between">
-          <span>{message}</span>
+        <div role="status" className={cn(
+          'rounded-xl border text-sm font-medium px-4 py-2.5 flex items-center justify-between',
+          message.info ? 'bg-amber-50 border-amber-200 text-amber-700' : 'bg-emerald-50 border-emerald-200 text-emerald-700',
+        )}>
+          <span>{message.text}</span>
           <button onClick={() => setMessage(null)} aria-label="Dismiss"><X className="w-4 h-4" /></button>
         </div>
       )}
@@ -132,25 +195,25 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
                   {req.transactionId && <p>Transaction ID: <span className="font-medium text-slate-700 break-all">{req.transactionId}</span></p>}
                   {req.notes && <p>Note: <span className="text-slate-700">{req.notes}</span></p>}
                 </div>
-                {cardError?.id === req.id && <p className="text-sm text-red-600">{cardError.text}</p>}
+                {cardError?.id === req.id && <p role="alert" className="text-sm text-red-600">{cardError.text}</p>}
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={() => viewProof(req)}
-                    disabled={busyId !== null}
+                    disabled={busyId === req.id}
                     className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-surface-border bg-surface-card text-slate-700 hover:bg-surface-secondary disabled:opacity-60"
                   >
                     {busyId === req.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Eye className="w-4 h-4" />} View proof
                   </button>
                   <button
                     onClick={() => { setCardError(null); setDialog({ kind: 'approve', req }) }}
-                    disabled={busyId !== null}
+                    disabled={busyId === req.id}
                     className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-60"
                   >
                     <Check className="w-4 h-4" /> Approve
                   </button>
                   <button
                     onClick={() => { setCardError(null); setDialog({ kind: 'reject', req }) }}
-                    disabled={busyId !== null}
+                    disabled={busyId === req.id}
                     className="flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg bg-red-500 text-white hover:bg-red-600 disabled:opacity-60"
                   >
                     <X className="w-4 h-4" /> Reject
@@ -163,7 +226,7 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
       ) : reviewed.length === 0 ? <Empty /> : (
         <div className="space-y-3">
           {reviewed.map(req => (
-            <div key={req.id} className="card p-4">
+            <div key={req.id} aria-busy={isPending(req.id)} className={cn('card p-4', isPending(req.id) && 'opacity-60')}>
               <div className="flex items-start gap-3">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -172,7 +235,7 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
                   </div>
                   <PlanLine req={req} className="text-sm text-slate-700 mt-1" />
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {req.status === 'approved' ? 'Approved' : 'Rejected'} {fmtDay(req.reviewedAt ?? req.createdAt)}
+                    {isPending(req.id) ? 'Saving...' : `${req.status === 'approved' ? 'Approved' : 'Rejected'} ${fmtDay(req.reviewedAt ?? req.createdAt)}`}
                   </p>
                   {req.status === 'rejected' && req.rejectReason && (
                     <p className="text-xs text-slate-500 mt-1">Reason: {req.rejectReason}</p>
@@ -182,9 +245,10 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
                   <p className="font-bold text-slate-900">{formatCurrency(req.amount)}</p>
                   <span className={cn(
                     'inline-block text-xs font-semibold px-2 py-0.5 rounded-full',
-                    req.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
+                    isPending(req.id) ? 'bg-slate-100 text-slate-700'
+                      : req.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700',
                   )}>
-                    {req.status === 'approved' ? 'Approved' : 'Rejected'}
+                    {isPending(req.id) ? 'Saving' : req.status === 'approved' ? 'Approved' : 'Rejected'}
                   </span>
                 </div>
               </div>
@@ -196,10 +260,16 @@ export function RenewalsClient({ pending: pendingProp, reviewed: reviewedProp, o
       {online.length > 0 && <OnlinePayments payments={online} />}
 
       {dialog?.kind === 'approve' && (
-        <ApproveDialog req={dialog.req} onClose={() => setDialog(null)} onDone={msg => done(msg)} onStale={() => done('This request was already handled.')} />
+        <ApproveDialog
+          req={dialog.req} draft={dialog.draft} error={dialog.error}
+          onClose={() => setDialog(null)} onSubmit={draft => decide('approve', dialog.req, draft)}
+        />
       )}
       {dialog?.kind === 'reject' && (
-        <RejectDialog req={dialog.req} onClose={() => setDialog(null)} onDone={() => done('Request rejected')} onStale={() => done('This request was already handled.')} />
+        <RejectDialog
+          req={dialog.req} draft={dialog.draft} error={dialog.error}
+          onClose={() => setDialog(null)} onSubmit={draft => decide('reject', dialog.req, draft)}
+        />
       )}
       {proofImage && <ProofOverlay url={proofImage} onClose={() => setProofImage(null)} />}
     </div>
@@ -282,12 +352,12 @@ function Empty() {
   )
 }
 
-function Modal({ title, onClose, busy, children }: { title: string; onClose: () => void; busy: boolean; children: React.ReactNode }) {
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
   if (!mounted) return null
   return createPortal(
-    <div className="modal-overlay fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-900/60 p-4" onClick={() => { if (!busy) onClose() }}>
+    <div className="modal-overlay fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink-900/60 p-4" onClick={onClose}>
       <div className="w-full max-w-md rounded-2xl bg-surface-card border border-surface-border p-5 space-y-4" onClick={e => e.stopPropagation()}>
         <h2 className="text-base font-bold text-slate-900">{title}</h2>
         {children}
@@ -297,73 +367,47 @@ function Modal({ title, onClose, busy, children }: { title: string; onClose: () 
   )
 }
 
-function useSubmit(onStale: () => void) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  async function run(fn: () => Promise<void>) {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await fn()
-    } catch (err) {
-      if (err instanceof GymFlowAPIError && err.code === 'NOT_PENDING') { onStale(); return }
-      setError(err instanceof GymFlowAPIError ? err.message : 'Something went wrong. Please try again.')
-      setBusy(false)
-    }
-  }
-  return { busy, error, run }
+type DialogProps = {
+  req: OwnerRenewalRequest
+  draft?: Draft
+  error?: string
+  onClose: () => void
+  onSubmit: (draft: Draft) => void
 }
 
-type ApproveProps = { req: OwnerRenewalRequest; onClose: () => void; onDone: (msg: string) => void; onStale: () => void }
-
-function ApproveDialog(props: ApproveProps) {
+function ApproveDialog(props: DialogProps) {
   return props.req.kind === 'due' ? <DueApproveDialog {...props} /> : <RenewalApproveDialog {...props} />
 }
 
-function DueApproveDialog({ req, onClose, onDone, onStale }: ApproveProps) {
-  const { busy, error, run } = useSubmit(onStale)
-
+function DueApproveDialog({ req, error, onClose, onSubmit }: DialogProps) {
   return (
-    <Modal title="Confirm dues payment" onClose={onClose} busy={busy}>
+    <Modal title="Confirm dues payment" onClose={onClose}>
       <p className="text-sm text-slate-700">
         Mark {formatCurrency(req.amount)} of <span className="font-semibold">{req.memberName}</span>&apos;s dues as paid by UPI.
       </p>
       <p className="text-xs text-slate-500">Check your UPI app first: GymFlow cannot see the payment.</p>
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex gap-2 justify-end">
-        <button onClick={onClose} disabled={busy} className="px-3 py-2 text-sm font-semibold text-slate-500 disabled:opacity-60">Cancel</button>
+        <button onClick={onClose} className="px-3 py-2 text-sm font-semibold text-slate-500">Cancel</button>
         <button
-          disabled={busy}
-          onClick={() => run(async () => {
-            try {
-              const res = await api.post<{ success: true; data: DueApproveResult }>(`/api/renewal-requests/${req.id}/approve`)
-              const { collected, newPending } = res.data
-              const lower = collected < req.amount ? ` (the member's balance was lower than the ${formatCurrency(req.amount)} requested)` : ''
-              onDone(`Dues updated: ${formatCurrency(collected)} collected, ${formatCurrency(newPending)} still pending${lower}`)
-            } catch (err) {
-              if (err instanceof GymFlowAPIError && err.code === 'NOTHING_DUE') { onDone(err.message); return }
-              throw err
-            }
-          })}
-          className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-60"
+          onClick={() => onSubmit({})}
+          className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-500 text-white hover:bg-emerald-600"
         >
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Confirm payment
+          Confirm payment
         </button>
       </div>
     </Modal>
   )
 }
 
-function RenewalApproveDialog({ req, onClose, onDone, onStale }: ApproveProps) {
+function RenewalApproveDialog({ req, draft, error, onClose, onSubmit }: DialogProps) {
   const today = todayIST()
-  const [start, setStart] = useState(today)
-  const { busy, error, run } = useSubmit(onStale)
+  const [start, setStart] = useState(draft?.start ?? today)
   const end = start && req.months ? endDateFor(start, req.months) : null
   const stillRunning = req.currentEndDate !== null && req.currentEndDate >= today
 
   return (
-    <Modal title="Approve renewal" onClose={onClose} busy={busy}>
+    <Modal title="Approve renewal" onClose={onClose}>
       <div className="text-sm space-y-1">
         <p className="text-slate-700"><span className="font-semibold">{req.memberName}</span>: {req.planName}</p>
         <p className="text-slate-700">Amount: <span className="font-semibold">{formatCurrency(req.amount)}</span></p>
@@ -380,32 +424,28 @@ function RenewalApproveDialog({ req, onClose, onDone, onStale }: ApproveProps) {
           <p className="text-xs text-amber-700">Current plan runs until {formatDate(req.currentEndDate)}. Renewing starts the new plan on the date above.</p>
         )}
       </div>
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex gap-2 justify-end">
-        <button onClick={onClose} disabled={busy} className="px-3 py-2 text-sm font-semibold text-slate-500 disabled:opacity-60">Cancel</button>
+        <button onClick={onClose} className="px-3 py-2 text-sm font-semibold text-slate-500">Cancel</button>
         <button
-          disabled={busy || !start}
-          onClick={() => run(async () => {
-            await api.post(`/api/renewal-requests/${req.id}/approve`, { start_date: start })
-            onDone('Membership renewed')
-          })}
+          disabled={!start}
+          onClick={() => onSubmit({ start })}
           className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-60"
         >
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Approve and renew
+          Approve and renew
         </button>
       </div>
     </Modal>
   )
 }
 
-function RejectDialog({ req, onClose, onDone, onStale }: { req: OwnerRenewalRequest; onClose: () => void; onDone: () => void; onStale: () => void }) {
-  const [reason, setReason] = useState('')
-  const { busy, error, run } = useSubmit(onStale)
+function RejectDialog({ req, draft, error, onClose, onSubmit }: DialogProps) {
+  const [reason, setReason] = useState(draft?.reason ?? '')
   const trimmed = reason.trim()
   const valid = trimmed.length >= 3 && trimmed.length <= 300
 
   return (
-    <Modal title="Reject renewal" onClose={onClose} busy={busy}>
+    <Modal title="Reject renewal" onClose={onClose}>
       <p className="text-sm text-slate-700">{req.memberName}: {req.planName}, {formatCurrency(req.amount)}</p>
       <div className="space-y-1.5">
         <label className="text-xs font-medium text-slate-500" htmlFor="reject-reason">Reason (shown to the member)</label>
@@ -420,18 +460,15 @@ function RejectDialog({ req, onClose, onDone, onStale }: { req: OwnerRenewalRequ
         />
         <p className="text-xs text-slate-400 text-right">{reason.length}/300</p>
       </div>
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex gap-2 justify-end">
-        <button onClick={onClose} disabled={busy} className="px-3 py-2 text-sm font-semibold text-slate-500 disabled:opacity-60">Cancel</button>
+        <button onClick={onClose} className="px-3 py-2 text-sm font-semibold text-slate-500">Cancel</button>
         <button
-          disabled={busy || !valid}
-          onClick={() => run(async () => {
-            await api.post(`/api/renewal-requests/${req.id}/reject`, { reason: trimmed })
-            onDone()
-          })}
+          disabled={!valid}
+          onClick={() => onSubmit({ reason: trimmed })}
           className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-red-500 text-white hover:bg-red-600 disabled:opacity-60"
         >
-          {busy && <Loader2 className="w-4 h-4 animate-spin" />} Reject request
+          Reject request
         </button>
       </div>
     </Modal>

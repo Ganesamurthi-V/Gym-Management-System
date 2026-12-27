@@ -2,13 +2,13 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://www.thegymflow.in/</loc>
-    <lastmod>2026-11-18</lastmod>
+    <lastmod>2026-12-23</lastmod>
     <video:video>
-      <video:thumbnail_loc>https://www.thegymflow.in/video/gymflow-launch-portrait-poster.webp</video:thumbnail_loc>
+      <video:thumbnail_loc>https://www.thegymflow.in/video/gymflow-story-portrait-poster.webp</video:thumbnail_loc>
       <video:title>GymFlow in one minute</video:title>
-      <video:description>How independent gyms are run today, and how GymFlow's owner console and member app replace notebooks, spreadsheets and chats.</video:description>
-      <video:content_loc>https://www.thegymflow.in/video/gymflow-launch-portrait.mp4</video:content_loc>
-      <video:duration>61</video:duration>
+      <video:description>How gyms lose members without noticing, and how GymFlow keeps them: the renewal reminder on WhatsApp, payment by UPI, check-in, streaks and the leaderboard, and the list of members who stopped coming.</video:description>
+      <video:content_loc>https://www.thegymflow.in/video/gymflow-story-portrait.mp4</video:content_loc>
+      <video:duration>58</video:duration>
     </video:video>
   </url>
   <url>

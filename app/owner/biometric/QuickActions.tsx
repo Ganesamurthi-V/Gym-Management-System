@@ -9,7 +9,10 @@ import { formatMemberId } from '@/types'
 import { enrolStatus, formatPunchTimeIST } from '@/lib/devices/ui'
 import { addMemberToDevice, mapPin, unmapPin, autoMatchByMemberNumber, removeMemberFromDevice, setMemberBlocked } from './actions'
 import { MemberPicker } from './MemberPicker'
-import type { DeviceRow, LinkedRow, PunchRow, CommandRow, MemberOption } from './BiometricClient'
+import type { Bio, DeviceRow, LinkedRow, PunchRow, CommandRow, MemberOption } from './BiometricClient'
+import { isTempId } from '@/lib/optimistic/core'
+import { optimisticErrorMessage, unwrapAction } from '@/lib/optimistic/errors'
+import { mapRow, patchLinked, unlinkRow, pendingError } from './optimistic'
 
 type Kind = 'enrol' | 'assign' | 'unlink' | 'remove' | 'block'
 
@@ -69,7 +72,7 @@ function LinkedSelect({ rows, value, onChange }: { rows: LinkedRow[]; value: str
   return (
     <select className="input-field" aria-label="Member" value={value} onChange={e => onChange(e.target.value)}>
       <option value="">Choose a member</option>
-      {rows.map(l => <option key={l.id} value={l.id}>{who(l.memberName, l.memberNumber)}{l.blocked ? ' - blocked' : ''}</option>)}
+      {rows.map(l => <option key={l.id} value={l.id} disabled={isTempId(l.id)}>{who(l.memberName, l.memberNumber)}{l.blocked ? ' - blocked' : ''}{isTempId(l.id) ? ' - saving' : ''}</option>)}
     </select>
   )
 }
@@ -95,17 +98,20 @@ function EnrolDialog({ device, linked, members, commands, punches }: {
     // Backdated 60 s: command timestamps come from the server clock, which may be slightly behind this phone.
     const since = new Date(Date.now() - 60_000).toISOString()
     start(async () => {
-      const res = await addMemberToDevice(device.id, m.id)
-      if (!res.ok) { setError(res.error ?? 'Could not add member'); return }
-      setEnrolled({ name: m.name, number: m.memberNumber, since })
-      router.refresh()
+      try {
+        unwrapAction(await addMemberToDevice(device.id, m.id))
+        setEnrolled({ name: m.name, number: m.memberNumber, since })
+        router.refresh()
+      } catch (err) {
+        setError(pendingError(err))
+      }
     })
   }
 
   // Poll only while this panel is open and the tab is visible; the dialog stays open between refreshes.
   useEffect(() => {
     if (!enrolled) return
-    const t = setInterval(() => { if (document.visibilityState === 'visible') router.refresh() }, ENROL_POLL_MS)
+    const t = setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine !== false) router.refresh() }, ENROL_POLL_MS)
     return () => clearInterval(t)
   }, [enrolled, router])
 
@@ -141,34 +147,55 @@ function EnrolDialog({ device, linked, members, commands, punches }: {
   )
 }
 
-function AssignDialog({ device, members }: { device: DeviceRow; members: MemberOption[] }) {
+/** False once the dialog is closed, so a late failure is shown as a toast instead of nowhere. */
+function useAlive() {
+  const alive = useRef(false)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  return alive
+}
+
+function AssignDialog({ bio, device, members }: { bio: Bio; device: DeviceRow; members: MemberOption[] }) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [pin, setPin] = useState<string | null>(null)
   const [memberId, setMemberId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const alive = useAlive()
+  const pinRef = useRef(pin)
+  pinRef.current = pin
 
   const save = () => {
-    if (!pin || !memberId) return
-    setError(null); setMessage(null)
-    start(async () => {
-      const res = await mapPin(device.id, pin, memberId)
-      if (!res.ok) { setError(res.error ?? 'Could not save'); return }
-      setMessage(`Saved. Device ID ${pin} is linked.`)
-      setPin(null); setMemberId(null)
-      router.refresh()
+    const member = members.find(m => m.id === memberId)
+    if (!pin || !member) return
+    setError(null); setMessage(null); setPin(null); setMemberId(null)
+    void bio.mutate({
+      key: `pin:${device.id}:${pin}`,
+      apply: s => mapRow(s, device.id, pin, member),
+      serverAction: true,
+      commit: async () => unwrapAction(await mapPin(device.id, pin, member.id)),
+      onSuccess: () => setMessage(`Saved. Device ID ${pin} is linked.`),
+      onRollback: err => {
+        // Closed, or already on another ID: leave their picks alone.
+        if (!alive.current || pinRef.current) return false
+        setPin(pin); setMemberId(member.id); setError(optimisticErrorMessage(err))
+        return true
+      },
     })
   }
 
+  // Waits for the server: only it knows which members match.
   const auto = () => {
     setError(null); setMessage(null)
     start(async () => {
-      const res = await autoMatchByMemberNumber(device.id)
-      if (!res.ok) { setError(res.error ?? 'Could not match'); return }
-      const n = res.data?.matched ?? 0
-      setMessage(n === 0 ? 'No matching member numbers found.' : `Matched ${n} ${n === 1 ? 'member' : 'members'}.`)
-      router.refresh()
+      try {
+        const res = unwrapAction(await autoMatchByMemberNumber(device.id))
+        const n = res.data?.matched ?? 0
+        setMessage(n === 0 ? 'No matching member numbers found.' : `Matched ${n} ${n === 1 ? 'member' : 'members'}.`)
+        router.refresh()
+      } catch (err) {
+        setError(pendingError(err))
+      }
     })
   }
 
@@ -176,7 +203,7 @@ function AssignDialog({ device, members }: { device: DeviceRow; members: MemberO
     <div className="space-y-3">
       {/* Always offered: matching by number is most useful exactly when IDs are waiting. */}
       <div className="space-y-1.5">
-        <button type="button" disabled={pending} className="btn-secondary" onClick={auto}>
+        <button type="button" disabled={pending} aria-busy={pending} className="btn-secondary" onClick={auto}>
           <Wand2 className="w-4 h-4" /> {pending ? 'Matching...' : 'Match everyone by member number'}
         </button>
         <p className="text-xs text-slate-500">Works when you enrolled members on the device using their member number as the ID.</p>
@@ -200,7 +227,7 @@ function AssignDialog({ device, members }: { device: DeviceRow; members: MemberO
             ))}
           </ul>
           {pin && <MemberPicker members={members} value={memberId} onChange={setMemberId} />}
-          <button type="button" disabled={!pin || !memberId || pending} className="btn-primary" onClick={save}>{pending ? 'Saving...' : 'Save'}</button>
+          <button type="button" disabled={!pin || !memberId || pending} className="btn-primary" onClick={save}>Save</button>
         </>
       )}
       <Feedback error={error} message={message} />
@@ -208,64 +235,75 @@ function AssignDialog({ device, members }: { device: DeviceRow; members: MemberO
   )
 }
 
-function UnlinkDialog({ rows }: { rows: LinkedRow[] }) {
-  const router = useRouter()
-  const [pending, start] = useTransition()
+function UnlinkDialog({ bio, rows }: { bio: Bio; rows: LinkedRow[] }) {
   const [mapId, setMapId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const alive = useAlive()
+  const picked = useRef(mapId)
+  picked.current = mapId
 
   const unlink = () => {
     if (!mapId) return
-    setError(null); setMessage(null)
-    start(async () => {
-      const res = await unmapPin(mapId)
-      if (!res.ok) { setError(res.error ?? 'Could not unlink'); return }
-      setMessage('Unlinked.')
-      setMapId('')
-      router.refresh()
+    setError(null); setMessage(null); setMapId('')
+    void bio.mutate({
+      key: `map:${mapId}`,
+      apply: s => unlinkRow(s, mapId),
+      serverAction: true,
+      commit: async () => unwrapAction(await unmapPin(mapId)),
+      onSuccess: () => setMessage('Unlinked.'),
+      onRollback: err => {
+        if (!alive.current || picked.current) return false
+        setMapId(mapId); setError(optimisticErrorMessage(err))
+        return true
+      },
     })
   }
 
-  if (rows.length === 0) return <p className="text-sm text-slate-600">No members are linked to this device yet.</p>
+  // The feedback stays when the last row is gone, so a saved (or failed) unlink is still reported.
+  if (rows.length === 0) return <><p className="text-sm text-slate-600">No members are linked to this device yet.</p><Feedback error={error} message={message} /></>
   return (
     <div className="space-y-3">
       <LinkedSelect rows={rows} value={mapId} onChange={setMapId} />
       <p className="text-sm text-slate-600">Their device ID goes back to Needs matching. They stay on the device and nothing is deleted there. Their past attendance is kept.</p>
-      <button type="button" disabled={!mapId || pending} className="btn-secondary" onClick={unlink}>
-        <Unlink className="w-4 h-4" /> {pending ? 'Unlinking...' : 'Unlink'}
+      <button type="button" disabled={!mapId || bio.isPending(`map:${mapId}`)} className="btn-secondary" onClick={unlink}>
+        <Unlink className="w-4 h-4" /> Unlink
       </button>
       <Feedback error={error} message={message} />
     </div>
   )
 }
 
-function RemoveDialog({ rows }: { rows: LinkedRow[] }) {
+function RemoveDialog({ bio, rows }: { bio: Bio; rows: LinkedRow[] }) {
   const router = useRouter()
   const [pending, start] = useTransition()
   const [mapId, setMapId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
+  // Waits for the server: it has to queue the delete for the device first.
   const remove = () => {
     const row = rows.find(r => r.id === mapId)
     if (!row) return
     setError(null); setMessage(null)
     start(async () => {
-      const res = await removeMemberFromDevice(row.id)
-      if (!res.ok) { setError(res.error ?? 'Could not remove'); return }
-      setMessage(`${row.memberName} will be removed from the device.`)
-      setMapId('')
-      router.refresh()
+      try {
+        unwrapAction(await removeMemberFromDevice(row.id))
+        setMessage(`${row.memberName} will be removed from the device.`)
+        setMapId('')
+        router.refresh()
+      } catch (err) {
+        setError(pendingError(err))
+      }
     })
   }
 
-  if (rows.length === 0) return <p className="text-sm text-slate-600">No members are linked to this device yet.</p>
+  if (rows.length === 0) return <><p className="text-sm text-slate-600">No members are linked to this device yet.</p><Feedback error={error} message={message} /></>
   return (
     <div className="space-y-3">
       <LinkedSelect rows={rows} value={mapId} onChange={setMapId} />
       <p className="text-sm text-slate-600">Their fingerprint on the device is deleted too. They must enrol again if you add them back.</p>
-      <button type="button" disabled={!mapId || pending} className="btn-primary !bg-red-600 !text-white" onClick={remove}>
+      <button type="button" disabled={!mapId || pending || bio.isPending(`map:${mapId}`)} aria-busy={pending} className="btn-primary !bg-red-600 !text-white" onClick={remove}>
         <UserMinus className="w-4 h-4" /> {pending ? 'Removing...' : 'Remove from device'}
       </button>
       <Feedback error={error} message={message} />
@@ -273,27 +311,32 @@ function RemoveDialog({ rows }: { rows: LinkedRow[] }) {
   )
 }
 
-function BlockDialog({ rows }: { rows: LinkedRow[] }) {
-  const router = useRouter()
-  const [pending, start] = useTransition()
+function BlockDialog({ bio, rows }: { bio: Bio; rows: LinkedRow[] }) {
   const [mapId, setMapId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const row = rows.find(r => r.id === mapId)
+  const alive = useAlive()
 
   const toggle = () => {
     if (!row) return
     setError(null); setMessage(null)
     const next = !row.blocked
-    start(async () => {
-      const res = await setMemberBlocked(row.id, next)
-      if (!res.ok) { setError(res.error ?? 'Could not save'); return }
-      setMessage(next ? `${row.memberName} is now blocked.` : `${row.memberName} is unblocked.`)
-      router.refresh()
+    void bio.mutate({
+      key: `map:${row.id}`,
+      apply: s => patchLinked(s, row.id, { blocked: next }),
+      serverAction: true,
+      commit: async () => unwrapAction(await setMemberBlocked(row.id, next)),
+      onSuccess: () => setMessage(next ? `${row.memberName} is now blocked.` : `${row.memberName} is unblocked.`),
+      onRollback: err => {
+        if (!alive.current) return false
+        setError(`${row.memberName}: ${optimisticErrorMessage(err)}`)
+        return true
+      },
     })
   }
 
-  if (rows.length === 0) return <p className="text-sm text-slate-600">No members are linked to this device yet.</p>
+  if (rows.length === 0) return <><p className="text-sm text-slate-600">No members are linked to this device yet.</p><Feedback error={error} message={message} /></>
   return (
     <div className="space-y-3">
       <LinkedSelect rows={rows} value={mapId} onChange={setMapId} />
@@ -303,8 +346,8 @@ function BlockDialog({ rows }: { rows: LinkedRow[] }) {
         </p>
       )}
       <p className="text-sm text-slate-600">Blocked members can still touch the device, but GymFlow ignores their punches.</p>
-      <button type="button" disabled={!row || pending} className="btn-primary" onClick={toggle}>
-        <Ban className="w-4 h-4" /> {pending ? 'Saving...' : row?.blocked ? 'Unblock member' : 'Block member'}
+      <button type="button" disabled={!row || bio.isPending(`map:${mapId}`)} aria-busy={bio.isPending(`map:${mapId}`)} className="btn-primary" onClick={toggle}>
+        <Ban className="w-4 h-4" /> {row?.blocked ? 'Unblock member' : 'Block member'}
       </button>
       <Feedback error={error} message={message} />
     </div>
@@ -319,8 +362,8 @@ const ACTIONS: { kind: Kind; label: string; hint: string; title: string; icon: t
   { kind: 'block', label: 'Block or unblock a member', hint: 'Stop or allow their punches', title: 'Block or unblock', icon: Ban },
 ]
 
-export function QuickActions({ devices, linked, punches, commands, members }: {
-  devices: DeviceRow[]; linked: LinkedRow[]; punches: PunchRow[]; commands: CommandRow[]; members: MemberOption[]
+export function QuickActions({ bio, devices, linked, punches, commands, members }: {
+  bio: Bio; devices: DeviceRow[]; linked: LinkedRow[]; punches: PunchRow[]; commands: CommandRow[]; members: MemberOption[]
 }) {
   const [open, setOpen] = useState<Kind | null>(null)
   const [deviceId, setDeviceId] = useState<string>('')
@@ -362,10 +405,10 @@ export function QuickActions({ devices, linked, punches, commands, members }: {
           )}
           {/* key on device so each dialog resets its picks when the owner switches device. */}
           {open === 'enrol' && <EnrolDialog key={device.id} device={device} linked={linked} members={members} commands={commands} punches={punches} />}
-          {open === 'assign' && <AssignDialog key={device.id} device={device} members={members} />}
-          {open === 'unlink' && <UnlinkDialog key={device.id} rows={linked.filter(l => l.deviceId === device.id)} />}
-          {open === 'remove' && <RemoveDialog key={device.id} rows={linked.filter(l => l.deviceId === device.id)} />}
-          {open === 'block' && <BlockDialog key={device.id} rows={linked.filter(l => l.deviceId === device.id)} />}
+          {open === 'assign' && <AssignDialog key={device.id} bio={bio} device={device} members={members} />}
+          {open === 'unlink' && <UnlinkDialog key={device.id} bio={bio} rows={linked.filter(l => l.deviceId === device.id)} />}
+          {open === 'remove' && <RemoveDialog key={device.id} bio={bio} rows={linked.filter(l => l.deviceId === device.id)} />}
+          {open === 'block' && <BlockDialog key={device.id} bio={bio} rows={linked.filter(l => l.deviceId === device.id)} />}
         </Modal>
       )}
     </section>

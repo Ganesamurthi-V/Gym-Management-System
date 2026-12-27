@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, Suspense, useEffect, useDeferredValue, useMemo } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import posthog from 'posthog-js'
 import { toast } from 'react-hot-toast'
 import Link from 'next/link'
@@ -14,6 +14,10 @@ import { loadMoreMembersAction, exportMembersToExcelAction } from './actions'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
 import { LockedAddMember, useMemberCapped } from '@/components/layout/MemberCap'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { ActionError } from '@/lib/optimistic/errors'
+import { appendRows, MEMBERS_SCOPE, patchMembers, plainError, type MembersData } from '@/lib/optimistic/members'
 
 interface Props {
   members: MemberWithStatus[]
@@ -34,7 +38,6 @@ export function MembersClient({ members, gymId, totalCount, importBlocked }: Pro
 }
 
 function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
-  const router = useRouter()
   const memberCapped = useMemberCapped()
   const searchParams = useSearchParams()
 
@@ -72,10 +75,8 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     joined: 'all',
     ageRange: 'all',
   })
-  const [fixing, setFixing] = useState(false)
-  
   // Load More state
-  const [membersList, setMembersList] = useState(members)
+  const [loadedRows, setLoadedRows] = useState(members)
   // useState(members) only reads the prop on the FIRST render. After
   // router.refresh() (or a return to this page) the server sends a fresh
   // `members` array, but without this the list kept showing the old rows and
@@ -85,10 +86,18 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
   const [prevMembers, setPrevMembers] = useState(members)
   if (members !== prevMembers) {
     setPrevMembers(members)
-    setMembersList(members)
+    setLoadedRows(members)
   }
   const [loadingMore, setLoadingMore] = useState(false)
-  const hasMore = membersList.length < totalCount
+
+  // Changes made here, or started on the detail / edit pages, are applied over the rows held
+  // here, "Load more" pages included.
+  const serverData = useMemo<MembersData>(() => ({ rows: loadedRows, total: totalCount }), [loadedRows, totalCount])
+  const { value, mutate, isPending } = useOptimistic(serverData, MEMBERS_SCOPE)
+  const membersList = value.rows
+  const total = value.total
+  const hasMore = membersList.length < total
+  const fixing = isPending('fix-duplicates')
 
   // Issue 5 fix: Memoize duplicate detection to avoid recalculation on every render
   const duplicateIds = useMemo(() => {
@@ -99,9 +108,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     return new Set(Object.entries(numCount).filter(([, c]) => c > 1).map(([id]) => Number(id)))
   }, [membersList])
 
-  async function fixDuplicates() {
-    setFixing(true)
-
+  function fixDuplicates() {
     // Issue 6 fix: Batch all updates in one RPC call instead of N sequential UPDATE calls
     // Use membersList (all loaded members) rather than the initial `members` prop,
     // so duplicates among "Load More"-fetched rows are also renumbered.
@@ -121,33 +128,31 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       }
     }
 
-    try {
-      const res = await fetch('/api/members/fix-duplicates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
-      })
-      if (!res.ok) throw new Error('Server error')
-      toast.success('Duplicate IDs fixed successfully!')
-      router.refresh()
-    } catch (error) {
-      toast.error('Failed to fix duplicate IDs')
-    } finally {
-      setFixing(false)
-    }
+    if (updates.length === 0) return
+    const fieldsById = Object.fromEntries(updates.map(u => [u.id, { member_number: u.newNum }]))
+    mutate({
+      key: 'fix-duplicates',
+      apply: (data) => patchMembers(data, fieldsById),
+      commit: async () => {
+        const res = await api.post<{ success: boolean; error?: { code: string; message: string } }>('/api/members/fix-duplicates', { updates })
+        // A partial failure is answered with 207, which counts as OK.
+        if (!res.success) throw new GymFlowAPIError(207, res.error?.code ?? 'UNKNOWN', res.error?.message ?? '')
+      },
+      onSuccess: () => toast.success('Duplicate IDs fixed successfully!'),
+    })
   }
 
   async function loadMore() {
     setLoadingMore(true)
     try {
-      const res = await loadMoreMembersAction(gymId, membersList.length, 200)
+      const res = await loadMoreMembersAction(gymId, loadedRows.length, 200)
       if (res.success && res.data) {
-        setMembersList(prev => [...prev, ...res.data!])
+        setLoadedRows(prev => appendRows(prev, res.data!))
       } else {
         toast.error(res.error || 'Failed to load more members')
       }
-    } catch (err: any) {
-      toast.error(err.message)
+    } catch (err) {
+      toast.error(plainError(err, 'Could not load more members'))
     } finally {
       setLoadingMore(false)
     }
@@ -297,7 +302,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     const tid = toast.loading("Generating Excel in the cloud...")
     try {
       const res = await exportMembersToExcelAction(gymId, exportStatus, exportFrom, exportTo)
-      if (!res.success) throw new Error(res.error || "Export failed")
+      if (!res.success) throw new ActionError(res.error || 'Could not export members')
       
       const binaryString = window.atob(res.fileBase64!)
       const bytes = new Uint8Array(binaryString.length)
@@ -319,7 +324,8 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       toast.success(`Exported ${res.count} members successfully!`, { id: tid })
       setShowExportModal(false)
     } catch (err: any) {
-      toast.error(err.message, { id: tid })
+      // Only our own messages: Next.js has its own English for a failed server action.
+      toast.error(plainError(err, 'Could not export members. Please try again.'), { id: tid })
     } finally {
       setExporting(false)
     }
@@ -405,7 +411,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
           <div className="min-w-0">
             <p className="text-[10px] xs:text-xs text-slate-600 font-semibold leading-tight">Total Members</p>
             <p className="text-base xs:text-lg font-bold text-brand-600">
-              {membersList.length} <span className="text-xs font-normal text-slate-400">/ {totalCount}</span>
+              {membersList.length} <span className="text-xs font-normal text-slate-400">/ {total}</span>
             </p>
           </div>
         </div>
@@ -690,7 +696,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       {/* Load More Button */}
       {hasMore && (
         <div className="flex items-center justify-center gap-3 mt-4">
-          <span className="text-xs text-slate-400">{membersList.length} of {totalCount}</span>
+          <span className="text-xs text-slate-400">{membersList.length} of {total}</span>
           <button
             onClick={loadMore}
             disabled={loadingMore}

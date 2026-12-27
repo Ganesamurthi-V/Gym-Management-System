@@ -6,6 +6,8 @@ import { parseUPIQRCode } from '@/lib/upi'
 import type { UPIParsedData } from '@/lib/upi'
 import { saveUPIConfig, deleteUPIConfig } from '@/app/owner/account/upi-actions'
 import type { UPIConfig } from '@/app/owner/account/upi-actions'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage, unwrapAction } from '@/lib/optimistic/errors'
 
 interface Props {
   /** Pre-loaded config (null if not set up yet) */
@@ -14,7 +16,7 @@ interface Props {
   onConfigChange?: (config: UPIConfig | null) => void
 }
 
-type Status = 'idle' | 'scanning' | 'parsed' | 'saved' | 'error'
+type Status = 'idle' | 'scanning' | 'parsed' | 'error'
 
 /**
  * UPI QR Setup component.
@@ -27,12 +29,20 @@ type Status = 'idle' | 'scanning' | 'parsed' | 'saved' | 'error'
  * Only normalized merchant data is stored in the database.
  */
 export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
-  const [status, setStatus] = useState<Status>(initialConfig ? 'saved' : 'idle')
+  const [status, setStatus] = useState<Status>('idle')
   const [parsed, setParsed] = useState<UPIParsedData | null>(null)
   const [error, setError] = useState('')
-  const [config, setConfig] = useState<UPIConfig | null>(initialConfig)
-  const [deleting, setDeleting] = useState(false)
-  const [saving, setSaving] = useState(false)
+  // Set while the owner is replacing a saved QR; the saved one stays until the new one is saved.
+  const [rescanning, setRescanning] = useState(false)
+  // Scoped: an owner who leaves mid-save and comes back still sees "Saving", not the old ID as configured.
+  const { value: config, mutate, isPending } = useOptimistic<UPIConfig | null>(initialConfig, 'upi')
+  // Save and delete share one key: this is where members send money, one change at a time.
+  const pending = isPending('upi')
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -157,81 +167,97 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
   }
 
   // ── Save parsed config ───────────────────────────────────────────────────
-  async function handleSave() {
+  function handleSave() {
     if (!parsed) return
-    setSaving(true)
-
-    const result = await saveUPIConfig({
-      upiId: parsed.upiId,
-      merchantName: parsed.merchantName,
-      merchantCode: parsed.merchantCode,
-      currency: parsed.currency,
-      rawParams: parsed.rawParams,
-    })
-
-    if (!result.success) {
-      setError(result.error ?? 'Failed to save')
-      setSaving(false)
-      setStatus('error')
-      return
-    }
-
-    setSaving(false)
-    setStatus('saved')
+    const scanned = parsed
     const newConfig = {
       id: '',
       gym_id: '',
-      upi_id: parsed.upiId,
-      merchant_name: parsed.merchantName,
-      merchant_code: parsed.merchantCode,
-      currency: parsed.currency,
-      raw_params: parsed.rawParams,
+      upi_id: scanned.upiId,
+      merchant_name: scanned.merchantName,
+      merchant_code: scanned.merchantCode,
+      currency: scanned.currency,
+      raw_params: scanned.rawParams,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     } as UPIConfig
-    setConfig(newConfig)
-    onConfigChange?.(newConfig)
+    setStatus('idle')
+    setRescanning(false)
+    setError('')
+    void mutate({
+      key: 'upi',
+      apply: () => newConfig,
+      serverAction: true,
+      commit: async () => unwrapAction(await saveUPIConfig({
+        upiId: scanned.upiId,
+        merchantName: scanned.merchantName,
+        merchantCode: scanned.merchantCode,
+        currency: scanned.currency,
+        rawParams: scanned.rawParams,
+      })),
+      onSuccess: () => onConfigChange?.(newConfig),
+      onRollback: err => {
+        if (!mounted.current) return false
+        setParsed(scanned)
+        setStatus('parsed')
+        setError(optimisticErrorMessage(err))
+        return true
+      },
+    })
   }
 
   // ── Delete config ────────────────────────────────────────────────────────
-  async function handleDelete() {
+  function handleDelete() {
     if (!confirm('Remove your UPI payment setup? Members will no longer be able to pay via generated QR code.')) return
-    setDeleting(true)
-    const result = await deleteUPIConfig()
-    setDeleting(false)
-    if (result.success) {
-      setConfig(null)
-      setParsed(null)
-      setStatus('idle')
-      onConfigChange?.(null)
-    }
+    setParsed(null)
+    setError('')
+    void mutate({
+      key: 'upi',
+      apply: () => null,
+      serverAction: true,
+      commit: async () => unwrapAction(await deleteUPIConfig()),
+      onSuccess: () => onConfigChange?.(null),
+      onRollback: err => {
+        if (!mounted.current) return false
+        setError(optimisticErrorMessage(err))
+        return true
+      },
+    })
   }
 
   // ── Render: Saved state ──────────────────────────────────────────────────
-  if (status === 'saved' || (status === 'idle' && config)) {
-    const displayConfig = config
+  if (status === 'idle' && config && !rescanning) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+        <div
+          aria-busy={pending}
+          className={`flex items-center gap-3 p-4 border rounded-xl ${pending ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}
+        >
+          {pending
+            ? <Loader2 className="w-5 h-5 text-amber-600 flex-shrink-0 animate-spin" />
+            : <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />}
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-emerald-800">UPI Payment Configured</p>
-            <p className="text-xs text-emerald-700 mt-0.5 truncate">
-              {displayConfig?.merchant_name} &middot; {displayConfig?.upi_id}
+            <p role="status" className={`text-sm font-bold ${pending ? 'text-amber-700' : 'text-emerald-800'}`}>
+              {pending ? 'Saving your UPI ID…' : 'UPI Payment Configured'}
+            </p>
+            <p className={`text-xs mt-0.5 truncate ${pending ? 'text-amber-700' : 'text-emerald-700'}`}>
+              {config.merchant_name} &middot; {config.upi_id}
             </p>
           </div>
           <button
             onClick={handleDelete}
-            disabled={deleting}
+            disabled={pending}
             className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
             title="Remove UPI config"
           >
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button
-          onClick={() => { setStatus('idle'); setConfig(null); setParsed(null) }}
-          className="text-xs font-semibold text-brand-600 hover:underline"
+          onClick={() => { setRescanning(true); setParsed(null); setError('') }}
+          disabled={pending}
+          className="text-xs font-semibold text-brand-600 hover:underline disabled:opacity-50"
         >
           Re-scan / Upload new QR
         </button>
@@ -266,17 +292,18 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
             </div>
           </div>
         </div>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <div className="flex gap-2">
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={pending}
             className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-brand-500 hover:bg-brand-700 text-white text-sm font-bold rounded-xl transition-colors disabled:opacity-60"
           >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+            <CheckCircle2 className="w-4 h-4" />
             Confirm & Save
           </button>
           <button
-            onClick={() => { setStatus('idle'); setParsed(null); setError('') }}
+            onClick={() => { setStatus('idle'); setRescanning(false); setParsed(null); setError('') }}
             className="px-4 py-2.5 bg-slate-100 text-slate-700 text-sm font-semibold rounded-xl hover:bg-slate-200 transition-colors"
           >
             Cancel
@@ -315,8 +342,14 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
   // ── Render: Default (idle / error) ───────────────────────────────────────
   return (
     <div className="space-y-3">
+      {pending && (
+        <p role="status" className="flex items-center gap-2 text-sm font-medium text-slate-500">
+          <Loader2 className="w-4 h-4 animate-spin" /> Removing your UPI setup…
+        </p>
+      )}
+
       {error && (
-        <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
+        <div role="alert" className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
           <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
           <p>{error}</p>
         </div>
@@ -336,6 +369,7 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
       <div className="grid grid-cols-2 gap-3">
         <button
           onClick={() => fileInputRef.current?.click()}
+          disabled={pending}
           className="flex flex-col items-center gap-2 p-5 bg-surface border-2 border-dashed border-slate-200 rounded-xl hover:border-brand-400 hover:bg-brand-50/30 transition-all group"
         >
           <div className="w-10 h-10 bg-brand-50 rounded-xl flex items-center justify-center group-hover:bg-brand-100 transition-colors">
@@ -347,6 +381,7 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
 
         <button
           onClick={startCamera}
+          disabled={pending}
           className="flex flex-col items-center gap-2 p-5 bg-surface border-2 border-dashed border-slate-200 rounded-xl hover:border-brand-400 hover:bg-brand-50/30 transition-all group"
         >
           <div className="w-10 h-10 bg-brand-50 rounded-xl flex items-center justify-center group-hover:bg-brand-100 transition-colors">

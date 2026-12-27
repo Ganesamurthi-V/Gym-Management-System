@@ -85,34 +85,39 @@ function toneFor(goal: BodyGoal | undefined, key: MetricKey, change: number | nu
   return Math.sign(change) === dir ? 'good' : 'bad'
 }
 
-interface Metric {
-  key: MetricKey
-  label: string
-  unit: string
-  value: (l: BodyLog) => number | null
+/** One entry's value for a metric; null when the entry cannot give it. */
+export function metricValue(log: BodyLog, key: MetricKey, heightCm: number | undefined): number | null {
+  switch (key) {
+    case 'weight': return log.weightKg
+    case 'bmi': return log.weightKg != null && heightCm ? bmi(log.weightKg, heightCm) : null
+    case 'waist': return log.waistCm
+    case 'hips': return log.hipsCm
+    case 'chest': return log.chestCm
+    case 'arm': return log.armCm
+    case 'thigh': return log.thighCm
+    case 'whr': return log.waistCm != null && log.hipsCm != null ? waistHipRatio(log.waistCm, log.hipsCm) : null
+  }
 }
 
+const METRICS: { key: MetricKey; label: string; unit: string }[] = [
+  { key: 'weight', label: 'Weight', unit: 'kg' },
+  { key: 'bmi', label: 'BMI', unit: '' },
+  { key: 'waist', label: 'Waist', unit: 'cm' },
+  { key: 'hips', label: 'Hips', unit: 'cm' },
+  { key: 'chest', label: 'Chest', unit: 'cm' },
+  { key: 'arm', label: 'Upper arm', unit: 'cm' },
+  { key: 'thigh', label: 'Thigh', unit: 'cm' },
+  { key: 'whr', label: 'Waist-hip ratio', unit: '' },
+]
+
 export function buildReport(logs: BodyLog[], profile: BodyProfile | null): BodyReport {
-  const h = profile?.heightCm
-  const metrics: Metric[] = [
-    { key: 'weight', label: 'Weight', unit: 'kg', value: (l) => l.weightKg },
-    { key: 'bmi', label: 'BMI', unit: '', value: (l) => (l.weightKg != null && h ? bmi(l.weightKg, h) : null) },
-    { key: 'waist', label: 'Waist', unit: 'cm', value: (l) => l.waistCm },
-    { key: 'hips', label: 'Hips', unit: 'cm', value: (l) => l.hipsCm },
-    { key: 'chest', label: 'Chest', unit: 'cm', value: (l) => l.chestCm },
-    { key: 'arm', label: 'Upper arm', unit: 'cm', value: (l) => l.armCm },
-    { key: 'thigh', label: 'Thigh', unit: 'cm', value: (l) => l.thighCm },
-    {
-      key: 'whr', label: 'Waist-hip ratio', unit: '',
-      value: (l) => (l.waistCm != null && l.hipsCm != null ? waistHipRatio(l.waistCm, l.hipsCm) : null),
-    },
-  ]
   const sorted = [...logs].sort((a, b) => a.loggedOn.localeCompare(b.loggedOn))
-  const rows = metrics.map((m): ReportRow => {
-    const s = oldest(sorted, m.value)
-    const e = newest(sorted, m.value)
-    const start = s ? m.value(s) : null
-    const latest = e ? m.value(e) : null
+  const rows = METRICS.map((m): ReportRow => {
+    const value = (l: BodyLog) => metricValue(l, m.key, profile?.heightCm)
+    const s = oldest(sorted, value)
+    const e = newest(sorted, value)
+    const start = s ? value(s) : null
+    const latest = e ? value(e) : null
     const change = s && e && s.id !== e.id && start != null && latest != null ? r2(latest - start) : null
     return { key: m.key, label: m.label, unit: m.unit, start, latest, change, tone: toneFor(profile?.goal, m.key, change) }
   })

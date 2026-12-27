@@ -4,11 +4,14 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'react-hot-toast'
-import { Trash2, ArrowLeft, AlertTriangle, Loader2, X, UserPlus } from 'lucide-react'
+import { Trash2, ArrowLeft, AlertTriangle, X, UserPlus } from 'lucide-react'
 import AssignMembersModal from '@/components/programs/AssignMembersModal'
 import ProgramSetupForm, { ProgramSetupData } from '@/components/programs/ProgramSetupForm'
 import ExerciseBuilder, { ExerciseInstance } from '@/components/programs/ExerciseBuilder'
-import type { ProgramDay, WorkoutProgram } from '@/types'
+import { api, GymFlowAPIError } from '@/lib/api/client'
+import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
+import { removeById } from '@/lib/optimistic/core'
+import type { ProgramDay, WorkoutProgram, WorkoutProgramSummary } from '@/types'
 
 const DAYS: ProgramDay[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -32,7 +35,7 @@ function normalizeSchedule(raw: unknown): Record<string, ExerciseInstance[]> {
 export default function EditProgramClient({ program }: { program: WorkoutProgram }) {
   const router = useRouter()
   const [step, setStep] = useState(1)
-  const [isDeleting, setIsDeleting] = useState(false)
+  const mutate = useOptimisticMutate<WorkoutProgramSummary[]>('programs')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
 
@@ -56,26 +59,23 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
     setProgramData(prev => ({ ...prev, ...updates }))
   }
 
-  async function handleDelete() {
-    if (isDeleting) return
-    setIsDeleting(true)
-    try {
-      const res = await fetch(`/api/programs?id=${encodeURIComponent(program.id)}`, {
-        method: 'DELETE',
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json?.success) {
-        throw new Error(json?.error?.message ?? 'Failed to delete program')
-      }
-
-      toast.success('Program deleted')
-      setConfirmOpen(false)
-      router.push('/owner/programs')
-      router.refresh()
-    } catch (err: any) {
-      toast.error(err?.message ?? 'Failed to delete program')
-      setIsDeleting(false)
-    }
+  // Straight back to the list with the program gone; a failure puts its card back.
+  function handleDelete() {
+    setConfirmOpen(false)
+    void mutate({
+      key: `delete:${program.id}`,
+      apply: list => removeById(list, program.id),
+      commit: async () => {
+        try {
+          await api.delete(`/api/programs?id=${encodeURIComponent(program.id)}`)
+        } catch (err) {
+          // Already deleted (a retry after a dropped connection) is what was asked for.
+          if (!(err instanceof GymFlowAPIError && err.status === 404 && err.code === 'NOT_FOUND')) throw err
+        }
+      },
+      onSuccess: () => toast.success('Program deleted'),
+    })
+    router.push('/owner/programs')
   }
 
   return (
@@ -117,7 +117,6 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
 
           <button
             onClick={() => setConfirmOpen(true)}
-            disabled={isDeleting}
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-50 text-red-600 rounded-xl hover:bg-red-100 font-bold text-sm transition-colors disabled:opacity-50"
           >
             <Trash2 className="w-4 h-4" />
@@ -166,7 +165,6 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
               </div>
               <button
                 onClick={() => setConfirmOpen(false)}
-                disabled={isDeleting}
                 aria-label="Close"
                 className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors disabled:opacity-50"
               >
@@ -184,18 +182,16 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
             <div className="flex gap-3 p-5 pt-0">
               <button
                 onClick={() => setConfirmOpen(false)}
-                disabled={isDeleting}
                 className="flex-1 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-100 transition-colors disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDelete}
-                disabled={isDeleting}
                 className="flex-1 py-2.5 rounded-xl bg-red-500 text-white font-bold text-sm hover:bg-red-700 transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-2"
               >
-                {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                {isDeleting ? 'Deleting...' : 'Delete'}
+                <Trash2 className="w-4 h-4" />
+                Delete
               </button>
             </div>
           </div>

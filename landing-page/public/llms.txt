@@ -190,7 +190,7 @@ not be inferred:
 - [Home page](https://www.thegymflow.in/): the full product page, including pricing and FAQ.
 - [Pricing](https://www.thegymflow.in/pricing)
 - [Frequently asked questions](https://www.thegymflow.in/#faq)
-- [Product film, one minute](https://www.thegymflow.in/video/gymflow-launch.mp4)
+- [Product film, one minute](https://www.thegymflow.in/video/gymflow-story.mp4)
 - [System status](https://status.thegymflow.in): live service status and incidents.
 - [Privacy Policy](https://www.thegymflow.in/privacy)
 - [Terms of Service](https://www.thegymflow.in/terms)

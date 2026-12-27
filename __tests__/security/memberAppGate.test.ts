@@ -86,6 +86,16 @@ describe('getMemberWithGym plan gate', () => {
     state.gymExtra = {}
   })
 
+  // Regression: Block was checked only at login, so a phone already signed in kept the whole app.
+  it('sends a member the owner blocked to the login page, even on a paid plan', async () => {
+    state.planType = 'yearly'
+    state.memberRow = { id: 'm1', gym_id: 'g1', created_at: '2026-01-01', name: 'A', portal_suspended: true }
+    const md = await import('@/lib/member/member-data')
+    expect((await md.getMemberAccessState()).state).toBe('suspended')
+    await expect(md.getMemberWithGym()).rejects.toMatchObject({ digest: expect.stringContaining('error=suspended') })
+    state.memberRow = { id: 'm1', gym_id: 'g1', created_at: '2026-01-01', name: 'A' }
+  })
+
   it('reports not_member when there is no member row', async () => {
     state.memberRow = null
     const md = await import('@/lib/member/member-data')

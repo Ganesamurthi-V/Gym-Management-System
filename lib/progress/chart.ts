@@ -10,17 +10,6 @@ export function dayNumber(date: string): number {
   return Math.round(Date.UTC(y, m - 1, d) / DAY_MS)
 }
 
-/** Round min/max out to a tidy step with padding. Flat or empty data gets a +-2 window. */
-export function niceRange(values: number[]): { min: number; max: number } {
-  if (values.length === 0) return { min: 0, max: 1 }
-  const lo = Math.min(...values)
-  const hi = Math.max(...values)
-  const span = hi - lo
-  const step = span <= 4 ? 1 : span <= 12 ? 2 : span <= 30 ? 5 : 10
-  if (span === 0) return { min: Math.floor(lo - 2), max: Math.ceil(hi + 2) }
-  return { min: Math.floor((lo - span * 0.1) / step) * step, max: Math.ceil((hi + span * 0.1) / step) * step }
-}
-
 /** Value -> y pixel (larger value is higher, so smaller y). */
 export function scaleY(value: number, min: number, max: number, top: number, bottom: number): number {
   if (max === min) return (top + bottom) / 2
@@ -33,18 +22,6 @@ export function scaleX(date: string, firstDate: string, lastDate: string, left: 
   const b = dayNumber(lastDate)
   if (a === b) return (left + right) / 2
   return left + ((dayNumber(date) - a) / (b - a)) * (right - left)
-}
-
-/** Oldest-first points from newest-first logs: last 90 days of the newest entry, at most 30 entries. */
-export function chartPoints(logs: { loggedOn: string; weightKg: number | null }[]): Point[] {
-  const withWeight = logs.filter((l) => l.weightKg != null)
-  if (withWeight.length === 0) return []
-  const newest = dayNumber(withWeight[0].loggedOn)
-  return withWeight
-    .filter((l) => newest - dayNumber(l.loggedOn) <= 90)
-    .slice(0, 30)
-    .reverse()
-    .map((l) => ({ date: l.loggedOn, value: l.weightKg as number }))
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

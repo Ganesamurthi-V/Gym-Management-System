@@ -99,8 +99,9 @@ export async function PATCH(
       updates.phone = phone
     }
     if (body.age !== undefined) {
-      const age = boundedInt(body.age, 0, 120)
-      if (age === null) return NextResponse.json({ success: false, error: { code: 'BAD_REQUEST', message: 'Age must be an integer between 0 and 120' } }, { status: 400 })
+      // The edit form sends null for a member with no age (or a cleared one).
+      const age = body.age === null || body.age === '' ? null : boundedInt(body.age, 0, 120)
+      if (age === null && body.age !== null && body.age !== '') return NextResponse.json({ success: false, error: { code: 'BAD_REQUEST', message: 'Age must be an integer between 0 and 120' } }, { status: 400 })
       updates.age = age
     }
     if (body.gender !== undefined) {

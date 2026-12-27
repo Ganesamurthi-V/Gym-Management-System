@@ -9,7 +9,7 @@ import { memberCapReached, MEMBER_CAP_MESSAGE } from '@/lib/subscription-utils'
 
 export const dynamic = 'force-dynamic'
 
-import { claimIdempotencyKey } from '@/lib/api/idempotency'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { getGymForUser } from '@/lib/supabase/queries'
 import { mapSupabaseError, passesCsrf, csrfRejected, boundedInt, boundedText, MAX_MONEY } from '@/app/api/_guard'
@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('MEMBERS_API_POST')
   try {
     if (!passesCsrf(req)) return csrfRejected()
@@ -148,9 +148,11 @@ export async function POST(req: NextRequest) {
       gender = body.gender
     }
 
-    const age = boundedInt(body.age, 0, 120)
+    // Age is optional on the form; only a value that was sent and is not a number is refused.
+    const noAge = body.age === undefined || body.age === null || body.age === ''
+    const age = noAge ? null : boundedInt(body.age, 0, 120)
     const member_number = boundedInt(body.member_number, 1, 1_000_000_000)
-    if (age === null || member_number === null) {
+    if ((!noAge && age === null) || member_number === null) {
       log.summary(400)
       return NextResponse.json({ success: false, error: { code: 'BAD_REQUEST', message: 'Age and member_number must be integers' } }, { status: 400 })
     }
@@ -226,6 +228,7 @@ export async function POST(req: NextRequest) {
         phone,
         age,
         gender,
+        area: boundedText(body.area, 100),
         date_of_birth,
         member_number,
         pending_amount,
@@ -261,4 +264,4 @@ export async function POST(req: NextRequest) {
     log.summary(500)
     return NextResponse.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } }, { status: 500 })
   }
-}
+})

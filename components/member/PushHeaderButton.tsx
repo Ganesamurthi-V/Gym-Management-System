@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bell, BellOff, X } from 'lucide-react'
+import { Bell, X } from 'lucide-react'
+import toast from 'react-hot-toast'
 import { usePushState } from '@/lib/push/usePushState'
 import { cn } from '@/lib/utils'
 
@@ -67,7 +68,7 @@ function helpSteps(state: 'denied' | 'ios-needs-install'): { title: string; step
   }
 }
 
-/** Turn push on or off from the top of /m/notifications. */
+/** Turn push on or off from the header panel of /m/notifications: one line of explanation and the button. */
 export function PushHeaderButton({ publicKey }: { publicKey: string }) {
   const { state, busy, error, enable, disable, refresh } = usePushState(publicKey)
   const [sheet, setSheet] = useState<Sheet>(null)
@@ -89,7 +90,16 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [sheet, recheck])
 
-  if (state === null || state === 'unsupported') return null
+  // A failure with no sheet open (turning off, or the server not being told) still has to be said.
+  useEffect(() => {
+    if (!busy && error && !sheet) toast.error(error)
+    // Only when an attempt finishes, not when a sheet is closed later.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, error])
+
+  if (state === 'unsupported') return null
+  // Holds the row's height until the browser has answered, so the list below does not jump.
+  if (state === null) return <div aria-hidden="true" className="min-h-[44px]" />
 
   async function onPress() {
     if (state === 'on') { setSheet('confirm-off'); return }
@@ -104,34 +114,36 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={onPress}
-        disabled={busy}
-        aria-label={on ? 'Notifications are on. Tap to turn off.' : 'Turn on notifications'}
-        className="flex min-h-[44px] items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
-      >
-        <span
+      <div className="flex items-center gap-4">
+        <p className="min-w-0 flex-1 text-base leading-[22px] text-hero-muted">
+          {on ? 'Notifications are on for this phone.' : 'Get gym notices on this phone, even when the app is closed.'}
+        </p>
+        <button
+          type="button"
+          onClick={onPress}
+          disabled={busy}
+          aria-busy={busy}
+          aria-label={on ? 'Notifications are on. Tap to turn off.' : 'Turn on notifications'}
           className={cn(
-            'inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold',
-            on ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-500 text-white',
+            'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-5 text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60',
+            on ? 'bg-hero-raised text-hero-silver' : 'bg-white text-ink-950',
           )}
         >
-          {on ? <Bell aria-hidden="true" className="h-3.5 w-3.5" /> : <BellOff aria-hidden="true" className="h-3.5 w-3.5" />}
+          {on && <Bell aria-hidden="true" className="h-4 w-4" />}
           {busy ? 'Please wait' : on ? 'On' : 'Turn on'}
-        </span>
-      </button>
+        </button>
+      </div>
 
       {sheet && typeof document !== 'undefined' && createPortal(
-        <div className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-end bg-ink-900/50" onClick={() => setSheet(null)}>
+        <div className="modal-overlay fixed inset-0 z-[var(--z-modal)] flex items-end justify-center bg-ink-900/50" onClick={() => setSheet(null)}>
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full rounded-t-3xl bg-surface-card p-5 pb-8"
+            className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-surface-card p-5 pb-8 text-slate-900"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-[19px] font-bold leading-[26px] text-slate-900">
                 {sheet === 'confirm-off' ? 'Turn off notifications?' : sheet === 'error' ? 'Could not turn on' : help?.title ?? 'Notifications'}
               </h2>
               <button
@@ -146,18 +158,18 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
 
             {sheet === 'confirm-off' && (
               <>
-                <p className="mt-2 text-sm text-slate-600">
+                <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
                   You will stop getting gym notices and reminders on this phone. You can turn them on again any time.
                 </p>
                 <div className="mt-5 grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => setSheet(null)} className="min-h-[44px] rounded-full bg-slate-100 text-sm font-bold text-slate-700">
+                  <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline">
                     Keep on
                   </button>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={async () => { await disable(); setSheet(null) }}
-                    className="min-h-[44px] rounded-full bg-red-600 text-sm font-bold text-white disabled:opacity-60"
+                    className="min-h-[52px] rounded-full bg-red-600 text-base font-bold text-white disabled:opacity-60"
                   >
                     Turn off
                   </button>
@@ -167,8 +179,8 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
 
             {sheet === 'error' && (
               <>
-                <p role="alert" className="mt-2 text-sm text-slate-600">{error ?? 'Something went wrong. Please try again.'}</p>
-                <button type="button" onClick={() => setSheet(null)} className="mt-5 min-h-[44px] w-full rounded-full bg-slate-100 text-sm font-bold text-slate-700">
+                <p role="alert" className="mt-2 text-[15px] leading-[22px] text-slate-500">{error ?? 'Something went wrong. Please try again.'}</p>
+                <button type="button" onClick={() => setSheet(null)} className="pill-btn-outline mt-5">
                   Close
                 </button>
               </>
@@ -176,10 +188,10 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
 
             {sheet === 'help' && help && (
               <>
-                <ol className="mt-3 space-y-2 text-sm text-slate-600">
+                <ol className="mt-3 space-y-2.5 text-[15px] leading-[22px] text-slate-500">
                   {help.steps.map((step, i) => (
                     <li key={step} className="flex gap-2.5">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-600">{i + 1}</span>
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-bold text-slate-900">{i + 1}</span>
                       <span>{step}</span>
                     </li>
                   ))}
@@ -187,7 +199,7 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
                 <button
                   type="button"
                   onClick={() => void recheck()}
-                  className="mt-5 min-h-[44px] w-full rounded-full bg-brand-500 text-sm font-bold text-white"
+                  className="pill-btn mt-5"
                 >
                   I have done this. Check again
                 </button>

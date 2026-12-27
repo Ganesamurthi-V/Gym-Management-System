@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Suspense, use, useState, useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { ChevronLeft, Lock } from 'lucide-react'
@@ -331,7 +332,7 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
               </span>
             </LockedAddMember>
           ) : (
-          <a
+          <Link
             href="/owner/members/new"
             onClick={e => e.stopPropagation()}
             {...tourAttr('sidebarAddMember')}
@@ -352,7 +353,7 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
             `}>
               Add Member
             </span>
-          </a>
+          </Link>
           )}
         </div>
       </aside>
@@ -369,7 +370,8 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
               <Image src="/logo_only.png" alt={`${liveGymName || 'GymFlow'} Logo`} width={40} height={40} className="rounded-lg object-contain md:hidden" />
             </div>
             
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 md:gap-3">
+            {/* Centred, except on a tablet: there the sidebar and the buttons leave no room and it covered them. */}
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 md:static md:translate-x-0 md:translate-y-0 lg:absolute lg:-translate-x-1/2 lg:-translate-y-1/2 min-w-0 flex items-center gap-2 md:gap-3">
               <span className="text-base md:text-xl font-black text-brand-600 tracking-tight uppercase max-w-[200px] md:max-w-[300px] truncate">{liveGymName || 'GymFlow'}</span>
             </div>
             {/* Theme control sits beside the account menu — the segmented group needs room, so

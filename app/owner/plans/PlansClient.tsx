@@ -1,11 +1,12 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { ArrowLeft, Plus, Pencil, Trash2, X, AlertTriangle, Check } from 'lucide-react'
 import { api } from '@/lib/api/client'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import { cn, formatCurrency } from '@/lib/utils'
 import {
   MAX_PLANS,
@@ -83,58 +84,68 @@ function draftToPlan(d: Draft): { plan: MembershipPlan } | { error: string } {
 }
 
 export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { plans: MembershipPlan[]; gymName: string; unreadable?: number }) {
-  const router = useRouter()
-  const [plans, setPlans] = useState(serverPlans)
-  const [prevServer, setPrevServer] = useState(serverPlans)
-  if (serverPlans !== prevServer) {
-    setPrevServer(serverPlans)
-    setPlans(serverPlans)
-  }
+  // Every save sends the whole list, so only one may be in flight: a second would be built on an
+  // unconfirmed list. The scope keeps that true after leaving the page and coming back.
+  const { value: plans, mutate, isPending } = useOptimistic(serverPlans, 'plans')
+  const saving = isPending('plans')
 
-  const [editing, setEditing] = useState<{ index: number | null; draft: Draft } | null>(null)
+  // `tried` is the plan of a save that failed: after a dropped connection it may have been saved anyway.
+  const [editing, setEditing] = useState<{ index: number | null; draft: Draft; tried?: MembershipPlan } | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [savingPlan, setSavingPlan] = useState<MembershipPlan | null>(null)
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
   const [success, setSuccess] = useState('')
 
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
   const dups = duplicateKeys(plans)
 
-  async function persist(next: MembershipPlan[], message: string): Promise<boolean> {
-    setSaving(true)
+  function persist(next: MembershipPlan[], message: string, onRollback: (err: unknown) => boolean) {
     setError('')
     setFormError('')
     setSuccess('')
-    try {
-      const res = await api.put<{ data: { plans: MembershipPlan[] } }>('/api/account/plans', { plans: next })
-      setPlans(res.data.plans)
-      setSuccess(message)
-      router.refresh()
-      return true
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'We could not save your plans. Please try again.'
-      setError(msg)
-      setFormError(msg)
-      return false
-    } finally {
-      setSaving(false)
-    }
+    void mutate({
+      key: 'plans',
+      apply: () => next,
+      commit: () => api.put<{ data: { plans: MembershipPlan[] } }>('/api/account/plans', { plans: next }),
+      confirm: (res) => () => res.data.plans,
+      onSuccess: () => setSuccess(message),
+      onRollback: (err) => mounted.current && onRollback(err),
+    })
   }
 
-  async function submitForm() {
-    if (!editing) return
-    const out = draftToPlan(editing.draft)
+  function submitForm() {
+    if (!editing || saving) return
+    const { index, draft, tried } = editing
+    const out = draftToPlan(draft)
     if ('error' in out) { setFormError(out.error); return }
-    if (editing.index === null && plans.length >= MAX_PLANS) { setFormError(`You can have at most ${MAX_PLANS} plans`); return }
-    const next = editing.index === null
-      ? [...plans, out.plan]
-      : plans.map((p, i) => (i === editing.index ? out.plan : p))
-    if (await persist(next, editing.index === null ? 'Plan added.' : 'Plan updated.')) setEditing(null)
+    // Retrying an add that did reach the server must replace that plan, not add it twice.
+    const at = index ?? (tried ? plans.findIndex((p) => JSON.stringify(p) === JSON.stringify(tried)) : -1)
+    const replacing = at >= 0 && at < plans.length
+    if (!replacing && plans.length >= MAX_PLANS) { setFormError(`You can have at most ${MAX_PLANS} plans`); return }
+    const next = replacing ? plans.map((p, i) => (i === at ? out.plan : p)) : [...plans, out.plan]
+    setEditing(null)
+    setSavingPlan(out.plan)
+    persist(next, index === null ? 'Plan added.' : 'Plan updated.', (err) => {
+      setFormError(optimisticErrorMessage(err))
+      setEditing({ index, draft, tried: out.plan })
+      return true
+    })
   }
 
-  async function confirmDelete() {
-    if (deleting === null) return
-    if (await persist(plans.filter((_, i) => i !== deleting), 'Plan deleted.')) setDeleting(null)
+  function confirmDelete() {
+    if (deleting === null || saving) return
+    const next = plans.filter((_, i) => i !== deleting)
+    setDeleting(null)
+    persist(next, 'Plan deleted.', (err) => {
+      setError(optimisticErrorMessage(err))
+      return true
+    })
   }
 
   const openEditor = (index: number | null) => {
@@ -188,7 +199,8 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
           <button
             type="button"
             onClick={() => openEditor(null)}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-brand-500 text-white font-semibold"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-brand-500 text-white font-semibold disabled:opacity-60"
           >
             <Plus className="w-4 h-4" /> Add plan
           </button>
@@ -209,11 +221,12 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
               )}
               <ul className="bg-surface-card border border-surface-border rounded-2xl divide-y divide-surface-border overflow-hidden">
                 {rows.map(({ p, index }) => (
-                  <li key={index} className="p-4 flex items-center gap-2">
+                  <li key={index} aria-busy={saving && p === savingPlan} className={cn('p-4 flex items-center gap-2', saving && p === savingPlan && 'opacity-60')}>
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-slate-900 truncate">{p.planName}</p>
                       <p className="text-sm text-slate-500">
                         {durationLabel(p)} · {formatCurrency(p.price)}
+                        {saving && p === savingPlan && <> · Saving</>}
                         {p.joiningFee > 0 && <> · Joining fee {formatCurrency(p.joiningFee)}</>}
                       </p>
                       <div className="flex flex-wrap gap-1.5 mt-1">
@@ -248,25 +261,23 @@ export function PlansClient({ plans: serverPlans, gymName, unreadable = 0 }: { p
           onChange={(draft) => setEditing({ ...editing, draft })}
           onClose={() => setEditing(null)}
           onSubmit={submitForm}
-          saving={saving}
           error={formError}
         />
       )}
 
       {deleting !== null && plans[deleting] && (
-        <Overlay onClose={() => !saving && setDeleting(null)}>
+        <Overlay onClose={() => setDeleting(null)}>
           <div className="p-5 space-y-3">
             <h3 className="text-lg font-bold text-slate-900">Delete {plans[deleting].planName}?</h3>
             <p className="text-sm text-slate-600">
               Members already on this plan keep their membership. Only new sign-ups and renewals stop seeing it.
             </p>
-            {error && <div role="alert" className="rounded-xl bg-red-50 text-red-700 px-3 py-2 text-sm">{error}</div>}
             <div className="flex gap-2 pt-1">
-              <button type="button" disabled={saving} onClick={() => setDeleting(null)}
+              <button type="button" onClick={() => setDeleting(null)}
                 className="flex-1 min-h-[44px] rounded-xl border border-surface-border text-slate-700 font-semibold">Cancel</button>
-              <button type="button" disabled={saving} onClick={confirmDelete}
-                className="flex-1 min-h-[44px] rounded-xl bg-red-500 text-white font-semibold disabled:opacity-60">
-                {saving ? 'Deleting...' : 'Delete'}
+              <button type="button" onClick={confirmDelete}
+                className="flex-1 min-h-[44px] rounded-xl bg-red-500 text-white font-semibold">
+                Delete
               </button>
             </div>
           </div>
@@ -293,9 +304,9 @@ function Overlay({ children, onClose }: { children: React.ReactNode; onClose: ()
   )
 }
 
-function PlanModal({ title, draft, onChange, onClose, onSubmit, saving, error }: {
+function PlanModal({ title, draft, onChange, onClose, onSubmit, error }: {
   title: string; draft: Draft; onChange: (d: Draft) => void; onClose: () => void
-  onSubmit: () => void; saving: boolean; error: string
+  onSubmit: () => void; error: string
 }) {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...draft, [k]: v })
   const input = 'w-full min-h-[44px] rounded-xl border border-surface-border bg-surface px-3 text-slate-900'
@@ -304,25 +315,25 @@ function PlanModal({ title, draft, onChange, onClose, onSubmit, saving, error }:
     active ? 'bg-brand-500 border-brand-500 text-white' : 'border-surface-border bg-surface text-slate-700',
   )
   return (
-    <Overlay onClose={() => !saving && onClose()}>
+    <Overlay onClose={onClose}>
       <form className="p-5 space-y-4" onSubmit={(e) => { e.preventDefault(); onSubmit() }}>
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-bold text-slate-900">{title}</h3>
-          <button type="button" aria-label="Close" disabled={saving} onClick={onClose} className="w-11 h-11 flex items-center justify-center text-slate-500">
+          <button type="button" aria-label="Close" onClick={onClose} className="w-11 h-11 flex items-center justify-center text-slate-500">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <label className="block space-y-1 text-sm text-slate-700">
           Plan name
-          <input className={input} value={draft.planName} maxLength={60} disabled={saving} onChange={(e) => set('planName', e.target.value)} />
+          <input className={input} value={draft.planName} maxLength={60} onChange={(e) => set('planName', e.target.value)} />
         </label>
 
         <div className="space-y-1 text-sm text-slate-700">
           Category
           <div className="flex gap-2">
             {GROUPS.map((g) => (
-              <button key={g.category} type="button" disabled={saving} className={seg(draft.category === g.category)} onClick={() => set('category', g.category)}>
+              <button key={g.category} type="button" className={seg(draft.category === g.category)} onClick={() => set('category', g.category)}>
                 {g.label}
               </button>
             ))}
@@ -333,32 +344,32 @@ function PlanModal({ title, draft, onChange, onClose, onSubmit, saving, error }:
           Duration
           <div className="grid grid-cols-2 gap-2">
             {([['monthly', '1 month'], ['quarterly', '3 months'], ['annual', '12 months'], ['custom', 'Custom']] as const).map(([v, l]) => (
-              <button key={v} type="button" disabled={saving} className={seg(draft.duration === v)} onClick={() => set('duration', v)}>{l}</button>
+              <button key={v} type="button" className={seg(draft.duration === v)} onClick={() => set('duration', v)}>{l}</button>
             ))}
           </div>
           {draft.duration === 'custom' && (
             <input className={cn(input, 'mt-2')} inputMode="numeric" placeholder="Months (1 to 24)" value={draft.customMonths}
-              disabled={saving} onChange={(e) => set('customMonths', e.target.value)} />
+              onChange={(e) => set('customMonths', e.target.value)} />
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <label className="block space-y-1 text-sm text-slate-700">
             Price (Rs)
-            <input className={input} inputMode="numeric" value={draft.price} disabled={saving} onChange={(e) => set('price', e.target.value)} />
+            <input className={input} inputMode="numeric" value={draft.price} onChange={(e) => set('price', e.target.value)} />
           </label>
           <label className="block space-y-1 text-sm text-slate-700">
             Joining fee (Rs)
-            <input className={input} inputMode="numeric" value={draft.joiningFee} disabled={saving} onChange={(e) => set('joiningFee', e.target.value)} />
+            <input className={input} inputMode="numeric" value={draft.joiningFee} onChange={(e) => set('joiningFee', e.target.value)} />
           </label>
         </div>
 
         {error && <div role="alert" className="rounded-xl bg-red-50 text-red-700 px-3 py-2 text-sm">{error}</div>}
 
         <div className="flex gap-2">
-          <button type="button" disabled={saving} onClick={onClose} className="flex-1 min-h-[44px] rounded-xl border border-surface-border text-slate-700 font-semibold">Cancel</button>
-          <button type="submit" disabled={saving} className="flex-1 min-h-[44px] rounded-xl bg-brand-500 text-white font-semibold disabled:opacity-60">
-            {saving ? 'Saving...' : 'Save plan'}
+          <button type="button" onClick={onClose} className="flex-1 min-h-[44px] rounded-xl border border-surface-border text-slate-700 font-semibold">Cancel</button>
+          <button type="submit" className="flex-1 min-h-[44px] rounded-xl bg-brand-500 text-white font-semibold">
+            Save plan
           </button>
         </div>
       </form>

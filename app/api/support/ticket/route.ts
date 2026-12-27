@@ -4,8 +4,9 @@ import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
+import { claimIdempotencyKey, settlesIdempotencyKey } from '@/lib/api/idempotency'
 
-export async function POST(req: NextRequest) {
+export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
   const log = apiLogger('SUPPORT_TICKET')
   try {
     if (!passesCsrf(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
@@ -78,6 +79,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Gym not found' }, { status: 404 })
     }
 
+    // A retry after a lost answer carries the same key: the first one already saved the row.
+    const duplicate = await claimIdempotencyKey(req, gym.id, 'support-ticket')
+    if (duplicate) return duplicate
+
     // Insert the ticket / feedback row. Feedback stores its rating and, when the
     // owner left no comment, a short stand-in message so the NOT NULL column holds.
     const { error: insertError } = await supabase
@@ -99,4 +104,4 @@ export async function POST(req: NextRequest) {
     log.error('Unhandled exception in POST /api/support/ticket', error)
     return NextResponse.json({ error: 'Failed to submit ticket' }, { status: 500 })
   }
-}
+})

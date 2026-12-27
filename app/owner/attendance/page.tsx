@@ -11,19 +11,22 @@ export default async function AttendancePage() {
   const today = todayIST()
   const supabase = await createClient()
 
-  // Fetch today's attendance count only
-  const { count } = await supabase
+  // Today's count, plus the newest row ids so the kiosk never counts its own check-in twice.
+  const { count, data, error } = await supabase
     .from('attendance')
-    .select('id', { count: 'exact', head: true })
+    .select('id', { count: 'exact' })
     .eq('gym_id', gym.id)
     .eq('date', today)
+    .order('created_at', { ascending: false })
+    .limit(50)
+  if (error) throw new Error(`Could not load today's attendance: ${error.message}`)
 
   return (
     <AttendanceClient
       gymId={gym.id}
       gymName={gym.name}
       today={today}
-      totalPresent={count ?? 0}
+      present={{ total: count ?? 0, ids: (data ?? []).map(r => r.id as string) }}
     />
   )
 }

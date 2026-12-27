@@ -198,6 +198,21 @@ module.exports = {
           900: '#171717',
           950: '#0a0a0a',
         },
+        /**
+         * The member app's header panel. Dark in both themes, so everything drawn on it
+         * (rings, chart bars, muted text) is literal; only the panel itself shifts a step in
+         * dark mode, where it has to stand clear of a near-black page.
+         */
+        hero: {
+          DEFAULT: themed('hero'),
+          raised: '#292B2E',
+          line: '#55595F',
+          track: '#34373B',
+          tick: '#5A5E65',
+          bar: '#757A82',
+          muted: '#B4B8BE',
+          silver: '#DFE3E8',
+        },
         // Achievement rarity tiers — driven by CSS custom properties declared
         // in app/design-tokens.css so the member gamification UI can theme them
         // without a Tailwind rebuild.

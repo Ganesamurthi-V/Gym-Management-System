@@ -1,13 +1,15 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'react-hot-toast'
 import { CalendarCheck, Flame, Medal, Settings2, ShieldCheck, Trophy, Zap } from 'lucide-react'
 import type { GamificationAward, GamificationSummary } from '@/types/member-app'
 import type { GamificationSettingsPatch } from '@/lib/gamification/settings'
 import type { GamificationSettings, LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
 import { useLeaderboard } from '@/lib/hooks/useLeaderboard'
+import { useOptimistic } from '@/lib/hooks/useOptimistic'
+import { removeById, upsertBy } from '@/lib/optimistic/core'
+import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import {
   markGamificationPrizeAwarded,
   undoGamificationAward,
@@ -20,15 +22,13 @@ import {
   summarizeXp,
   type PrizeBoard,
 } from '../utils/gamificationConfig'
+import { pickKeys, unwrapMessage } from '../utils/optimistic'
 import { AchievementConfigEditor, BadgeRulesEditor, XpMultipliersEditor } from './GamificationEditors'
 import { CurrentLeaders, LeaderboardPreview } from './GamificationBoards'
 import GamificationEvents from './GamificationEvents'
 import { Card, SectionHeader, StatCard, Toggle } from './ui'
 
 type EditorId = 'xp' | 'badges' | 'achievements'
-
-/** Never show an exception string: it can carry provider or database details. */
-const GENERIC_ERROR = 'We could not complete that action. Please try again.'
 
 export default function GamificationPanel({
   summary,
@@ -38,63 +38,47 @@ export default function GamificationPanel({
   /** Server-rendered "Last 7 days" rows, so the board paints before the first poll. */
   leaderboard: LeaderboardRow[]
 }) {
-  const router = useRouter()
-
   // ── Settings ───────────────────────────────────────────────────────────────
-  // Local copy so a save shows at once. The server stays the source of truth:
-  // every save ends in router.refresh(), and the fresh props replace this copy.
-  const [settings, setSettings] = useState<GamificationSettings>(summary.settings)
-  const [saving, setSaving] = useState(false)
-  const [editor, setEditor] = useState<EditorId | null>(null)
-
-  // The page also refreshes itself in the background (MemberAppClient polls).
-  // A payload that was fetched just before a save lands just after it, and would
-  // flip the toggle back for a moment; ignore incoming props while saving.
-  const savingRef = useRef(false)
+  // Each save is keyed by its card and touches only that card's fields (the server
+  // writes only the fields sent), so two saves in flight do not undo each other.
+  const { value: settings, mutate: mutateSettings, isPending: isSaving } =
+    useOptimistic(summary.settings, 'gamification-settings')
+  const [editor, setEditor] = useState<{ id: EditorId; draft?: GamificationSettingsPatch; error?: string } | null>(null)
+  const alive = useRef(true)
   useEffect(() => {
-    if (!savingRef.current) setSettings(summary.settings)
-  }, [summary.settings])
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
-  const persist = useCallback(
-    async (patch: GamificationSettingsPatch, successMessage: string): Promise<boolean> => {
-      savingRef.current = true
-      setSaving(true)
-      try {
-        const result = await updateGamificationSettings(patch)
-        if (!result.success || !result.settings) {
-          toast.error(result.message || GENERIC_ERROR)
-          return false
-        }
-        setSettings(result.settings)
-        toast.success(successMessage)
-        // The Router Cache keeps this page's payload for 180 s; without this a
-        // tab switch away and back would show the old values again.
-        router.refresh()
+  function saveSettings(
+    key: EditorId | 'leaderboardsEnabled',
+    patch: GamificationSettingsPatch,
+    successMessage: string,
+  ) {
+    void mutateSettings({
+      key,
+      apply: prev => ({ ...prev, ...patch } as GamificationSettings),
+      serverAction: true,
+      commit: async () => unwrapMessage(await updateGamificationSettings(patch)),
+      confirm: result => prev => (result.settings ? { ...prev, ...pickKeys(result.settings, patch) } : prev),
+      onSuccess: () => toast.success(successMessage),
+      onRollback: err => {
+        // Reopen the form with what was typed, unless the owner has moved on.
+        if (key === 'leaderboardsEnabled' || !alive.current || document.querySelector('[role="dialog"]')) return false
+        setEditor({ id: key, draft: patch, error: optimisticErrorMessage(err) })
         return true
-      } catch {
-        toast.error(GENERIC_ERROR)
-        return false
-      } finally {
-        savingRef.current = false
-        setSaving(false)
-      }
-    },
-    [router],
-  )
+      },
+    })
+  }
 
-  const toggleLeaderboards = useCallback(
-    async (next: boolean) => {
-      if (savingRef.current) return
-      // Optimistic: on 4G the switch must move under the thumb, not a second later.
-      setSettings(prev => ({ ...prev, leaderboardsEnabled: next }))
-      const saved = await persist(
-        { leaderboardsEnabled: next },
-        next ? 'Leaderboard is now visible in the member app' : 'Leaderboard is now hidden in the member app',
-      )
-      if (!saved) setSettings(prev => ({ ...prev, leaderboardsEnabled: !next }))
-    },
-    [persist],
-  )
+  const toggleLeaderboards = (next: boolean) =>
+    saveSettings(
+      'leaderboardsEnabled',
+      { leaderboardsEnabled: next },
+      next ? 'Leaderboard is now visible in the member app' : 'Leaderboard is now hidden in the member app',
+    )
 
   // ── Boards ─────────────────────────────────────────────────────────────────
   // The week and month boards feed both the table and "Current leaders", so
@@ -111,67 +95,33 @@ export default function GamificationPanel({
   const active = board === 'week' ? week : board === 'month' ? month : other
 
   // ── Prizes ─────────────────────────────────────────────────────────────────
-  const [awards, setAwards] = useState<GamificationAward[]>(summary.awards)
-  const [pendingKey, setPendingKey] = useState<string | null>(null)
-  const pendingRef = useRef(false)
-  useEffect(() => {
-    if (!pendingRef.current) setAwards(summary.awards)
-  }, [summary.awards])
+  const { value: awards, mutate: mutateAwards, isPending: isPrizePending } =
+    useOptimistic(summary.awards, 'gamification-awards')
 
-  const runAward = useCallback(
-    async (key: string, fn: () => Promise<void>) => {
-      // Guard against a double tap while the first request is in flight.
-      if (pendingRef.current) return
-      pendingRef.current = true
-      setPendingKey(key)
-      try {
-        await fn()
-      } catch {
-        toast.error(GENERIC_ERROR)
-      } finally {
-        pendingRef.current = false
-        setPendingKey(null)
-      }
-    },
-    [],
-  )
+  // Recording a prize also notifies the member and the server decides who leads, so it
+  // shows as saving and is not shown as awarded until the server says so.
+  function awardPrize(prizeBoard: PrizeBoard, memberId: string) {
+    void mutateAwards({
+      key: `prize:${prizeBoard}:${memberId}`,
+      apply: list => list,
+      serverAction: true,
+      commit: async () => unwrapMessage(await markGamificationPrizeAwarded({ board: prizeBoard, memberId })),
+      confirm: ({ award }) => list => (award ? upsertBy(list, award) : list),
+      onSuccess: result => toast.success(result.message),
+      // Most likely "the leader has changed": show the owner the current board.
+      onRollback: () => (prizeBoard === 'week' ? week.refresh() : month.refresh()),
+    })
+  }
 
-  const refreshWeek = week.refresh
-  const refreshMonth = month.refresh
-
-  const awardPrize = useCallback(
-    (prizeBoard: PrizeBoard, memberId: string) =>
-      runAward(`award:${prizeBoard}:${memberId}`, async () => {
-        const result = await markGamificationPrizeAwarded({ board: prizeBoard, memberId })
-        if (!result.success) {
-          toast.error(result.message || GENERIC_ERROR)
-          // Most likely "the leader has changed": show the owner the current board.
-          if (prizeBoard === 'week') refreshWeek()
-          else refreshMonth()
-          return
-        }
-        const award = result.award
-        if (award) setAwards(prev => [award, ...prev.filter(a => a.id !== award.id)])
-        toast.success(result.message)
-        router.refresh()
-      }),
-    [refreshMonth, refreshWeek, router, runAward],
-  )
-
-  const undoAward = useCallback(
-    (awardId: string) =>
-      runAward(`undo:${awardId}`, async () => {
-        const result = await undoGamificationAward(awardId)
-        if (!result.success) {
-          toast.error(result.message || GENERIC_ERROR)
-          return
-        }
-        setAwards(prev => prev.filter(a => a.id !== awardId))
-        toast.success(result.message)
-        router.refresh()
-      }),
-    [router, runAward],
-  )
+  function undoAward(award: GamificationAward) {
+    void mutateAwards({
+      key: `prize:${award.board}:${award.memberId}`,
+      apply: list => removeById(list, award.id),
+      serverAction: true,
+      commit: async () => unwrapMessage(await undoGamificationAward(award.id)),
+      onSuccess: result => toast.success(result.message),
+    })
+  }
 
   const configCards: Array<{ id: EditorId; title: string; summary: string; icon: React.ReactNode }> = [
     { id: 'xp', title: 'XP Multipliers', summary: summarizeXp(settings), icon: <Zap className="w-3.5 h-3.5" /> },
@@ -184,10 +134,17 @@ export default function GamificationPanel({
     },
   ]
 
-  const editorProps = {
-    settings,
-    saving,
+  const editorProps = editor && {
+    // A failed save reopens with the values that were being saved.
+    settings: { ...settings, ...editor.draft } as GamificationSettings,
+    error: editor.error,
     onClose: () => setEditor(null),
+  }
+
+  const saveCard = (successMessage: string) => (patch: GamificationSettingsPatch) => {
+    if (!editor) return
+    setEditor(null)
+    saveSettings(editor.id, patch, successMessage)
   }
 
   return (
@@ -230,10 +187,11 @@ export default function GamificationPanel({
         settings={settings}
         awards={awards}
         periods={summary.periods}
-        pendingKey={pendingKey}
+        isPending={isPrizePending}
+        prizesSaving={isSaving('achievements')}
         onAward={awardPrize}
         onUndo={undoAward}
-        onEditPrizes={() => setEditor('achievements')}
+        onEditPrizes={() => setEditor({ id: 'achievements' })}
       />
 
       <GamificationEvents />
@@ -254,7 +212,7 @@ export default function GamificationPanel({
             <Toggle
               checked={settings.leaderboardsEnabled}
               onChange={toggleLeaderboards}
-              disabled={saving}
+              disabled={isSaving('leaderboardsEnabled')}
               label="Show the leaderboard in the member app"
             />
           </div>
@@ -274,11 +232,13 @@ export default function GamificationPanel({
                 <p className="text-xs text-slate-500 leading-relaxed">{card.summary}</p>
                 <button
                   type="button"
-                  onClick={() => setEditor(card.id)}
+                  onClick={() => setEditor({ id: card.id })}
+                  disabled={isSaving(card.id)}
+                  aria-busy={isSaving(card.id)}
                   aria-label={`Configure ${card.title}`}
                   className="mt-auto self-start min-h-[36px] -ml-2 px-2 rounded-lg text-xs font-semibold text-brand-600 hover:bg-brand-50 hover:text-brand-700 transition-colors"
                 >
-                  Configure
+                  {isSaving(card.id) ? 'Saving...' : 'Configure'}
                 </button>
               </div>
             ))}
@@ -286,14 +246,14 @@ export default function GamificationPanel({
         </div>
       </Card>
 
-      {editor === 'xp' && (
-        <XpMultipliersEditor {...editorProps} onSave={patch => persist(patch, 'XP settings saved')} />
+      {editorProps && editor?.id === 'xp' && (
+        <XpMultipliersEditor {...editorProps} onSave={saveCard('XP settings saved')} />
       )}
-      {editor === 'badges' && (
-        <BadgeRulesEditor {...editorProps} onSave={patch => persist(patch, 'Badge rules saved')} />
+      {editorProps && editor?.id === 'badges' && (
+        <BadgeRulesEditor {...editorProps} onSave={saveCard('Badge rules saved')} />
       )}
-      {editor === 'achievements' && (
-        <AchievementConfigEditor {...editorProps} onSave={patch => persist(patch, 'Goal and prizes saved')} />
+      {editorProps && editor?.id === 'achievements' && (
+        <AchievementConfigEditor {...editorProps} onSave={saveCard('Goal and prizes saved')} />
       )}
     </div>
   )

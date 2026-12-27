@@ -1,15 +1,20 @@
 import type { Metadata, Viewport } from 'next'
 import { redirect } from 'next/navigation'
+import { Lock } from 'lucide-react'
+import { DialRing } from '@/components/member/DialRing'
 import { MemberShell } from '@/components/member/MemberShell'
 import { SessionLifecycle } from '@/components/member/SessionLifecycle'
 import { getMemberAccessState } from '@/lib/member/member-data'
 import { getAuthUser } from '@/lib/dal'
 import { roleFromClaims } from '@/lib/auth/roles'
 import { OWNER_HOME } from '@/lib/protected-routes'
+import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
+import { isRecordingExcludedGym } from '@/lib/analytics-exclusions'
+import { formatMemberId } from '@/types'
 
 /**
  * Member experience layout — also the authorization boundary for every
@@ -64,8 +69,8 @@ export const viewport: Viewport = {
   // Theme-aware browser chrome; colorScheme is set at runtime by the app's
   // ThemeProvider on <html>, so it must not be hard-locked to light here.
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#2563EB' },
-    { media: '(prefers-color-scheme: dark)', color: '#0a0a0a' },
+    { media: '(prefers-color-scheme: light)', color: '#17181A' },
+    { media: '(prefers-color-scheme: dark)', color: '#1A1B1E' },
   ],
 }
 
@@ -90,34 +95,46 @@ export default async function MemberLayout({
     redirect('/auth/login?role=member&error=not_member')
   }
 
+  // Blocked by the owner. The login page says so and clears the session.
+  if (access.state === 'suspended') redirect(MEMBER_SUSPENDED_LOGIN)
+
   // Plan gate: Free gyms have no member app and trial gyms cover their first 50 members. Fresh
   // read, fails closed. This only renders the notice; the data itself is withheld by the gated
   // getMemberWithGym(), since pages render in parallel with this layout and client-side
   // navigation skips it.
   if (access.state === 'blocked') {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-surface px-4">
-        <div className="max-w-sm text-center">
-          <h1 className="text-lg font-semibold text-slate-900">
-            Member app is not available on your gym&apos;s plan
-          </h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Please ask your gym owner to upgrade the plan to use the member app.
-          </p>
-        </div>
+      <main data-member-app className="flex min-h-dvh flex-col items-center justify-center bg-hero px-8 py-8 text-center">
+        <DialRing value={0} size={148} label="Not available">
+          <Lock aria-hidden="true" className="h-12 w-12" strokeWidth={1.75} />
+        </DialRing>
+        <h1 className="mt-7 max-w-sm text-balance text-[26px] font-semibold leading-[33px] tracking-[-0.015em] text-white">
+          The member app is not on your gym&apos;s plan
+        </h1>
+        <p className="mt-2.5 max-w-sm text-[17px] leading-[25px] text-hero-muted">
+          Please ask your gym owner to upgrade the plan.
+        </p>
       </main>
     )
   }
 
   const { user } = await getAuthUser()
+  const { member, gym } = access.data
+  const testAccount = isRecordingExcludedGym(member.gym_id)
 
   return (
     <>
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
-      <MemberShell>{children}</MemberShell>
-      <ClarityScript app="member" />
-      <PostHogProvider app="member" userId={user?.id} />
+      <MemberShell memberId={user?.id}>{children}</MemberShell>
+      {!testAccount && <ClarityScript app="member" />}
+      <PostHogProvider
+        app="member"
+        userId={user?.id}
+        gymName={gym.name}
+        label={`${gym.name} (Member ${formatMemberId(member.member_number)})`}
+        testAccount={testAccount}
+      />
     </>
   )
 }

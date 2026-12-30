@@ -21,7 +21,7 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
   if (hidden || variant === null || state === 'on') return null
 
   return (
-    <div className="tile flex items-start gap-3 p-[18px]">
+    <div className="flex items-start gap-3">
       <Bell aria-hidden="true" className="mt-0.5 h-[22px] w-[22px] shrink-0 text-slate-600" />
       <div className="min-w-0 flex-1">
         <p className="text-base leading-[22px] text-slate-900">
@@ -36,7 +36,7 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
               onClick={enable}
               disabled={busy}
               aria-busy={busy}
-              className="inline-flex min-h-[44px] items-center rounded-full bg-emphasis px-[22px] text-base font-bold text-emphasis-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis disabled:opacity-60"
+              className="pill-btn min-h-[44px] w-auto px-[22px] text-base"
             >
               {busy ? 'Please wait' : 'Enable'}
             </button>
@@ -44,7 +44,7 @@ export function PushReminderBanner({ publicKey }: { publicKey: string }) {
           <button
             type="button"
             onClick={() => { markDismissed(); setHidden(true) }}
-            className="inline-flex min-h-[44px] items-center rounded-full px-4 text-base font-semibold text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
+            className="inline-flex min-h-[44px] items-center rounded-[14px] px-4 text-base font-semibold text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
           >
             Not now
           </button>

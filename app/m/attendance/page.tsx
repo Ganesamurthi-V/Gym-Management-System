@@ -1,6 +1,9 @@
-import { getAttendancePageData } from '@/lib/member/member-data'
+import Link from 'next/link'
+import { ChevronRight, Gift } from 'lucide-react'
+import { getAttendancePageData, getMemberChallenges } from '@/lib/member/member-data'
+import { nextChallenge } from '@/lib/gamification/eventCopy'
+import { todayIST } from '@/lib/utils'
 import { startPageTimer } from '@/lib/perf'
-import { CountUp } from '@/components/ui/motion'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
 import AttendanceCalendar from './AttendanceCalendar'
 
@@ -10,43 +13,37 @@ import AttendanceCalendar from './AttendanceCalendar'
 export default async function AttendancePage() {
   const done = startPageTimer('attendance')
 
-  const data = await getAttendancePageData()
+  const [data, challenges] = await Promise.all([getAttendancePageData(), getMemberChallenges()])
   if (!data) {
     done()
     // Null also means a plan-blocked member: render nothing; the layout shows the notice.
     return null
   }
-  const { records, thisMonthCount, thisWeekCount, totalCount, checkedInDates } = data.attendance
+  const { records, thisWeekCount, checkedInDates } = data.attendance
+  const today = todayIST()
+  const challenge = nextChallenge(challenges, today, checkedInDates.has(today))
 
   done()
 
-  const stats = [
-    { label: 'This month', value: thisMonthCount },
-    { label: 'This week',  value: thisWeekCount },
-    { label: 'Total',      value: totalCount },
-  ]
-
-  const statTile = (
-    <section aria-label="Attendance totals" className="tile-float grid grid-cols-3 divide-x divide-surface-border p-[18px]">
-      {stats.map(({ label, value }) => (
-        <div key={label} className="min-w-0 pl-3.5 first:pl-1">
-          <p className="text-[15px] leading-5 text-slate-500">{label}</p>
-          <p className="text-[22px] font-semibold leading-[30px] tabular-nums text-slate-900"><CountUp value={value} /></p>
-        </div>
-      ))}
-    </section>
-  )
-
   return (
-    <div className="page-wide">
+    <>
       <MemberTopBar variant="sub" title="Attendance" backHref="/m/home" />
 
-      {/* Calendar first (client component with prev/next month navigation), then the totals, then day detail. */}
       <AttendanceCalendar
         checkedInDates={[...checkedInDates]}
-        records={records.map(r => ({ id: r.id, date: r.date, session: r.session, check_out_time: r.check_out_time, created_at: r.created_at }))}
-        statsSlot={statTile}
+        records={records.map(r => ({ id: r.id, date: r.date, check_out_time: r.check_out_time, created_at: r.created_at }))}
+        thisWeekCount={thisWeekCount}
+        challenge={challenge && (
+          <Link href="/m/rewards" className="tint flex items-center gap-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis">
+            <Gift aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-900" />
+            <span className="min-w-0 flex-1 break-words">
+              <span className="block text-base font-bold leading-[22px] text-slate-900">{challenge.line}</span>
+              <span className="block text-[15px] leading-5 text-slate-500">{challenge.detail}</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-slate-900" />
+          </Link>
+        )}
       />
-    </div>
+    </>
   )
 }

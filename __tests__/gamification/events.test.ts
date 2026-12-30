@@ -183,8 +183,14 @@ describe('checkinDays', () => {
 
 describe('longestStreakInWindow', () => {
   it('finds the longest run', () => {
-    const rows = ['2026-10-01', '2026-10-02', '2026-10-04', '2026-10-05', '2026-10-06'].map(d => row(d))
+    const rows = ['2026-10-01', '2026-10-02', '2026-10-06', '2026-10-07', '2026-10-08'].map(d => row(d))
     expect(longestStreakInWindow(rows, WIN)).toBe(3)
+  })
+
+  it('is not broken by a weekend off', () => {
+    // Fri 2, then Mon 5 October.
+    const rows = ['2026-10-01', '2026-10-02', '2026-10-05', '2026-10-06'].map(d => row(d))
+    expect(longestStreakInWindow(rows, WIN)).toBe(4)
   })
 
   it('ignores duplicate rows on one day', () => {
@@ -258,7 +264,7 @@ describe('eventProgress', () => {
   }
 
   it('dispatches on goal type', () => {
-    const rows = [row('2026-10-01'), row('2026-10-02'), row('2026-10-04')]
+    const rows = [row('2026-10-01'), row('2026-10-02'), row('2026-10-06')]
     expect(eventProgress(base, rows, NOW)).toBe(3)
     expect(eventProgress({ ...base, goalType: 'streak_days' }, rows, NOW)).toBe(2)
     expect(

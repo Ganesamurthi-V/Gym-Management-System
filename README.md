@@ -33,7 +33,7 @@ with Postgres Row Level Security (RLS, a database feature that limits each user 
 ## Features
 
 - **Owner console**: members, payments and dues, attendance kiosk, reports, bulk Excel/CSV import
-- **Member app (PWA)**: digital gym card with QR, attendance, membership details, workouts, rewards
+- **Member app (PWA)**: digital gym card, attendance, membership details, workouts, rewards
 - **Online member payments (optional)**: members pay renewals and dues to the gym's own Razorpay account ("Connect with Razorpay")
 - **WhatsApp automation**: welcome messages, renewal reminders and payment-due alerts
 - **Super-admin panel and mobile app**: subscriptions, support inbox, push notifications

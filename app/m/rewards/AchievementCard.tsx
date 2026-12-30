@@ -1,17 +1,15 @@
 'use client'
 
-import { Lock } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { barFill, spring } from '@/lib/motion'
-import { cn } from '@/lib/utils'
 import type { Achievement } from '@/lib/member/achievements/types'
 import { formatDate } from '@/lib/member/member-utils'
 import { AchievementBadge } from './AchievementBadge'
 
 /**
- * One badge: its medal (charcoal when earned, soft grey with a lock when not),
- * name, description, progress (locked and measurable), rarity and the date the
- * unlock was recorded.
+ * One badge: its medal (charcoal when earned, soft grey when not), name,
+ * description, progress (locked and measurable) and the date the unlock was
+ * recorded. The medal's shape shows the rarity.
  */
 
 export default function AchievementCard({
@@ -34,24 +32,19 @@ export default function AchievementCard({
       initial={unlocked && !reduce ? { scale: 0.85, opacity: 0 } : false}
       animate={{ scale: 1, opacity: 1 }}
       transition={spring}
-      className={cn('tile relative flex h-full flex-col items-center px-2.5 pb-3.5 pt-4 text-center', isNew && 'ring-2 ring-emphasis')}
+      className="relative flex h-full flex-col items-center text-center"
       role="article"
       aria-label={`${name}. ${isNew ? 'Newly earned' : unlocked ? 'Earned' : 'Locked'}. ${rarity} rarity.`}
     >
       {/* New-unlock marker */}
       {isNew && (
-        <span className="absolute right-2.5 top-2.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[13px] font-bold text-emerald-700">
+        <span className="absolute right-0 top-0 rounded-lg bg-emerald-50 px-2 py-0.5 text-[13px] font-bold text-emerald-700">
           New
         </span>
       )}
 
-      <span aria-hidden="true" className="relative shrink-0">
-        <AchievementBadge id={id} rarity={rarity} locked={!unlocked} className="h-[88px] w-[88px]" />
-        {!unlocked && (
-          <span className="absolute bottom-0.5 right-0 flex h-[26px] w-[26px] items-center justify-center rounded-full border border-surface-border bg-surface-card text-slate-600">
-            <Lock className="h-[13px] w-[13px]" strokeWidth={2.4} />
-          </span>
-        )}
+      <span aria-hidden="true" className="shrink-0">
+        <AchievementBadge id={id} rarity={rarity} locked={!unlocked} className="h-[76px] w-[76px]" />
       </span>
 
       <p className="mt-2 max-w-full break-words text-base font-bold leading-[21px] text-slate-900">{name}</p>
@@ -66,11 +59,8 @@ export default function AchievementCard({
 
       {/* Progress bar (locked + measurable) */}
       {showProgress && (
-        <div className="mt-2 w-full">
-          <p className="mb-1.5 text-[13px] font-semibold tabular-nums text-slate-900">
-            {progress} of {requirement}
-          </p>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="mt-1.5 flex w-full flex-col items-center">
+          <div className="h-1.5 w-4/5 overflow-hidden rounded-full bg-slate-100">
             <motion.div
               className="h-full origin-left rounded-full bg-emphasis"
               initial={{ scaleX: reduce ? progressPct / 100 : 0 }}
@@ -80,10 +70,11 @@ export default function AchievementCard({
               transition={reduce ? { duration: 0 } : barFill}
             />
           </div>
+          <p className="mt-0.5 text-sm leading-[19px] tabular-nums text-slate-500">
+            {progress} of {requirement}
+          </p>
         </div>
       )}
-
-      <span className="mt-auto pt-2 text-[13px] font-medium capitalize text-slate-500">{rarity}</span>
     </motion.div>
   )
 }

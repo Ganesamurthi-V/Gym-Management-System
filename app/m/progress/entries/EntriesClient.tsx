@@ -46,14 +46,14 @@ export function EntriesClient({ logs, profile }: { logs: BodyLog[]; profile: Bod
   return (
     <>
       <MemberTopBar variant="sub" title="Entries" backHref="/m/progress?tab=body" backLabel="Back to Body" />
-      <MemberHero overlap>
+      <MemberHero>
         <HeroTitle className="mt-0.5 text-[30px] leading-9">{logs.length} {logs.length === 1 ? 'entry' : 'entries'}</HeroTitle>
         <HeroText className="mt-0.5">Your first was on {shortDate(logs[logs.length - 1].loggedOn)}</HeroText>
       </MemberHero>
-      <MemberBody overlap>
-        <div className="tile-float px-[18px] py-1">
-          {error && <p role="alert" className="animate-soft-fade pt-3 text-[15px] font-semibold text-red-600">{error}</p>}
-          <ul className="divide-y divide-surface-border">
+      <MemberBody className="pt-2">
+        <div>
+          {error && <p role="alert" className="animate-soft-fade text-[15px] font-semibold text-red-600">{error}</p>}
+          <ul className="divide-y divide-surface-border border-b border-surface-border">
             {logs.map((l, i) => {
               const extra = measurementText(l)
               // `logs` is newest first, so the weighed entry before this one comes later in the list.
@@ -77,7 +77,7 @@ export function EntriesClient({ logs, profile }: { logs: BodyLog[]; profile: Bod
                   <button
                     type="button" onClick={() => remove(l)} disabled={deletingId === l.id}
                     aria-label={`Delete entry for ${longDate(l.loggedOn)}`}
-                    className="-mr-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500 hover:text-red-600 disabled:opacity-60"
+                    className="-mr-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] text-slate-500 hover:text-red-600 disabled:opacity-60"
                   >
                     <Trash2 className="h-5 w-5" aria-hidden="true" />
                   </button>

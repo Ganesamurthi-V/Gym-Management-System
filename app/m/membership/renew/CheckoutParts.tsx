@@ -2,23 +2,22 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ShieldCheck } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
 
 /** One line of the order summary. `strong` is the total row. */
 export function SummaryRow({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex min-h-[50px] items-center justify-between gap-2 py-2 text-base xs:gap-4">
+    <div className="flex min-h-[50px] items-center justify-between gap-2 py-2 text-base xs:gap-3">
       <dt className={strong ? 'font-bold text-slate-900' : 'shrink-0 text-slate-500'}>{label}</dt>
-      <dd className={cn('min-w-0 break-words [overflow-wrap:anywhere] text-right text-slate-900', strong ? 'text-xl font-bold' : 'font-semibold')}>{value}</dd>
+      <dd className={cn('min-w-0 break-words [overflow-wrap:anywhere] text-right font-bold text-slate-900', strong && 'text-xl')}>{value}</dd>
     </div>
   )
 }
 
-/** The order summary card of the checkout: the line items. */
-export function OrderSummary({ title = 'Order summary', className = 'tile', children }: { title?: string; className?: string; children: React.ReactNode }) {
+/** The order summary of the checkout: the line items, split by thin lines. */
+export function OrderSummary({ title = 'Order summary', children }: { title?: string; children: React.ReactNode }) {
   return (
-    <section aria-labelledby="summary-title" className={cn(className, 'px-[18px] py-1')}>
+    <section aria-labelledby="summary-title">
       <h2 id="summary-title" className="sr-only">{title}</h2>
       <dl className="divide-y divide-surface-border">
         {children}
@@ -37,9 +36,9 @@ export function OrderSummary({ title = 'Order summary', className = 'tile', chil
  * the whole window, and it takes its side padding from .page-container so it lines up with the
  * cards. On a short screen (a phone held sideways) the total sits beside the button. Its real height
  * (it grows with a payment message, large text or the home-indicator area) is
- * published as --checkout-bar-h for <CheckoutBarSpacer />.
+ * published as --checkout-bar-h for <CheckoutBarSpacer />. Without `total` it is just the button.
  */
-export function CheckoutBar({ total, children }: { total: number; children: React.ReactNode }) {
+export function CheckoutBar({ total, children }: { total?: number; children: React.ReactNode }) {
   // Portals need `document`: render nothing on the server and on the first client pass.
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
@@ -63,16 +62,22 @@ export function CheckoutBar({ total, children }: { total: number; children: Reac
   return createPortal(
     <div
       ref={barRef}
-      className="member-motion fixed inset-x-0 bottom-0 z-[var(--z-sticky)] mx-auto w-full max-w-[42rem] rounded-t-[28px] border-t border-surface-border bg-surface-card shadow-[0_-8px_24px_-12px_rgba(23,24,26,0.18)] sm:border-x"
+      className="member-motion fixed inset-x-0 bottom-0 z-[var(--z-sticky)] mx-auto w-full max-w-[42rem] border-t border-surface-border bg-surface-card sm:border-x"
     >
-      <div className="page-container pb-[calc(var(--pwa-safe-bottom,0px)+1rem)] pt-4 [@media(max-height:500px)]:grid [@media(max-height:500px)]:grid-cols-[auto_minmax(0,1fr)] [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-x-4 [@media(max-height:500px)]:pb-[calc(var(--pwa-safe-bottom,0px)+0.5rem)] [@media(max-height:500px)]:pt-2.5">
-        <div className="mb-3 flex items-baseline justify-between gap-3 [@media(max-height:500px)]:mb-0 [@media(max-height:500px)]:flex-col [@media(max-height:500px)]:gap-0">
-          <span className="text-base text-slate-500">Total</span>
-          <span className="text-[26px] font-semibold tracking-[-0.02em] text-slate-900">{formatCurrency(total)}</span>
-        </div>
+      <div
+        className={cn(
+          'page-container pb-[calc(var(--pwa-safe-bottom,0px)+1.125rem)] pt-3.5 [@media(max-height:500px)]:grid [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-x-4 [@media(max-height:500px)]:pb-[calc(var(--pwa-safe-bottom,0px)+0.5rem)] [@media(max-height:500px)]:pt-2.5',
+          total !== undefined && '[@media(max-height:500px)]:grid-cols-[auto_minmax(0,1fr)]',
+        )}
+      >
+        {total !== undefined && (
+          <div className="mb-2.5 flex items-center justify-between gap-3 [@media(max-height:500px)]:mb-0 [@media(max-height:500px)]:flex-col [@media(max-height:500px)]:gap-0">
+            <span className="text-base text-slate-500">Total</span>
+            <span className="text-[26px] font-bold leading-[30px] text-slate-900">{formatCurrency(total)}</span>
+          </div>
+        )}
         {children}
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-sm text-slate-500 [@media(max-height:500px)]:col-span-2 [@media(max-height:500px)]:mt-1.5">
-          <ShieldCheck aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-600" />
+        <p className="mt-2 text-center text-sm text-slate-500 [@media(max-height:500px)]:col-span-full [@media(max-height:500px)]:mt-1.5">
           Secure payment with Razorpay
         </p>
       </div>

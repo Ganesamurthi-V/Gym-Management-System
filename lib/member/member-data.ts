@@ -45,8 +45,10 @@ import { timed } from '@/lib/perf'
 import { planAllowsMemberApp, computeSubscriptionState } from '@/lib/subscription-utils'
 import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import type { Member, Gym, Membership, Attendance, WorkoutProgram } from '@/types/member-db'
-import { countDaysInWindow, weekWindow } from '@/lib/gamification/periods'
-import { attendedDays } from '@/lib/gamification/streak'
+import { daysThisWeek } from '@/lib/member/week'
+import { todayIST } from '@/lib/utils'
+import type { MemberEvent } from '@/lib/gamification/events'
+import { mapMemberEvents } from '@/lib/gamification/mapEvents'
 import { mapMemberGamification } from '@/lib/gamification/mapMemberGamification'
 import { leaderboardRpcArgs, mapLeaderboard } from '@/lib/gamification/mapLeaderboard'
 import type { LeaderboardBoard, LeaderboardRow, MemberGamification } from '@/lib/gamification/types'
@@ -292,9 +294,7 @@ export const getMemberMemberships = cache(async (): Promise<Membership[]> => {
 
 export interface AttendanceSummary {
   records: Attendance[]
-  thisMonthCount: number
   thisWeekCount: number
-  totalCount: number
   /** Dates with at least one check-in as YYYY-MM-DD strings */
   checkedInDates: Set<string>
 }
@@ -315,7 +315,8 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
       .select(ATTENDANCE_COLUMNS)
       .gte('date', sixMonthsAgo.toISOString().slice(0, 10))
       .order('date', { ascending: false })
-      .limit(300),
+      // Two sessions a day for six months.
+      .limit(400),
   )
 
   if (error) {
@@ -324,28 +325,13 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
 
   const records = (error ? [] : data ?? []) as Attendance[]
 
-  const now = new Date()
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-
-  // Same rule as the weekly goal on Home (days in the last seven, IST), so the two pages never disagree.
-  const thisWeekCount = countDaysInWindow(
-    attendedDays(records.map((r) => ({ date: r.date, createdAt: r.created_at }))),
-    weekWindow(now),
-  )
-  let thisMonthCount = 0
-  const checkedInDates = new Set<string>()
-
-  for (const r of records) {
-    checkedInDates.add(r.date)
-    const d = new Date(r.date)
-    if (d >= startOfMonth) thisMonthCount++
-  }
+  const checkedInDates = new Set<string>(records.map((r) => r.date))
+  // Sunday to Saturday, the same week Home draws, so the two pages never disagree.
+  const thisWeekCount = daysThisWeek(checkedInDates, todayIST())
 
   return {
     records,
-    thisMonthCount,
     thisWeekCount,
-    totalCount: records.length,
     checkedInDates,
   }
 })
@@ -428,6 +414,17 @@ export const getMemberGamification = cache(async (): Promise<MemberGamification>
     console.error('[getMemberGamification] failed', { code: error.code, message: error.message })
   }
   return mapMemberGamification(error ? null : data)
+})
+
+/** The owner's challenges with the member's progress. Optional on every page that shows them, so an error is just none. */
+export const getMemberChallenges = cache(async (): Promise<MemberEvent[]> => {
+  const supabase = await getServerClient()
+  const { data, error } = await timed('member events (rpc)', () => supabase.rpc('get_member_events'))
+  if (error) {
+    console.error('[getMemberChallenges] failed', { code: error.code, message: error.message })
+    return []
+  }
+  return mapMemberEvents(data)
 })
 
 /**

@@ -3,34 +3,47 @@
 import { useState } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import { fmtNum, shortDate } from '@/lib/progress/chart'
-import { weightSeries, type LogValues } from '@/lib/progress/overview'
+import { metricSeries, type LogValues } from '@/lib/progress/overview'
 import { bmi } from '@/lib/progress/report'
 import { Sheet } from '@/components/ui/motion'
-import { PROGRESS_LIMITS, type BodyLog } from '@/types/progress'
+import { PROGRESS_LIMITS, type BodyLog, type BodyProfile } from '@/types/progress'
 import { DateRow, errText, toNumber } from './fields'
 
-/** Where the step buttons start when there is no earlier weight. */
+/** The things this sheet can log, one at a time. */
+export const LOGGABLE = {
+  weight: 'weight', waist: 'waist', hips: 'hips', chest: 'chest', arm: 'upper arm', thigh: 'thigh',
+} as const
+export type Loggable = keyof typeof LOGGABLE
+
+/** Where the step buttons start when there is no earlier value. */
 const STEP_FROM = 60
 
 const stepButton =
-  'flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-900 transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis'
+  'flex h-[60px] w-[60px] shrink-0 touch-manipulation select-none items-center justify-center rounded-full bg-slate-100 text-slate-900 transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis'
 
 interface FormProps {
+  measure: Loggable
   logs: BodyLog[]
-  heightCm: number
+  profile: BodyProfile
   today: string
   saving: boolean
   onSave: (date: string, values: LogValues) => Promise<void>
+  onCancel: () => void
 }
 
-function LogWeightForm({ logs, heightCm, today, saving, onSave }: FormProps) {
-  const series = weightSeries(logs)
+function LogWeightForm({ measure, logs, profile, today, saving, onSave, onCancel }: FormProps) {
+  const series = metricSeries(logs, profile, measure)
   const last = series[series.length - 1]
   const [value, setValue] = useState(last ? fmtNum(last.value) : '')
   const [date, setDate] = useState(today)
   const [error, setError] = useState<string | null>(null)
 
-  const { weightMin: min, weightMax: max } = PROGRESS_LIMITS
+  const isWeight = measure === 'weight'
+  const unit = isWeight ? 'kg' : 'cm'
+  // A tape is read to the half centimetre, a scale to 100 g.
+  const by = isWeight ? 0.1 : 0.5
+  const min = isWeight ? PROGRESS_LIMITS.weightMin : PROGRESS_LIMITS.lengthMin
+  const max = isWeight ? PROGRESS_LIMITS.weightMax : PROGRESS_LIMITS.lengthMax
   const n = toNumber(value)
   const valid = n >= min && n <= max
 
@@ -40,26 +53,29 @@ function LogWeightForm({ logs, heightCm, today, saving, onSave }: FormProps) {
     notes.push(
       diff === 0
         ? `Same as last time, ${shortDate(last.date)}`
-        : `${fmtNum(Math.abs(diff))} kg ${diff < 0 ? 'less' : 'more'} than on ${shortDate(last.date)}`,
+        : `${fmtNum(Math.abs(diff))} ${unit} ${diff < 0 ? 'less' : 'more'} than on ${shortDate(last.date)}`,
     )
   }
-  if (valid) notes.push(`BMI ${fmtNum(bmi(n, heightCm))}`)
+  if (valid && isWeight) notes.push(`BMI ${fmtNum(bmi(n, profile.heightCm))}`)
 
   function step(by: number) {
-    const from = Number.isFinite(n) ? n : STEP_FROM
-    setValue(fmtNum(Math.min(max, Math.max(min, from + by))))
+    // From the latest value, not this render's, so quick taps are all counted.
+    setValue((v) => {
+      const from = toNumber(v)
+      return fmtNum(Math.min(max, Math.max(min, (Number.isFinite(from) ? from : STEP_FROM) + by)))
+    })
     setError(null)
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!valid) {
-      setError(`Enter a weight from ${min} to ${max} kg.`)
+      setError(`Enter a number from ${min} to ${max} ${unit}.`)
       return
     }
     setError(null)
     try {
-      await onSave(date || today, { weight_kg: n })
+      await onSave(date || today, isWeight ? { weight_kg: n } : { [`${measure}_cm`]: n })
     } catch (err) {
       setError(errText(err, 'Could not save. Try again.'))
     }
@@ -68,20 +84,20 @@ function LogWeightForm({ logs, heightCm, today, saving, onSave }: FormProps) {
   return (
     <form onSubmit={submit} className="pt-4" noValidate>
       <div className="flex items-center justify-between gap-2">
-        <button type="button" onClick={() => step(-0.1)} aria-label="0.1 kg less" className={stepButton}>
+        <button type="button" onClick={() => step(-by)} aria-label={`${by} ${unit} less`} className={stepButton}>
           <Minus aria-hidden="true" className="h-6 w-6" />
         </button>
         <label className="flex min-w-0 items-baseline justify-center gap-1.5">
           <input
-            type="text" inputMode="decimal" autoComplete="off" aria-label="Weight in kg" placeholder="0"
+            type="text" inputMode="decimal" autoComplete="off" aria-label={`${LOGGABLE[measure][0].toUpperCase()}${LOGGABLE[measure].slice(1)} in ${unit}`} placeholder="0"
             value={value} onChange={(e) => { setValue(e.target.value); setError(null) }}
             // As wide as the number, so it stays centred between the buttons.
             style={{ width: `${Math.max(3, value.length) * 0.52 + 0.1}em` }}
-            className="min-w-0 rounded-2xl bg-transparent text-right text-[44px] font-semibold leading-[66px] tracking-[-0.03em] text-slate-900 placeholder:text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emphasis xs:text-[60px]"
+            className="min-w-0 rounded-2xl bg-transparent text-right text-[44px] font-bold leading-[66px] tracking-[-0.03em] text-slate-900 placeholder:text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emphasis xs:text-[60px]"
           />
-          <span aria-hidden="true" className="text-xl font-medium text-slate-500">kg</span>
+          <span aria-hidden="true" className="text-xl font-medium text-slate-500">{unit}</span>
         </label>
-        <button type="button" onClick={() => step(0.1)} aria-label="0.1 kg more" className={stepButton}>
+        <button type="button" onClick={() => step(by)} aria-label={`${by} ${unit} more`} className={stepButton}>
           <Plus aria-hidden="true" className="h-6 w-6" />
         </button>
       </div>
@@ -91,18 +107,24 @@ function LogWeightForm({ logs, heightCm, today, saving, onSave }: FormProps) {
         <DateRow date={date} today={today} onChange={setDate} />
       </div>
       {error && <p role="alert" className="animate-soft-fade mt-3 text-[15px] font-semibold text-red-600">{error}</p>}
-      <button type="submit" disabled={saving} className="pill-btn mt-6">{saving ? 'Saving…' : 'Save'}</button>
+      <button type="submit" disabled={saving} className="pill-btn mt-4">{saving ? 'Saving…' : 'Save'}</button>
+      <button
+        type="button" onClick={onCancel}
+        className="mt-1 min-h-[48px] w-full text-base font-bold text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis"
+      >
+        Cancel
+      </button>
     </form>
   )
 }
 
-/** `formKey` changes on every opening, so the form starts again from the latest weight. */
-export function LogWeightSheet({ open, onOpenChange, formKey, ...form }: FormProps & {
+/** `formKey` changes on every opening, so the form starts again from the latest value. */
+export function LogWeightSheet({ open, onOpenChange, formKey, ...form }: Omit<FormProps, 'onCancel'> & {
   open: boolean; onOpenChange: (open: boolean) => void; formKey: number
 }) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Log weight">
-      <LogWeightForm key={formKey} {...form} />
+    <Sheet open={open} onOpenChange={onOpenChange} title={`Log ${LOGGABLE[form.measure]}`}>
+      <LogWeightForm key={formKey} {...form} onCancel={() => onOpenChange(false)} />
     </Sheet>
   )
 }

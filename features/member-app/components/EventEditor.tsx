@@ -16,7 +16,7 @@ import Modal, { Field, PrimaryButton, SecondaryButton, fieldDescribedBy, inputCl
 
 const GOALS: Array<{ id: EventGoalType; title: string; help: string }> = [
   { id: 'checkin_days', title: 'Check in on X days', help: 'Counts each day a member comes to the gym.' },
-  { id: 'streak_days', title: 'Keep an X-day streak', help: 'Members must come on X days in a row.' },
+  { id: 'streak_days', title: 'Keep an X-day streak', help: 'Members must come on X days in a row. A Saturday or Sunday off does not break it.' },
   { id: 'long_sessions', title: 'Long workouts', help: 'Members stay at least a set time, on X days.' },
 ]
 

@@ -126,7 +126,7 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
           aria-busy={busy}
           aria-label={on ? 'Notifications are on. Tap to turn off.' : 'Turn on notifications'}
           className={cn(
-            'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-5 text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60',
+            'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[14px] px-5 text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60',
             on ? 'bg-hero-raised text-hero-silver' : 'bg-white text-ink-950',
           )}
         >
@@ -172,7 +172,7 @@ export function PushHeaderButton({ publicKey }: { publicKey: string }) {
                         type="button"
                         disabled={busy}
                         onClick={async () => { await disable(); setSheet(null) }}
-                        className="min-h-[52px] rounded-full bg-red-600 text-base font-bold text-white disabled:opacity-60"
+                        className="min-h-[50px] rounded-[14px] bg-red-600 text-base font-bold text-white disabled:opacity-60"
                       >
                         Turn off
                       </button>

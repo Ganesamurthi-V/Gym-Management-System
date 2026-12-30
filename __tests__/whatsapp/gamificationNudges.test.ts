@@ -102,7 +102,14 @@ describe('gym_streak_at_risk', () => {
   })
 
   it('does not nudge a streak that has already ended', () => {
-    expect(select([member('a', [7, 8, 9])], streakOnly)).toEqual([])
+    expect(select([member('a', [6, 7, 8])], streakOnly)).toEqual([])
+  })
+
+  it('sends nothing on Saturday or Sunday, and asks again on Monday', () => {
+    const friday = [member('a', [7, 8, 9])]
+    expect(select(friday, { ...streakOnly, now: '2026-10-10T03:30:00.000Z' })).toEqual([])
+    expect(select(friday, { ...streakOnly, now: '2026-10-11T03:30:00.000Z' })).toEqual([])
+    expect(select(friday, { ...streakOnly, now: '2026-10-12T03:30:00.000Z' })[0].context.streakDays).toBe(3)
   })
 
   it('counts two check-ins on one day as one day', () => {

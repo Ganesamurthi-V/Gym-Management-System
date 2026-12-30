@@ -14,6 +14,8 @@ export type LeaderboardVisibilityResult =
   | { success: true; visible: boolean }
   | { success: false; error: string }
 
+export type MemberDetailsResult = { success: true } | { success: false; error: string }
+
 /** A real person flips this a few times at most; anything faster is a script. */
 const VISIBILITY_CHANGES_PER_MINUTE = 10
 
@@ -60,4 +62,49 @@ export async function setLeaderboardVisibility(visible: unknown): Promise<Leader
   if (typeof data !== 'boolean') return { success: false, error: 'Could not save. Please try again.' }
 
   return { success: true, visible: data }
+}
+
+const phone = z.string().transform((v) => v.replace(/\D/g, ''))
+const detailsSchema = z.object({
+  phone: phone.pipe(z.string().length(10, 'Phone number needs 10 digits.')),
+  email: z.union([z.literal(''), z.string().trim().max(254).email('Check the email address.')]),
+  area: z.string().trim().max(100, 'Area is too long.'),
+  emergencyName: z.string().trim().max(100, 'Name is too long.'),
+  emergencyPhone: phone.pipe(z.string().regex(/^(\d{10})?$/, 'Emergency phone needs 10 digits.')),
+})
+
+export type MemberDetails = z.input<typeof detailsSchema>
+
+/**
+ * The member's own contact details. Like the switch above, `update_my_details()` finds the member from
+ * `auth.uid()`; the email here is only the contact address, never the login.
+ */
+export async function updateMyDetails(details: unknown): Promise<MemberDetailsResult> {
+  const parsed = detailsSchema.safeParse(details)
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Check your details.' }
+
+  const { user } = await getAuthUser()
+  if (!user) return { success: false, error: 'Please sign in again.' }
+  if ((await getMemberAccessState()).state !== 'ok') {
+    return { success: false, error: "The member app is not available on your gym's plan." }
+  }
+
+  try {
+    const { allowed } = await checkRateLimit(user.id, 'MEMBER_EDIT_DETAILS', VISIBILITY_CHANGES_PER_MINUTE)
+    if (!allowed) return { success: false, error: 'Too many changes. Please wait a minute.' }
+  } catch {
+    // Fail open, as above.
+  }
+
+  const d = parsed.data
+  const supabase = await getServerClient()
+  const { data, error } = await supabase.rpc('update_my_details', {
+    p_phone: d.phone, p_email: d.email, p_area: d.area, p_emergency_name: d.emergencyName, p_emergency_phone: d.emergencyPhone,
+  })
+  if (error) {
+    console.error('[updateMyDetails] failed', { code: error.code, message: error.message })
+    return { success: false, error: 'Could not save. Please try again.' }
+  }
+  if (data !== true) return { success: false, error: 'Could not save. Please try again.' }
+  return { success: true }
 }

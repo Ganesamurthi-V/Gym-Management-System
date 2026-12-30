@@ -1,14 +1,15 @@
 'use client'
 
-import { LogOut } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import toast from 'react-hot-toast'
+import { Sheet } from '@/components/ui/motion/Sheet'
 import { signOutViaApi } from '@/lib/auth/client-auth'
 
 export function LogoutButton() {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [asking, setAsking] = useState(false)
 
   async function logout() {
     setLoading(true)
@@ -38,9 +39,35 @@ export function LogoutButton() {
   }
 
   return (
-    <button type="button" className="pill-btn-outline" onClick={logout} disabled={loading} aria-busy={loading}>
-      <LogOut aria-hidden="true" className="h-5 w-5" />
-      {loading ? 'Signing out…' : 'Sign out'}
-    </button>
+    <>
+      <button
+        type="button"
+        className="pill-btn-outline border-red-600 text-red-600 focus-visible:outline-red-600"
+        onClick={() => setAsking(true)}
+      >
+        Sign out
+      </button>
+      <Sheet
+        open={asking}
+        onOpenChange={setAsking}
+        title="Sign out?"
+        description="You will need to sign in again to see your workouts and membership."
+      >
+        <div className="pt-2">
+          <button type="button" className="pill-btn" onClick={() => setAsking(false)} disabled={loading}>
+            Stay signed in
+          </button>
+          <button
+            type="button"
+            className="mt-1 min-h-[48px] w-full text-base font-bold text-red-600 disabled:opacity-60"
+            onClick={logout}
+            disabled={loading}
+            aria-busy={loading}
+          >
+            {loading ? 'Signing out…' : 'Sign out'}
+          </button>
+        </div>
+      </Sheet>
+    </>
   )
 }

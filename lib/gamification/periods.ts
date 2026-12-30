@@ -80,6 +80,21 @@ export function dayOfWeek(date: DateString): number {
   return new Date(`${date}T00:00:00Z`).getUTCDay()
 }
 
+export function isWeekend(date: DateString): boolean {
+  const dow = dayOfWeek(date)
+  return dow === 0 || dow === 6
+}
+
+/**
+ * The last day on which the next check-in still continues a streak that reached `day`: the next day, or
+ * Monday when only a Saturday and Sunday lie between. Mirrors `streak_next_due()` in SQL.
+ */
+export function streakNextDue(day: DateString): DateString {
+  let due = addDays(day, 1)
+  while (isWeekend(due)) due = addDays(due, 1)
+  return due
+}
+
 /**
  * The rolling window of `days` days ending at gym-today, inclusive on both
  * ends: 7 -> [gymToday - 6, gymToday]. Rolling means there is no Monday or

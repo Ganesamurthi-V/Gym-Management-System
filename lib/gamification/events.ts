@@ -7,7 +7,7 @@
  *
  * PROGRESS (all dates are Asia/Kolkata dates)
  *  - checkin_days   distinct attended days in [start, min(end, today)]
- *  - streak_days    longest run of consecutive attended days inside that window
+ *  - streak_days    longest streak inside that window (streak.ts rule 3: a Saturday or Sunday off does not break it)
  *  - long_sessions  distinct days with at least one session whose check-out is
  *                   set and (checkOut - createdAt) >= minSessionMinutes
  * "Attended day" is the SAME definition as streak.ts (`effectiveDay`: 5-hour
@@ -18,7 +18,7 @@
 
 import { z } from 'zod'
 import { EVENT_GOAL_TYPES, EVENT_LIMITS, EVENT_SESSION_FILTERS } from './constants'
-import { addDays, diffDays, isValidDateString, istToday } from './periods'
+import { diffDays, isValidDateString, istToday, streakNextDue } from './periods'
 import { effectiveDay } from './streak'
 import type { DateString } from './types'
 
@@ -259,7 +259,7 @@ export function checkinDays(
   return days.size
 }
 
-/** Longest run of consecutive attended days fully inside the window. */
+/** Longest streak fully inside the window; a weekend off does not break it, as in streak.ts. */
 export function longestStreakInWindow(rows: readonly EventAttendanceRow[], window: Window): number {
   const days = new Set<DateString>()
   for (const r of resolveRows(rows)) if (inWindow(r.day, window)) days.add(r.day)
@@ -268,7 +268,7 @@ export function longestStreakInWindow(rows: readonly EventAttendanceRow[], windo
   let run = 0
   let previous: DateString | null = null
   for (const day of [...days].sort()) {
-    run = previous !== null && addDays(previous, 1) === day ? run + 1 : 1
+    run = previous !== null && day <= streakNextDue(previous) ? run + 1 : 1
     if (run > longest) longest = run
     previous = day
   }

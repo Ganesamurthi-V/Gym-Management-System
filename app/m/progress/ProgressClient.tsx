@@ -1,22 +1,24 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { api } from '@/lib/api/client'
 import { useRefresh } from '@/lib/hooks/useRefresh'
 import { logBody, weightSeries, type LogValues } from '@/lib/progress/overview'
 import { measurementsDue, type MetricKey } from '@/lib/progress/report'
+import { rememberView } from '@/lib/member/backTrail'
 import { spring } from '@/lib/motion'
 import type { VisitSummary } from '@/lib/progress/visits'
 import { cn } from '@/lib/utils'
 import { NotificationBell } from '@/components/member/NotificationBell'
 import { MemberTopBar } from '@/components/member/MemberTopBar'
+import { heroTab, heroTabs } from '@/components/member/MemberHero'
 import type { BodyLog, BodyProfile } from '@/types/progress'
 import { Baseline } from './Baseline'
 import { BodyTab } from './BodyTab'
 import { EditGoalSheet } from './EditGoalSheet'
-import { LogWeightSheet } from './LogWeightSheet'
+import { LogWeightSheet, type Loggable } from './LogWeightSheet'
 import { MeasurementsSheet } from './MeasurementsSheet'
 import { OverviewTab } from './OverviewTab'
 import { PlanTab } from './PlanTab'
@@ -36,14 +38,17 @@ function withSaved(logs: BodyLog[], saved: Record<string, SavedBody>): BodyLog[]
   return [...fresh, ...logs.filter((l) => !saved[l.loggedOn])].sort((a, b) => b.loggedOn.localeCompare(a.loggedOn))
 }
 
-export function ProgressClient({ logs, profile, today, memberName, visits, latestNoticeAt }: {
-  logs: BodyLog[]; profile: BodyProfile | null; today: string; memberName: string; visits: VisitSummary; latestNoticeAt: string | null
+export function ProgressClient({ logs, profile, today, visits, latestNoticeAt }: {
+  logs: BodyLog[]; profile: BodyProfile | null; today: string; visits: VisitSummary; latestNoticeAt: string | null
 }) {
   // In the URL, so the phone's Back button from Entries returns to the tab it came from.
   const param = useSearchParams().get('tab')
   const tab: TabKey = param === 'body' || param === 'plan' ? param : 'overview'
+  const url = tab === 'overview' ? '/m/progress' : `/m/progress?tab=${tab}`
+  useEffect(() => rememberView('/m/progress', url), [url])
   const [metric, setMetric] = useState<MetricKey | null>(null)
   const [sheet, setSheet] = useState<'weight' | 'tape' | 'goal' | null>(null)
+  const [measure, setMeasure] = useState<Loggable>('weight')
   const [opened, setOpened] = useState(0)
   const [saving, setSaving] = useState(false)
   // router.refresh() takes a moment, and a second save on a day replaces the whole entry:
@@ -53,7 +58,7 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
   const [, refresh] = useRefresh()
 
   if (!profile || logs.length === 0) {
-    return <Baseline profile={profile} today={today} memberName={memberName} latestNoticeAt={latestNoticeAt} onSaved={refresh} />
+    return <Baseline profile={profile} today={today} latestNoticeAt={latestNoticeAt} onSaved={refresh} />
   }
 
   const knownLogs = withSaved(logs, saved)
@@ -86,6 +91,11 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
     setSheet(next)
   }
 
+  function openLog(next: Loggable) {
+    setMeasure(next)
+    open('weight')
+  }
+
   const closeSheet = (isOpen: boolean) => {
     if (!isOpen) setSheet(null)
   }
@@ -106,25 +116,23 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
 
   return (
     <div className="page-wide">
-      <MemberTopBar variant="root" title="Progress" memberName={memberName} actions={<NotificationBell latestAt={latestNoticeAt} />} />
+      <MemberTopBar variant="root" title="Progress" actions={<NotificationBell latestAt={latestNoticeAt} />} />
 
       {/* A phone held sideways: the tabs move up into the top bar's row, which saves their height. */}
       <div className="bg-hero [@media(min-width:768px)_and_(max-height:500px)]:pointer-events-none [@media(min-width:768px)_and_(max-height:500px)]:relative [@media(min-width:768px)_and_(max-height:500px)]:z-[calc(var(--z-sticky)+1)] [@media(min-width:768px)_and_(max-height:500px)]:-mt-[68px] [@media(min-width:768px)_and_(max-height:500px)]:bg-transparent [@media(min-width:768px)_and_(max-height:500px)]:py-2">
         <div className="page-container">
           <div
             role="tablist" aria-label="Progress sections" onKeyDown={onTabKey}
-            className="flex gap-1 rounded-full bg-hero-raised p-1 [@media(min-width:768px)_and_(max-height:500px)]:pointer-events-auto [@media(min-width:768px)_and_(max-height:500px)]:mx-auto [@media(min-width:768px)_and_(max-height:500px)]:w-[372px]"
+            className={cn(heroTabs, '[@media(min-width:768px)_and_(max-height:500px)]:pointer-events-auto [@media(min-width:768px)_and_(max-height:500px)]:mx-auto [@media(min-width:768px)_and_(max-height:500px)]:w-[372px]')}
           >
             {TABS.map(([key, label]) => (
               <button
                 key={key} type="button" role="tab" id={`progress-tab-${key}`} aria-controls="progress-panel"
                 aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} onClick={() => goTab(key)}
-                className={cn(
-                  'relative flex h-11 min-w-0 flex-1 items-center justify-center rounded-full text-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current',
-                  tab === key ? 'font-bold text-ink-950' : 'font-semibold text-hero-silver',
-                )}
+                // The sliding line below replaces the still one.
+                className={cn('relative', heroTab(tab === key), 'after:hidden')}
               >
-                {tab === key && <motion.span layoutId="progress-tab" transition={spring} className="absolute inset-0 rounded-full bg-hero-silver" />}
+                {tab === key && <motion.span layoutId="progress-tab" transition={spring} className="absolute inset-x-0 -bottom-px h-[3px] bg-white" />}
                 <span className="relative flex items-center gap-1.5">
                   {label}
                   {key === 'body' && monthlyDue && (
@@ -144,21 +152,21 @@ export function ProgressClient({ logs, profile, today, memberName, visits, lates
         {tab === 'overview' && (
           <OverviewTab
             logs={logs} profile={profile} today={today} visits={visits}
-            onLog={() => open('weight')} onSetTarget={() => setSheet('goal')} onMeasure={() => open('tape')}
+            onLog={() => openLog('weight')} onSetTarget={() => setSheet('goal')} onMeasure={() => open('tape')}
             onOpenBody={(key) => { setMetric(key); goTab('body') }}
           />
         )}
         {tab === 'body' && (
-          <BodyTab logs={logs} profile={profile} today={today} metric={metric} onMetric={setMetric} onMeasure={() => open('tape')} />
+          <BodyTab logs={logs} profile={profile} today={today} metric={metric} onMetric={setMetric} onMeasure={() => open('tape')} onLog={openLog} />
         )}
         {tab === 'plan' && (
-          <PlanTab logs={logs} profile={profile} today={today} onEdit={() => setSheet('goal')} onLog={() => open('weight')} />
+          <PlanTab logs={logs} profile={profile} today={today} onEdit={() => setSheet('goal')} onLog={() => openLog('weight')} />
         )}
       </div>
 
       <LogWeightSheet
-        open={sheet === 'weight'} onOpenChange={closeSheet} formKey={opened}
-        logs={knownLogs} heightCm={profile.heightCm} today={today} saving={saving} onSave={saveEntry}
+        open={sheet === 'weight'} onOpenChange={closeSheet} formKey={opened} measure={measure}
+        logs={knownLogs} profile={profile} today={today} saving={saving} onSave={saveEntry}
       />
       <MeasurementsSheet
         open={sheet === 'tape'} onOpenChange={closeSheet} formKey={opened}

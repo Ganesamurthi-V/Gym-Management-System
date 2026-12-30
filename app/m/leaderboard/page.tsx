@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { getMemberWithGym, getMemberGamification, getMemberLeaderboard } from '@/lib/member/member-data'
+import { getMemberNotifications } from '@/lib/member/notifications'
 import { parseLeaderboardBoard } from '@/lib/gamification/mapLeaderboard'
 import { startPageTimer } from '@/lib/perf'
 import LeaderboardClient from './LeaderboardClient'
@@ -32,17 +33,18 @@ export default async function LeaderboardPage({
     return null
   }
 
-  // Independent, so one round trip: the page costs the slower of the two.
-  const [summary, rows] = await Promise.all([
+  // Independent, so one round trip: the page costs the slowest of the three.
+  const [summary, rows, notifications] = await Promise.all([
     getMemberGamification(),
     getMemberLeaderboard(board),
+    getMemberNotifications(),
   ])
 
   done()
 
   return (
     <LeaderboardClient
-      memberName={data.member.name}
+      latestAt={notifications.items[0]?.at ?? null}
       initialBoard={board}
       initialRows={rows}
       leaderboardsEnabled={summary.leaderboardsEnabled}

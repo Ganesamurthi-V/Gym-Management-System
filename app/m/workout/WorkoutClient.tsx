@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check } from 'lucide-react'
 import type { WorkoutProgram } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
 import { MY_PROGRAM_COOKIE } from '@/lib/member/todays-workout'
@@ -24,9 +24,11 @@ interface Props {
   myProgramId?: string
   /** Program names with a session logged today (India day). */
   doneToday: string[]
+  /** Opened by Home's Start button (?start=1). */
+  startNow?: boolean
 }
 
-export default function WorkoutClient({ memberId, programs, lastWeights, openProgramId, myProgramId, doneToday }: Props) {
+export default function WorkoutClient({ memberId, programs, lastWeights, openProgramId, myProgramId, doneToday, startNow }: Props) {
   const router = useRouter()
   // Only meaningful with 2+ programs; a stale id (unassigned program) simply matches nothing.
   const [mineId, setMineId] = useState<string | undefined>(myProgramId)
@@ -45,7 +47,26 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
   const [draft, setDraft] = useState<SessionDraft | null>(null)
   const [resuming, setResuming] = useState(false)
   const loadDraft = () => setDraft(readDraft(memberId))
-  useEffect(() => setDraft(readDraft(memberId)), [memberId])
+  // Set by ?start=1: Exit then returns to Home, where the session was started from.
+  const [fromHome, setFromHome] = useState(false)
+  const [autoStart, setAutoStart] = useState(false)
+  useEffect(() => {
+    const kept = readDraft(memberId)
+    setDraft(kept)
+    if (!startNow) return
+    // Drop `start` so a refresh does not start again. Deferred: on a full load this runs before the router
+    // has hooked into history.
+    setTimeout(() => {
+      const url = new URL(window.location.href)
+      url.searchParams.delete('start')
+      window.history.replaceState(null, '', url)
+    })
+    setFromHome(true)
+    const shown = programs.find(p => p.id === openProgramId) ?? programs.find(p => p.id === myProgramId) ?? programs[0]
+    if (kept?.programName === shown.name) setResuming(true)
+    else setAutoStart(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit; a later refresh must not restart
+  }, [memberId])
 
   function discard() {
     clearDraft(memberId)
@@ -59,13 +80,21 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
   }
   function leaveSession() {
     setResuming(false)
+    setFromHome(false)
     loadDraft()
+  }
+  function exitSession() {
+    leaveSession()
+    if (fromHome) router.replace('/m/home')
   }
 
   const program = programs.find(p => p.id === pickedId) ?? programs[0]
 
   function chooseForMe(id: string) {
     setMineId(id)
+    // Choosing it also shows it.
+    setPickedId(id)
+    setSheetOpen(false)
     try {
       document.cookie = `${MY_PROGRAM_COOKIE}=${id}; path=/m; max-age=31536000; samesite=lax`
     } catch { /* cookies blocked: the choice just does not persist */ }
@@ -73,36 +102,20 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
     router.refresh()
   }
 
-  const switcher = (
-    <button
-      type="button"
-      onClick={() => setSheetOpen(true)}
-      aria-haspopup="dialog"
-      className="mt-3.5 flex h-11 max-w-full items-center gap-2 rounded-full border border-hero-line px-4 text-[15px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-    >
-      <span className="truncate">{program.name}</span>
-      <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" />
-    </button>
-  )
-
   const resumeCard = draft && (
-    <section className="mb-4 mt-1 rounded-[24px] bg-hero-raised p-4">
-      <h2 className="text-[17px] font-bold leading-[23px] text-white">Workout in progress</h2>
-      <p className="mt-0.5 break-words text-[15px] leading-[21px] text-hero-muted">
+    <section className="tint">
+      <h2 className="text-[19px] font-bold leading-[25px] text-slate-900">Workout in progress</h2>
+      <p className="mt-0.5 break-words text-[15px] leading-[21px] text-slate-500">
         {[draft.programName, draft.dayLabel && `${draft.dayLabel} plan`, shortDate(istDateOf(draft.startedAt))].filter(Boolean).join(', ')}. {draftProgress(draft).done} of {draftProgress(draft).total} sets done.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setResuming(true)}
-          className="min-h-[44px] rounded-full bg-white px-4 text-base xs:px-5 font-bold text-ink-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
+        <button type="button" onClick={() => setResuming(true)} className="pill-btn min-h-[48px] w-auto px-5 text-base">
           Continue workout
         </button>
         <button
           type="button"
           onClick={() => { if (window.confirm('Delete this unfinished workout?')) discard() }}
-          className="min-h-[44px] rounded-full px-3 text-base font-semibold text-hero-silver focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+          className="min-h-[48px] rounded-[14px] px-3 text-base font-semibold text-slate-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis"
         >
           Discard
         </button>
@@ -122,13 +135,13 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
             memberId={memberId}
             resume={draft}
             onFinish={leaveSession}
-            onBack={leaveSession}
+            onBack={exitSession}
           />
         </FocusOverlay>
       )}
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen} title="Your programs" description="Pick the plan to follow.">
-        <div className="space-y-3 pb-2">
+        <div className="space-y-3">
           {programs.map(prog => {
             const current = prog.id === program.id
             const isMine = mineId === prog.id
@@ -141,7 +154,7 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
             return (
               <div
                 key={prog.id}
-                className={cn('rounded-3xl border px-[18px] py-4', current ? 'border-emphasis ring-1 ring-emphasis' : 'border-surface-border')}
+                className={cn('rounded-2xl border px-4 py-3.5', current ? 'border-emphasis ring-1 ring-emphasis' : 'border-surface-border')}
               >
                 <button
                   type="button"
@@ -157,31 +170,27 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
                   {aim && <span className="block text-[15px] leading-[21px] text-slate-500">{aim}</span>}
                   {prog.summary && <span className="mt-2 block text-[15px] leading-[21px] text-slate-500">{prog.summary}</span>}
                 </button>
-                {canChoose && (
-                  <div className="mt-3">
-                    {isMine ? (
-                      <span className="inline-flex h-[30px] items-center rounded-full bg-slate-100 px-3 text-sm font-semibold text-slate-900">My program</span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => chooseForMe(prog.id)}
-                        className="min-h-[44px] rounded-full border border-emphasis px-[18px] text-[15px] font-bold text-slate-900"
-                      >
-                        Make this my program
-                      </button>
-                    )}
-                  </div>
-                )}
+                {canChoose && (isMine ? (
+                  <p className="mt-2 text-[15px] font-bold text-slate-900">My program</p>
+                ) : (
+                  <button type="button" onClick={() => chooseForMe(prog.id)} className="pill-btn-outline mt-3 min-h-[48px] w-auto px-5 text-[15px]">
+                    Make this my program
+                  </button>
+                ))}
               </div>
             )
           })}
         </div>
+        <button type="button" onClick={() => setSheetOpen(false)} className="pill-btn mx-auto mt-4 min-h-[44px] w-auto px-7 text-[15px]">
+          Close
+        </button>
       </Sheet>
 
-      {/* Keyed by program so the selected day and the "Do it by myself" state reset when switching */}
+      {/* Keyed by program so the selected day and the "Mark as done" state reset when switching */}
       <WorkoutDetail
         key={program.id} program={program} lastWeights={lastWeights} memberId={memberId} mayStart={mayStart} onLeave={loadDraft}
-        doneToday={doneToday.includes(program.name)} switcher={switcher} resumeCard={resumeCard}
+        onExit={exitSession} autoStart={autoStart} onAutoStarted={() => setAutoStart(false)}
+        doneToday={doneToday.includes(program.name)} onOpenPrograms={() => setSheetOpen(true)} resumeCard={resumeCard}
       />
     </>
   )

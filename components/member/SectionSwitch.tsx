@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { spring } from '@/lib/motion'
 import { canSlidePages, slideToPage, slidingPage } from '@/lib/member/pageSlide'
+import { heroTab, heroTabs } from '@/components/member/MemberHero'
 import { cn } from '@/lib/utils'
 
 // A horizontal swipe shorter than this, or more vertical than horizontal, is a scroll, not a page switch.
@@ -26,7 +27,7 @@ function ownsHorizontalTouch(target: EventTarget | null): boolean {
 }
 
 /**
- * Segmented link switch between sibling member screens; the active pill slides between segments.
+ * Underlined tabs between sibling member screens; the line slides between them.
  * Swiping left / right anywhere on the page moves to the next / previous segment: the page follows the finger,
  * then slides off while the other one comes in.
  */
@@ -117,8 +118,8 @@ export function SectionSwitch({
 
   return (
     // Drawn on the dark header panel, so it uses the literal `hero` colours.
-    // `data-steady`: no entrance fade, so only the pill moves between the sibling screens.
-    <div data-steady className={cn('flex gap-1 rounded-full bg-hero-raised p-1', className)}>
+    // `data-steady`: no entrance fade, so only the line moves between the sibling screens.
+    <div data-steady className={cn(heroTabs, className)}>
       {items.map(({ href, label }, index) => {
         const active = pathname === href || pathname.startsWith(`${href}/`)
         return (
@@ -129,15 +130,17 @@ export function SectionSwitch({
             onClick={(e) => onTap(e, index)}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex min-h-11 flex-1 items-center justify-center rounded-full px-3 text-[15px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white',
-              active ? 'font-bold text-ink-950' : 'font-semibold text-[#D6D9DD]',
+              'relative',
+              heroTab(active),
+              // The sliding line below replaces the still one.
+              'after:hidden',
             )}
           >
             {active && (
               <motion.span
                 layoutId="member-section-switch"
                 transition={spring}
-                className="absolute inset-0 rounded-full bg-hero-silver"
+                className="absolute inset-x-0 -bottom-px h-[3px] bg-white"
               />
             )}
             <span className="relative truncate">{label}</span>

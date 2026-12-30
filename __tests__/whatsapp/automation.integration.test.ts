@@ -804,6 +804,15 @@ describe('gamification nudges: the daily step', () => {
     expect(h.sendMock.mock.calls[0][1].streakDays).toBe(15)
   })
 
+  it('reports the real length when weekends were off', async () => {
+    addMember()
+    // Weekdays only, back over three weeks from yesterday.
+    const back = Array.from({ length: 24 }, (_, i) => -(i + 1)).filter(n => ![0, 6].includes(new Date(`${label(n)}T00:00:00Z`).getUTCDay()))
+    attend('mem-1', back)
+    await runDailyWhatsAppAutomation()
+    expect(h.sendMock.mock.calls[0][1].streakDays).toBe(back.length)
+  })
+
   it('queues nothing on a second run the same day', async () => {
     addMember()
     attend('mem-1', [-4, -3, -2, -1])

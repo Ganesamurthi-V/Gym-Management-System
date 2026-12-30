@@ -356,7 +356,7 @@ CREATE TABLE IF NOT EXISTS gamification_awards (
 -- attendance by gym_event_progress(), and only the completion is persisted.
 --
 --   checkin_days   distinct attended days in the window
---   streak_days    longest run of consecutive attended days inside the window
+--   streak_days    longest streak inside the window (a Saturday or Sunday off does not break it)
 --   long_sessions  distinct days with a checked-out session >= min_session_minutes
 -- session_filter (morning/evening) narrows checkin_days and long_sessions; a
 -- streak is always about days, so it cannot carry one.
@@ -3467,10 +3467,21 @@ BEGIN
 END;
 $$;
 
+-- The last day on which the next check-in still continues a streak that reached p_day: the next day, or Monday
+-- when only a Saturday and Sunday lie between. Mirrored by streakNextDue() in lib/gamification/periods.ts.
+CREATE OR REPLACE FUNCTION public.streak_next_due(p_day DATE)
+RETURNS DATE
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT p_day + CASE EXTRACT(ISODOW FROM p_day)::int WHEN 5 THEN 3 WHEN 6 THEN 2 ELSE 1 END;
+$$;
+
 -- Members of one gym whose streak is alive (>= 2 days) but who have not checked in today (IST). Used by the evening
 -- push nudge (/api/cron/push/evening). Mirrors get_gym_leaderboard() / get_member_gamification() and lib/gamification/streak.ts
--- streakFromDays: effective day with the 05:00 IST rollover, days after the IST today ignored, alive while
--- last day >= (IST date of now - 5 h) - 1, pending while last day < IST today. Only members with a push subscription.
+-- streakFromDays: effective day with the 05:00 IST rollover, days after the IST today ignored, a Saturday or Sunday off
+-- never breaks a streak and nobody is at risk on those days. Only members with a push subscription.
 -- Service-role only: it takes a gym id, so it must never be callable by clients.
 DROP FUNCTION IF EXISTS public.members_streak_at_risk(UUID);
 CREATE FUNCTION public.members_streak_at_risk(p_gym_id UUID)
@@ -3505,10 +3516,13 @@ AS $$
        AND EXISTS (SELECT 1 FROM public.member_push_subscriptions s WHERE s.member_id = a.member_id AND s.gym_id = p_gym_id)
   ),
   runs AS (
-    SELECT d.mid, d.day,
-           d.day - (ROW_NUMBER() OVER (PARTITION BY d.mid ORDER BY d.day))::int AS grp
-      FROM days d, t
-     WHERE d.day <= t.ist_today
+    SELECT s.mid, s.day, COUNT(*) FILTER (WHERE s.starts) OVER (PARTITION BY s.mid ORDER BY s.day) AS grp
+      FROM (
+        SELECT d.mid, d.day,
+               (d.day <= public.streak_next_due(LAG(d.day) OVER (PARTITION BY d.mid ORDER BY d.day))) IS NOT TRUE AS starts
+          FROM days d, t
+         WHERE d.day <= t.ist_today
+      ) s
   ),
   islands AS (
     SELECT r.mid, COUNT(*)::int AS len, MAX(r.day) AS last_day
@@ -3522,8 +3536,9 @@ AS $$
   )
   SELECT c.mid
     FROM cur c, t
-   WHERE c.last_day >= t.gym_today - 1
+   WHERE t.gym_today <= public.streak_next_due(c.last_day)
      AND c.last_day < t.ist_today
+     AND EXTRACT(ISODOW FROM t.ist_today) < 6
      AND c.len >= 2;
 $$;
 
@@ -3554,10 +3569,13 @@ $$;
 --     date differs from their attendance date were back/forward-dated by the
 --     owner and are taken as-is. The tolerance is a fixed constant and is
 --     deliberately not a setting and not surfaced to users anywhere.
---   * "gym today" is the IST date of now() - 5 hours. A streak is alive while
---     its last attended day is >= gym today - 1. Today is never counted before
---     the check-in exists: streak_pending says "alive, but not yet attended on
---     the real IST calendar today".
+--   * Every attended day adds to a streak, Saturday and Sunday included, but
+--     only a missed weekday (Monday to Friday) breaks it: see streak_next_due().
+--   * "gym today" is the IST date of now() - 5 hours. A streak is alive until
+--     gym today passes streak_next_due(last attended day). Today is never
+--     counted before the check-in exists: streak_pending says "alive, but not
+--     yet attended on the real IST calendar today", and is never true on a
+--     Saturday or Sunday.
 
 -- Old signatures trusted a caller-supplied id. They are dropped (not replaced)
 -- so no overload with the leak can survive on a database that had them.
@@ -3747,12 +3765,16 @@ BEGIN
      WHERE a.member_id = v_member_id
   ),
   runs AS (
-    -- Gaps and islands: consecutive days share (day - row_number). Days after
-    -- the real today (forward-dated by the owner) cannot be part of a streak.
-    SELECT d.day,
-           d.day - (ROW_NUMBER() OVER (ORDER BY d.day))::int AS grp
-      FROM days d
-     WHERE d.day <= v_ist_today
+    -- Gaps and islands: a run number that goes up at each day a weekday was
+    -- missed before. Days after the real today (forward-dated by the owner)
+    -- cannot be part of a streak.
+    SELECT s.day, COUNT(*) FILTER (WHERE s.starts) OVER (ORDER BY s.day) AS grp
+      FROM (
+        SELECT d.day,
+               (d.day <= public.streak_next_due(LAG(d.day) OVER (ORDER BY d.day))) IS NOT TRUE AS starts
+          FROM days d
+         WHERE d.day <= v_ist_today
+      ) s
   ),
   islands AS (
     SELECT COUNT(*)::int AS len, MAX(r.day) AS last_day
@@ -3770,9 +3792,9 @@ BEGIN
     (SELECT MAX(i.last_day) FROM islands i)
   INTO v_total_days, v_d7, v_d30, v_checkin_xp, v_longest, v_cur_len, v_last_day;
 
-  IF v_last_day IS NOT NULL AND v_last_day >= v_gym_today - 1 THEN
+  IF v_last_day IS NOT NULL AND v_gym_today <= public.streak_next_due(v_last_day) THEN
     v_streak  := v_cur_len;
-    v_pending := v_last_day < v_ist_today;
+    v_pending := v_last_day < v_ist_today AND EXTRACT(ISODOW FROM v_ist_today) < 6;
   END IF;
 
   SELECT COUNT(*)::int INTO v_memberships
@@ -3970,11 +3992,14 @@ BEGIN
      GROUP BY d.mid
   ),
   runs AS (
-    SELECT d.mid,
-           d.day,
-           d.day - (ROW_NUMBER() OVER (PARTITION BY d.mid ORDER BY d.day))::int AS grp
-      FROM days d
-     WHERE d.day <= v_ist_today
+    -- Same runs as get_member_gamification(), per member.
+    SELECT s.mid, s.day, COUNT(*) FILTER (WHERE s.starts) OVER (PARTITION BY s.mid ORDER BY s.day) AS grp
+      FROM (
+        SELECT d.mid, d.day,
+               (d.day <= public.streak_next_due(LAG(d.day) OVER (PARTITION BY d.mid ORDER BY d.day))) IS NOT TRUE AS starts
+          FROM days d
+         WHERE d.day <= v_ist_today
+      ) s
   ),
   islands AS (
     SELECT r.mid, COUNT(*)::int AS len, MAX(r.day) AS last_day
@@ -4013,8 +4038,9 @@ BEGIN
               + (CASE WHEN m.portal_activated_at IS NOT NULL THEN v_xp_portal ELSE 0 END)
               + COALESCE(ev.xp, 0)
            )::int AS xp_total,
-           (CASE WHEN c.last_day >= v_gym_today - 1 THEN c.len ELSE 0 END)::int AS cur_streak,
-           COALESCE(c.last_day >= v_gym_today - 1 AND c.last_day < v_ist_today, false) AS pending
+           (CASE WHEN v_gym_today <= public.streak_next_due(c.last_day) THEN c.len ELSE 0 END)::int AS cur_streak,
+           COALESCE(v_gym_today <= public.streak_next_due(c.last_day) AND c.last_day < v_ist_today
+                    AND EXTRACT(ISODOW FROM v_ist_today) < 6, false) AS pending
       FROM members m
       LEFT JOIN agg a ON a.mid = m.id
       LEFT JOIN cur c ON c.mid = m.id
@@ -4123,7 +4149,13 @@ AS $$
                 AND r.check_out_time - r.created_at >= p_min_minutes * INTERVAL '1 minute'))
   ),
   runs AS (
-    SELECT d.day - (ROW_NUMBER() OVER (ORDER BY d.day))::int AS grp FROM dys d
+    -- Same runs as get_member_gamification().
+    SELECT COUNT(*) FILTER (WHERE s.starts) OVER (ORDER BY s.day) AS grp
+      FROM (
+        SELECT d.day,
+               (d.day <= public.streak_next_due(LAG(d.day) OVER (ORDER BY d.day))) IS NOT TRUE AS starts
+          FROM dys d
+      ) s
   )
   SELECT (CASE
             WHEN p_goal_type = 'streak_days'
@@ -4404,6 +4436,51 @@ BEGIN
   RETURNING show_on_leaderboard INTO v_result;
 
   RETURN v_result;
+END;
+$$;
+
+-- A member's own contact details, from the member app.
+-- Date of birth and blood group are left out on purpose: the gym desk changes those.
+CREATE OR REPLACE FUNCTION public.update_my_details(
+  p_phone           TEXT,
+  p_email           TEXT,
+  p_area            TEXT,
+  p_emergency_name  TEXT,
+  p_emergency_phone TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN FALSE;
+  END IF;
+  -- Same gate as the rest of the member app: plan-blocked or suspended members change nothing.
+  IF NOT public.member_app_allowed() THEN
+    RAISE EXCEPTION 'member_app_not_allowed' USING ERRCODE = '42501';
+  END IF;
+  -- Callable with the public anon key and a member login, so the limits are checked here too.
+  IF p_phone IS NULL OR p_phone !~ '^[0-9]{10}$'
+     OR (NULLIF(p_emergency_phone, '') IS NOT NULL AND p_emergency_phone !~ '^[0-9]{10}$')
+     OR char_length(COALESCE(p_email, '')) > 254
+     OR char_length(COALESCE(p_area, '')) > 100
+     OR char_length(COALESCE(p_emergency_name, '')) > 100 THEN
+    RAISE EXCEPTION 'invalid_details' USING ERRCODE = '22023';
+  END IF;
+
+  UPDATE members
+     SET phone           = p_phone,
+         email           = NULLIF(btrim(p_email), ''),
+         area            = NULLIF(btrim(p_area), ''),
+         emergency_name  = NULLIF(btrim(p_emergency_name), ''),
+         emergency_phone = NULLIF(p_emergency_phone, '')
+   WHERE auth_user_id = v_uid;
+
+  RETURN FOUND;
 END;
 $$;
 
@@ -7747,6 +7824,8 @@ REVOKE ALL ON FUNCTION public.get_member_gamification()             FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.get_member_gamification()          TO authenticated;
 REVOKE ALL ON FUNCTION public.set_leaderboard_visibility(BOOLEAN)   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_leaderboard_visibility(BOOLEAN) TO authenticated;
+REVOKE ALL ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT, TEXT) TO authenticated;
 REVOKE ALL ON FUNCTION public.owner_switch_to_free()   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.owner_switch_to_free() TO authenticated;
 REVOKE ALL ON FUNCTION public.record_member_achievements(TEXT[])    FROM PUBLIC, anon;
@@ -7821,6 +7900,8 @@ REVOKE ALL ON FUNCTION public.register_push_subscription(TEXT, TEXT, TEXT, TEXT)
 GRANT EXECUTE ON FUNCTION public.register_push_subscription(TEXT, TEXT, TEXT, TEXT) TO authenticated;
 REVOKE ALL ON FUNCTION public.unregister_push_subscription(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.unregister_push_subscription(TEXT) TO authenticated;
+REVOKE ALL ON FUNCTION public.streak_next_due(DATE) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.streak_next_due(DATE) TO service_role;
 REVOKE ALL ON FUNCTION public.members_streak_at_risk(UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.members_streak_at_risk(UUID) TO service_role;
 

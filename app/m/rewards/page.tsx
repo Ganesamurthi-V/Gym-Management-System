@@ -117,7 +117,7 @@ export default async function RewardsPage() {
 
   return (
     <div className="page-wide">
-      <MemberTopBar variant="root" title="Rewards" memberName={member.name} actions={<NotificationBell latestAt={notifications.items[0]?.at ?? null} />} />
+      <MemberTopBar variant="root" title="Rewards" actions={<NotificationBell latestAt={notifications.items[0]?.at ?? null} />} />
       <RewardsClient
       weekRows={weekRows}
       xp={game.xp}

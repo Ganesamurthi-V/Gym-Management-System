@@ -8,8 +8,7 @@ import { cn } from '@/lib/utils'
 import { SectionSwitch } from '@/components/member/SectionSwitch'
 import { HeroText, HeroTitle, MemberBody, MemberHero, pageChip } from '@/components/member/MemberHero'
 import { DialRing } from '@/components/member/DialRing'
-import { LEADERBOARD_BOARD_LABELS } from '@/lib/gamification/constants'
-import { formatBoardValue, rankedRows } from '@/lib/gamification/leaderboardDisplay'
+import { motivationLine } from '@/lib/gamification/leaderboardDisplay'
 import type { LeaderboardRow } from '@/lib/gamification/types'
 import type { Achievement, AchievementRarity } from '@/lib/member/achievements/types'
 import { RARITY_ORDER } from '@/lib/member/achievements/types'
@@ -18,9 +17,6 @@ import { LevelBadge } from './LevelBadge'
 import MemberEvents from './MemberEvents'
 
 type TabId = 'all' | 'earned' | 'locked'
-
-/** How many leaders the card at the top shows; the member's own row is added below them. */
-const TOP_ROWS = 3
 
 interface Props {
   xp: number
@@ -73,14 +69,14 @@ export default function RewardsClient({
 
   const displayed = tab === 'earned' ? earned : tab === 'locked' ? locked : allAchievements
 
-  const ranked = rankedRows(weekRows)
-  const top = ranked.slice(0, TOP_ROWS)
+  // The member's own place. The RPC always returns the caller, with a value of 0 while unranked.
   const me = weekRows.find(r => r.isMe)
-  const boardRows = me && !top.includes(me) ? [...top, me] : top
+  // The rank is shown big beside the line, so the line does not repeat "You are #4."
+  const nudge = motivationLine('week', weekRows)?.replace(/^You are (tied at )?#\d+\. /, '')
 
   return (
     <>
-      <MemberHero overlap={leaderboardsEnabled}>
+      <MemberHero>
         {leaderboardsEnabled && (
           <SectionSwitch
             className="mb-4 [@media(max-height:500px)]:mb-2"
@@ -91,7 +87,7 @@ export default function RewardsClient({
           />
         )}
 
-        <div className="flex items-center gap-4 pb-0.5 pt-1 xs:gap-[22px]">
+        <div className="mt-1 flex items-center gap-4 xs:gap-5">
           <DialRing
             size={148}
             // The text beside the ring needs the room on a 320px phone.
@@ -102,85 +98,60 @@ export default function RewardsClient({
             <LevelBadge level={level} className="w-[65%]" />
           </DialRing>
           <div className="min-w-0">
-            <HeroTitle className="text-[30px] leading-9">Level {level}</HeroTitle>
-            <HeroText className="mt-1">{levelTitle}</HeroText>
-            <HeroText>{(xpForNextLevel - xpInLevel).toLocaleString('en-IN')} XP to level {level + 1}</HeroText>
-            <HeroText className="text-sm tabular-nums">
+            <HeroTitle className="text-4xl leading-[42px]">Level {level}</HeroTitle>
+            <HeroText className="text-[17px]">{levelTitle}</HeroText>
+            <p className="mt-1.5 text-lg font-bold leading-6 tabular-nums text-white">
+              {(xpForNextLevel - xpInLevel).toLocaleString('en-IN')} XP to level {level + 1}
+            </p>
+            <HeroText className="text-[15px] tabular-nums">
               <CountUp value={xp} /> XP in total
             </HeroText>
           </div>
         </div>
       </MemberHero>
 
-      <MemberBody overlap={leaderboardsEnabled}>
-        {/* Side by side from md; either card alone takes the whole row. */}
-        <div className="flex flex-col gap-3.5 empty:hidden md:grid md:grid-cols-2 md:items-start md:[&>:only-child]:col-span-2">
-        {/* ─── Top of the leaderboard ─────────────────────────────────────── */}
-        {leaderboardsEnabled && (
+      <MemberBody>
+        {/* ─── The member's own rank ──────────────────────────────────────── */}
+        {leaderboardsEnabled && me && (
           <Link
             href="/m/leaderboard"
             prefetch
-            className="tile-float block px-2 pb-2 pt-[18px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
+            className="flex min-h-[44px] items-center gap-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis"
           >
-            <div className="mx-3 mb-1 flex items-center justify-between gap-3">
-              <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">{LEADERBOARD_BOARD_LABELS.week}</h2>
-              <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-600" />
-            </div>
-            {boardRows.length === 0 ? (
-              <p className="flex min-h-[52px] items-center px-3 text-base text-slate-500">See the leaderboard</p>
-            ) : (
-              <div>
-                {boardRows.map((row, i) => (
-                  <span
-                    key={i}
-                    className={cn(
-                      'flex min-h-[52px] items-center gap-3.5 rounded-2xl px-3 text-[17px]',
-                      row.isMe ? 'bg-slate-100 font-bold text-slate-900' : 'font-medium text-slate-900',
-                    )}
-                  >
-                    <span className={cn('w-[18px] shrink-0 font-bold tabular-nums', !row.isMe && 'text-slate-500')}>
-                      {row.value > 0 ? row.rank : '–'}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{row.isMe ? 'You' : row.displayName || 'Member'}</span>
-                    <span className={cn('shrink-0 tabular-nums', !row.isMe && 'text-slate-500')}>{formatBoardValue('week', row.value)}</span>
-                  </span>
-                ))}
-              </div>
-            )}
+            <span className="shrink-0 text-4xl font-bold leading-10 tracking-[-0.02em] tabular-nums text-slate-900">
+              {me.value > 0 ? `#${me.rank}` : '–'}
+            </span>
+            <span className="min-w-0 flex-1">
+              {/* The board counts the last 7 days, not the calendar week. */}
+              <span className="block text-[17px] font-bold leading-[22px] text-slate-900">You, last 7 days</span>
+              <span className="block break-words text-[15px] leading-5 text-slate-500">{nudge}</span>
+            </span>
+            <ChevronRight aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-900" />
           </Link>
         )}
 
         <MemberEvents />
-        </div>
 
         {/* ─── Badges ──────────────────────────────────────────────────────── */}
-        <div className="mt-2">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">Badges</h2>
-            <span className="text-[15px] tabular-nums text-slate-500">{earnedCount} of {totalAchievements} earned</span>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {([
-              ['all', `All (${totalAchievements})`],
-              ['earned', `Earned (${earnedCount})`],
-              ['locked', `Locked (${locked.length})`],
-            ] as [TabId, string][]).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                aria-pressed={tab === id}
-                className={cn(pageChip(tab === id), 'max-[359px]:px-2.5')}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="mt-1 flex items-baseline justify-between gap-3">
+          <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">Badges</h2>
+          <span className="text-[15px] tabular-nums text-slate-500">{earnedCount} of {totalAchievements} earned</span>
+        </div>
+        <div className="flex gap-2">
+          {([
+            ['all', 'All'],
+            ['earned', 'Earned'],
+            ['locked', 'Locked'],
+          ] as [TabId, string][]).map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setTab(id)} aria-pressed={tab === id} className={pageChip(tab === id)}>
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* ─── Grid: earned first, then rarest first ───────────────────────── */}
         {displayed.length === 0 ? (
-          <div className="tile flex flex-col items-center px-5 py-12 text-center">
+          <div className="flex flex-col items-center px-5 py-10 text-center">
             <Target aria-hidden="true" className="mb-3 h-10 w-10 text-slate-600" />
             <p className="text-base font-bold text-slate-900">
               {tab === 'earned' ? 'No achievements earned yet' : 'All achievements unlocked!'}
@@ -188,7 +159,7 @@ export default function RewardsClient({
             <p className="mt-1 text-[15px] text-slate-500">Keep training to unlock rewards.</p>
           </div>
         ) : (
-          <Stagger key={tab} className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+          <Stagger key={tab} className="grid grid-cols-2 gap-x-3 gap-y-6 md:grid-cols-3 lg:grid-cols-4">
             {sortBadges(displayed).map(a => (
               <StaggerItem key={a.id} className="min-w-0">
                 <AchievementCard achievement={a} isNew={newIds.has(a.id)} />

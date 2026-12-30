@@ -118,7 +118,7 @@ function TokenErrorScreen({ message }: { message: string }) {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({ email: normalizedEmail, type: 'signup' }),
+        body: JSON.stringify({ email: normalizedEmail }),
       })
 
       if (res.ok) {
@@ -628,7 +628,7 @@ export default function SetupPasswordPage() {
 
     if (finalizeRes.status === 403) {
       const forbidden = await finalizeRes.json().catch(() => null)
-      if (forbidden?.error?.code === 'PHONE_REQUIRED' || forbidden?.error?.code === 'PHONE_NOT_VERIFIED') {
+      if (forbidden?.error?.code === 'PHONE_REQUIRED') {
         router.replace('/auth/add-phone')
         return
       }

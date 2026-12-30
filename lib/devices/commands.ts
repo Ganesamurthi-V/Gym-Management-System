@@ -6,8 +6,6 @@ import { buildCommandLine, type CommandDialect, type CommandKind } from '@/lib/d
 import { istDateOf } from '@/lib/devices/time'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
-export type { CommandKind, CommandDialect }
-
 const log = apiLogger('DEVICE_COMMANDS')
 
 /** A device with this many commands waiting is not draining its queue; stop piling more on. */

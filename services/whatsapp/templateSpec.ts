@@ -186,7 +186,3 @@ export const GAMIFICATION_TEMPLATE_COPY: Record<GamificationTemplateId, Gamifica
 export function isGamificationTemplate(templateId: string): templateId is GamificationTemplateId {
   return (GAMIFICATION_TEMPLATE_IDS as readonly string[]).includes(templateId)
 }
-
-export function getTemplateSpec(templateId: TemplateId): TemplateSpec | undefined {
-  return TEMPLATE_SPECS[templateId]
-}

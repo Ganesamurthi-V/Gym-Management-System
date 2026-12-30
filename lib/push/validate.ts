@@ -38,7 +38,6 @@ export const pushSubscriptionSchema = z.object({
   }),
   userAgent: z.string().trim().max(300).optional(),
 })
-export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>
 
 export const unsubscribeSchema = z.object({
   endpoint: z.string().min(1).max(PUSH_LIMITS.endpointMax),

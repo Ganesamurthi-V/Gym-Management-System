@@ -94,5 +94,3 @@ export function AuthWordmark({ className }: { className?: string }) {
     </a>
   )
 }
-
-export default AuthWordmark

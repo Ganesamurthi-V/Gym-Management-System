@@ -17,7 +17,6 @@ interface DueMember {
   phone: string
   member_number: number
   pending_amount: number
-  status: string
 }
 
 interface Props {

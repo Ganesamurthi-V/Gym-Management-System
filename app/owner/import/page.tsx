@@ -56,7 +56,7 @@ export interface ImportedRow {
   /** Original ID from the source file, preserved as legacy reference */
   legacy_member_id?: string;
   _rowId?: number;
-  _status?: "ok" | "duplicate" | "error";
+  _status?: "ok" | "error";
   _error?: string;
   _area_confidence?: number;
   _area_matched_by?: string;
@@ -396,7 +396,6 @@ function detectField(header: string): string | null {
   if (n.length >= 5) {
     const substringMatches: string[] = [];
     for (const [alias, field] of ALIAS_MAP.entries()) {
-      if (alias.length >= 5 && n === alias) { substringMatches.push(field); break; }
       // alias is fully contained in header (e.g. "phone" in "primaryphone")
       if (alias.length >= 5 && n.includes(alias) && !substringMatches.includes(field)) {
         substringMatches.push(field);
@@ -530,8 +529,6 @@ export default function ImportPage() {
 
   // Restore wizard step state from sessionStorage so clicking step icons never loses data
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
     const storedFileName = sessionStorage.getItem("import_file_name");
     if (storedFileName) setFileName(storedFileName);
 
@@ -697,7 +694,6 @@ export default function ImportPage() {
   }
 
   async function readFile(file: File, userMapping?: Record<string, string>) {
-    if (!file) return;
     const fileCheck = checkImportFile(file);
     if (!fileCheck.ok) { alert(fileCheck.message); return; }
 
@@ -1033,11 +1029,6 @@ export default function ImportPage() {
                   <span className={`flex items-center gap-2 text-sm font-semibold ${active ? "text-brand-700" : done ? "text-slate-500" : "text-slate-400"}`}>
                     <stage.Icon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
                     {stage.label}
-                    {active && (stage as any).note && (
-                      <span className="ml-2 text-xs font-normal text-brand-500 opacity-80">
-                        ({(stage as any).note})
-                      </span>
-                    )}
                   </span>
                   {active && <div className="ml-auto flex gap-1">{[0, 1, 2].map(i => <div key={i} className="w-1.5 h-1.5 bg-brand-400 rounded-full animate-bounce-dot" style={{ animationDelay: `${i * 0.2}s` }} />)}</div>}
                 </div>

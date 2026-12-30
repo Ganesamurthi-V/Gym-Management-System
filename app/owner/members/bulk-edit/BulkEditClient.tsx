@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, Check, AlertTriangle, Edit2, Search, Trash2, MapPin } from 'lucide-react'
+import { ArrowLeft, Check, AlertTriangle, Edit2, Search, Trash2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { formatMemberId } from '@/types'
 import { parseRupees, todayIST, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
@@ -43,7 +43,7 @@ export function EditMembersClient({ members }: Props) {
   }, [])
   const [error, setError] = useState(restored.error)
   const [activeAreaId, setActiveAreaId] = useState<string | null>(null)
-  const [areaSuggestions, setAreaSuggestions] = useState<Record<string, Array<{ id: string; name: string; district: string }>>>({})
+  const [areaSuggestions, setAreaSuggestions] = useState<Record<string, Array<{ id: string; name: string }>>>({})
   const [areaMeta, setAreaMeta] = useState<Record<string, AreaMeta>>({})
   const blurTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
@@ -61,9 +61,6 @@ export function EditMembersClient({ members }: Props) {
     return () => document.removeEventListener('wheel', onWheel)
   }, [])
 
-  // Area field is plain text — no normalization needed
-  useEffect(() => {}, [])
-
   // Suggest areas this gym already uses, so one spelling is reused across members.
   // Local on purpose: no extra request per keystroke on a 4G connection.
   const handleAreaSearch = useCallback((memberId: string, query: string) => {
@@ -73,13 +70,13 @@ export function EditMembersClient({ members }: Props) {
       return
     }
     const seen = new Set<string>()
-    const matches: Array<{ id: string; name: string; district: string }> = []
+    const matches: Array<{ id: string; name: string }> = []
     for (const m of members) {
       const name = m.area?.trim()
       const key = name?.toLowerCase()
       if (!name || !key || key === q || !key.includes(q) || seen.has(key)) continue
       seen.add(key)
-      matches.push({ id: key, name, district: '' })
+      matches.push({ id: key, name })
     }
     matches.sort((a, b) => Number(b.id.startsWith(q)) - Number(a.id.startsWith(q)) || a.name.localeCompare(b.name))
     setAreaSuggestions(prev => ({ ...prev, [memberId]: matches.slice(0, 6) }))
@@ -441,24 +438,6 @@ export function EditMembersClient({ members }: Props) {
         />
       </div>
 
-      {/* Areas needing review banner */}
-      {(() => {
-        const needsReview = members.filter(m => m.area && areaMeta[m.id] && areaMeta[m.id].confidence < 0.90)
-        if (needsReview.length === 0) return null
-        return (
-          <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
-            <MapPin className="w-4 h-4 text-amber-500 flex-shrink-0" />
-            <p className="text-sm font-semibold text-amber-800">
-              {needsReview.length} area{needsReview.length !== 1 ? 's' : ''} need review
-            </p>
-            <div className="flex items-center gap-2 ml-auto text-xs text-amber-700">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />Suggested</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400 inline-block" />Unresolved</span>
-            </div>
-          </div>
-        )
-      })()}
-
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -537,10 +516,7 @@ export function EditMembersClient({ members }: Props) {
                     <td className="px-4 py-2 relative">
                       <div className="flex items-center gap-1.5">
                         {e.area && areaMeta[m.id] && (
-                          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                            areaMeta[m.id].confidence >= 0.90 ? 'bg-emerald-500' :
-                            areaMeta[m.id].confidence >= 0.70 ? 'bg-amber-400' : 'bg-red-400'
-                          }`} title={`${(areaMeta[m.id].confidence * 100).toFixed(0)}% confidence (${areaMeta[m.id].matched_by})`} />
+                          <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${(areaMeta[m.id].confidence * 100).toFixed(0)}% confidence (${areaMeta[m.id].matched_by})`} />
                         )}
                         <input type="text" value={e.area}
                           onChange={ev => {
@@ -556,7 +532,7 @@ export function EditMembersClient({ members }: Props) {
                       </div>
                       {activeAreaId === m.id && (areaSuggestions[m.id] ?? []).length > 0 && (
                         <ul className="absolute z-30 left-4 right-4 bg-surface border border-slate-200 rounded-xl shadow-xl max-h-40 overflow-y-auto mt-0.5" data-scroll-box>
-                          {(areaSuggestions[m.id] ?? []).slice(0, 6).map(a => (
+                          {(areaSuggestions[m.id] ?? []).map(a => (
                             <li key={a.id} onMouseDown={() => {
                               updateField(m.id, 'area', a.name)
                               setAreaMeta(prev => ({ ...prev, [m.id]: { confidence: 1.0, matched_by: 'manual' } }))
@@ -565,7 +541,6 @@ export function EditMembersClient({ members }: Props) {
                               className="px-3 py-2 text-sm text-slate-700 hover:bg-brand-50 hover:text-brand-700 cursor-pointer"
                             >
                               {a.name}
-                              {a.district && <span className="text-xs text-slate-400 ml-1">{a.district}</span>}
                             </li>
                           ))}
                         </ul>

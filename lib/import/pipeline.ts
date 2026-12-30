@@ -29,7 +29,6 @@ export interface PipelineOptions {
 
 export interface PipelineResult {
   rows: ImportedRow[];
-  clusterInfo: null;
 }
 
 /**
@@ -89,7 +88,7 @@ export async function runImportPipeline(
   let conflictingNums = new Set<number>()
   // Best-effort: the preview asks again and the save checks for itself.
   const existing = hasGym ? await findExisting(parsed).catch(() => new Set<string>()) : new Set<string>()
-  const repeated = repeatedRows(parsed, r => r._status !== 'error' && r._status !== 'duplicate')
+  const repeated = repeatedRows(parsed, r => r._status !== 'error')
   const leftOut = new Set(parsed.filter((r, i) => repeated.has(i) || existing.has(personKey(r) ?? '')))
 
   if (hasGym) {
@@ -125,7 +124,7 @@ export async function runImportPipeline(
   const inOrder = [...parsed.filter(r => !leftOut.has(r)), ...leftOut]
   inOrder.forEach((r) => {
     // A row held back only for its start date still gets an ID, so fixing the date is enough.
-    if ((r._status === 'error' && !r._start_invalid) || r._status === 'duplicate') return
+    if (r._status === 'error' && !r._start_invalid) return
 
     const parsedNum = parseInt(r.member_number)
     const hasExplicitNum = !isNaN(parsedNum) && parsedNum > 0
@@ -157,5 +156,5 @@ export async function runImportPipeline(
     if (!isNaN(finalNum)) usedInFile.add(finalNum)
   })
 
-  return { rows: parsed, clusterInfo: null };
+  return { rows: parsed };
 }

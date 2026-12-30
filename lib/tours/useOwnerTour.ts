@@ -7,7 +7,6 @@ import { api } from '@/lib/api/client'
 import { at, atWithin, type TourAnchorKey } from './anchors'
 import {
   chaptersFor,
-  isStepInViewport,
   type TourMode,
   type TourStep,
   type TourStepSide,
@@ -18,8 +17,8 @@ import { requestTourNav, setTourActive } from './tour-state'
 /**
  * lib/tours/useOwnerTour.ts
  * ─────────────────────────
- * The tour engine. Owns the Driver.js instance, cross-page navigation, viewport
- * filtering, progress persistence and teardown.
+ * The tour engine. Owns the Driver.js instance, cross-page navigation, progress
+ * persistence and teardown.
  *
  * ONE INSTANCE, KEPT ALIVE ACROSS NAVIGATION
  * ------------------------------------------
@@ -58,7 +57,7 @@ type FlatStep = {
   chapterId: TourChapterId
   chapterLabel: string
   route: string
-  /** Index within this chapter AFTER viewport filtering. */
+  /** Index within this chapter. */
   stepIndexInChapter: number
   step: TourStep
   /** Resolved CSS selector, or undefined for a centred step. */
@@ -76,18 +75,11 @@ type FlatStep = {
   isNav: boolean
 }
 
-export type TourResumePoint = {
-  chapterId: TourChapterId
-  stepIndex: number
-}
-
 export type StartTourOptions = {
   /** Which run: the first-login tour, one page's guide, or everything (default). */
   mode?: TourMode
   /** The chapter to show when `mode` is 'page'. */
   pageId?: TourChapterId
-  /** Resume here instead of starting from the beginning. */
-  from?: TourResumePoint
   /** Delay before the first popover, so page transitions can settle. */
   delayMs?: number
 }
@@ -105,8 +97,7 @@ function buildFlatSteps(isDesktop: boolean, mode: TourMode, pageId?: TourChapter
   const navContainer: TourAnchorKey = isDesktop ? 'sidebar' : 'mobileNavPanel'
 
   for (const chapter of chaptersFor(mode, pageId)) {
-    const visible = chapter.steps.filter(step => isStepInViewport(step, isDesktop))
-    visible.forEach((step, indexInChapter) => {
+    chapter.steps.forEach((step, indexInChapter) => {
       const isNav = Boolean(step.navTarget)
       const selector = step.navTarget
         ? atWithin(navContainer, step.navTarget)
@@ -136,21 +127,6 @@ function buildFlatSteps(isDesktop: boolean, mode: TourMode, pageId?: TourChapter
     })
   }
   return flat
-}
-
-/**
- * Map a saved (chapter, step) pair back onto a flat index.
- *
- * Clamped rather than exact: the saved index is relative to the viewport the
- * owner was using, so resuming a desktop tour on a phone can land on a chapter
- * that now has fewer steps. Clamping keeps that in range instead of failing.
- */
-function resolveResumeIndex(flat: FlatStep[], from: TourResumePoint): number {
-  const first = flat.findIndex(entry => entry.chapterId === from.chapterId)
-  if (first === -1) return 0
-  const count = flat.filter(entry => entry.chapterId === from.chapterId).length
-  const offset = Math.min(Math.max(from.stepIndex, 0), count - 1)
-  return first + offset
 }
 
 function prefersReducedMotion(): boolean {
@@ -295,13 +271,13 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
    * have been judged missing. Doing it here means the drawer is on its way in
    * while `waitForElement` bridges the render.
    *
-   * Restoring is automatic: any step that does not ask for the menu closes it,
+   * Restoring is automatic: any step that does not point into the menu closes it,
    * so a chapter cannot leave the drawer covering the screen behind it.
    */
   const applyNavIntent = useCallback((target: number) => {
     const entry = flatRef.current[target]
     // A nav step spotlights an item inside the menu, so it always needs it open.
-    const wantOpen = Boolean(entry?.isNav || entry?.step.openNav)
+    const wantOpen = Boolean(entry?.isNav)
     if (wantOpen === navOpenRef.current) return
     navOpenRef.current = wantOpen
     requestTourNav(wantOpen ? 'open' : 'close')
@@ -514,9 +490,8 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
         seenRef.current = { seen: [], perPage: mode === 'intro' }
         pageRouteRef.current = mode === 'page' ? flat[0].route : null
 
-        const startIndex = opts?.from ? resolveResumeIndex(flat, opts.from) : 0
+        const startIndex = 0
         const entry = flat[startIndex]
-        if (!entry) return
 
         // Load the library only when a tour actually runs, so owners who never
         // see one never download it.
@@ -556,10 +531,6 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
     [buildConfig, teardownSilently],
   )
 
-  const stopTour = useCallback(() => finish('dismissed'), [finish])
-
-  const isTourRunning = useCallback(() => driverRef.current?.isActive() ?? false, [])
-
   /** Close a single-page guide when the owner has moved elsewhere (browser back, say). */
   const closePageGuideIfLeft = useCallback((pathname: string) => {
     if (pageRouteRef.current && pageRouteRef.current !== pathname) {
@@ -572,5 +543,5 @@ export function useOwnerTour(options?: { onEnd?: () => void }) {
   // debounced 'in_progress' write survives and the tour resumes next time.
   useEffect(() => teardownSilently, [teardownSilently])
 
-  return { startTour, stopTour, isTourRunning, closePageGuideIfLeft }
+  return { startTour, closePageGuideIfLeft }
 }

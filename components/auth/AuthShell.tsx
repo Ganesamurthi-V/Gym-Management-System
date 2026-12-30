@@ -241,5 +241,3 @@ export function AuthShell({ children, maxWidth = 400, footer, aside }: AuthShell
     </div>
   )
 }
-
-export default AuthShell

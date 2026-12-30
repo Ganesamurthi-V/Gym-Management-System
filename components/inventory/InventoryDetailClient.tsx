@@ -7,7 +7,7 @@ import { format } from 'date-fns'
 import { formatIST } from '@/lib/utils'
 import {
   Package, Pencil, Trash2, ShoppingCart, X,
-  CheckCircle2, ShieldAlert, Tag, ArrowLeft, Clock
+  CheckCircle2, Tag, ArrowLeft, Clock
 } from 'lucide-react'
 import Link from 'next/link'
 import { isDuplicateResponse, newSubmission, postOnce, postSettled, type IdempotencySlot } from '@/lib/api/idempotency-client'
@@ -362,14 +362,12 @@ export default function InventoryDetailClient({ product: serverProduct, gymId, s
   const activities = useMemo(() => [
     {
       id: `created-${product.id}`,
-      type: 'creation',
       date: new Date(product.created_at),
       title: `Added to inventory with ${product.initial_stock} units for ₹${product.selling_price}`,
       tag: undefined
     },
     ...sales.map(sale => ({
       id: sale.id,
-      type: 'sale',
       date: new Date(sale.sold_at),
       title: `Sold ${sale.quantity} unit${sale.quantity > 1 ? 's' : ''} via ${sale.payment_mode.toUpperCase()} for ₹${sale.total_price.toLocaleString('en-IN')}`,
       tag: 'Sale'

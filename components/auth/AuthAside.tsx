@@ -203,5 +203,3 @@ export function AuthAside({ heading, sub, features, note }: AuthAsideProps) {
     </div>
   )
 }
-
-export default AuthAside

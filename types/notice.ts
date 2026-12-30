@@ -31,9 +31,3 @@ export interface GymNotice {
   isActive: boolean
   createdAt: string
 }
-
-export type NoticeErrorCode =
-  | 'VALIDATION_ERROR'
-  | 'TOO_MANY'
-  | 'NOT_FOUND'
-  | 'SERVER_ERROR'

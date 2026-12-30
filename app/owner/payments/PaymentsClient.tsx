@@ -20,7 +20,6 @@ import { useMemberCapped } from '@/components/layout/MemberCap'
 interface Payment {
   id: string
   member_id: string
-  gym_id?: string
   plan: string
   start_date: string
   end_date: string
@@ -36,7 +35,6 @@ interface Payment {
 interface DuePayment {
   id: string
   member_id: string
-  gym_id?: string
   amount: number
   payment_mode: string
   created_at: string

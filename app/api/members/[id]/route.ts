@@ -14,47 +14,6 @@ import { assertGymWritable } from '@/lib/subscriptionGuard'
 import { syncMemberToDevices } from '@/lib/devices/commands'
 
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const startTime = Date.now()
-  try {
-    const { id } = await params
-    if (!UUID_RE.test(id)) return NextResponse.json({ success: false, error: { code: 'BAD_REQUEST', message: 'Invalid member id' } }, { status: 400 })
-    const supabase = await createClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) return NextResponse.json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Unauthorized' } }, { status: 401 })
-
-    const { allowed } = await checkRateLimit(user.id, '/api/members/[id]', ROUTE_LIMITS.DEFAULT)
-    if (!allowed) return NextResponse.json({ success: false, error: { code: 'RATE_LIMITED', message: 'Rate limit exceeded' } }, { status: 429 })
-
-    const gym = await getGymForUser(supabase, user.id)
-    if (!gym) return NextResponse.json({ success: false, error: { code: 'NOT_FOUND', message: 'Gym not found' } }, { status: 404 })
-
-    // Reads are refused too: a lapsed or banned owner must not keep reading member data.
-    const readOnly = assertGymWritable(gym)
-    if (readOnly) return readOnly
-
-    const { data, error } = await supabase
-      .from('members')
-      .select('id, name, phone, age, gender, member_number, legacy_member_id, created_at')
-      .eq('id', id)
-      .eq('gym_id', gym.id)
-      .single()
-
-    if (error) {
-      const mapped = mapSupabaseError(error)
-      return NextResponse.json({ success: false, error: { code: mapped.code, message: mapped.message } }, { status: mapped.status })
-    }
-
-    return NextResponse.json({ success: true, data, meta: { duration_ms: Date.now() - startTime } })
-  } catch (err: unknown) {
-    console.error('[members/[id]] unhandled', err)
-    return NextResponse.json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred' } }, { status: 500 })
-  }
-}
-
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }

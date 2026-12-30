@@ -10,7 +10,6 @@ interface MemberInfo {
   memberName: string
   phone: string
   gymName: string
-  gymId: string
   currentEmail: string | null
 }
 

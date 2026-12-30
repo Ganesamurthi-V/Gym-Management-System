@@ -24,7 +24,6 @@ export default function MemberAppClient({
   initialData,
 }: {
   gymId: string
-  gymName: string
   initialData: MemberAppData
 }) {
   const router = useRouter()
@@ -32,36 +31,14 @@ export default function MemberAppClient({
   const { value: portalRows, mutate, isPending } =
     useOptimistic<PortalRow[]>(initialData.portalRows, 'member-portal')
 
-  // Realtime: subscribe to member table changes for this gym
+  // Polls for member changes made elsewhere (activations, logins) and refetches.
   const handleRealtimeChange = useCallback(() => {
-    // Server re-fetch to get fresh data (busts the 60s cache via revalidate)
     router.refresh()
   }, [router])
 
   useRealtimeChannel({
     channelName: `owner_member_app_${gymId}`,
-    subscriptions: [
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'members',
-          filter: `gym_id=eq.${gymId}`,
-        },
-        callback: handleRealtimeChange,
-      },
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'members',
-          filter: `gym_id=eq.${gymId}`,
-        },
-        callback: handleRealtimeChange,
-      },
-    ],
+    subscriptions: [],
     onResync: handleRealtimeChange,
   })
 

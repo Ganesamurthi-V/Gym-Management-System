@@ -162,5 +162,3 @@ export function AsciiBackdrop({
     />
   )
 }
-
-export default AsciiBackdrop

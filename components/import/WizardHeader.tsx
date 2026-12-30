@@ -17,7 +17,6 @@ export default function WizardHeader({ currentStep, onStepClick }: WizardHeaderP
   const [maxStep, setMaxStep] = useState<number>(currentStep);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
     const fileHeaders = sessionStorage.getItem("import_file_headers");
     const fileName = sessionStorage.getItem("import_file_name");
     const rows = sessionStorage.getItem("import_rows");
@@ -78,9 +77,6 @@ export default function WizardHeader({ currentStep, onStepClick }: WizardHeaderP
       case 5:
         router.push("/owner/import/edit");
         break;
-      case 6:
-        router.push("/owner/import/edit?step=done");
-        break;
     }
   };
 
@@ -110,13 +106,7 @@ export default function WizardHeader({ currentStep, onStepClick }: WizardHeaderP
               key={s.id}
               type="button"
               disabled={disabled}
-              onClick={(e) => {
-                if (disabled) {
-                  e.preventDefault();
-                  return;
-                }
-                handleStepClick(s.id);
-              }}
+              onClick={() => handleStepClick(s.id)}
               title={disabled ? "Complete previous steps to unlock" : `Go to Step ${s.id}: ${s.label}`}
               className={`flex flex-col items-center text-center relative group outline-none focus:outline-none focus:ring-0 focus:ring-offset-0 focus-visible:outline-none p-1 transition-all ${
                 disabled ? "cursor-not-allowed opacity-40 pointer-events-auto" : "cursor-pointer"

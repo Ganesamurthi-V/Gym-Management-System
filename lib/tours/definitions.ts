@@ -34,17 +34,6 @@
 import type { TourAnchorKey } from './anchors'
 import type { TourChapterId, TourProgress } from './progress'
 
-/**
- * Which viewports a step applies to.
- *
- * `desktop` / `mobile` exist because the navigation menu is a different element
- * on each: a persistent sidebar above 768px, a drawer below it. Driver.js's
- * `skipMissingElement` only covers elements absent from the DOM, and the sidebar
- * is `hidden md:flex` — present but invisible — so it would happily spotlight a
- * 0x0 box. These steps are filtered by viewport instead.
- */
-export type TourViewport = 'all' | 'desktop' | 'mobile'
-
 export type TourStepSide = 'top' | 'right' | 'bottom' | 'left'
 export type TourStepAlign = 'start' | 'center' | 'end'
 
@@ -82,13 +71,6 @@ export type TourStep = {
    */
   mobileSide?: TourStepSide
   align?: TourStepAlign
-  viewport?: TourViewport
-  /**
-   * Open the navigation menu before showing this step, so the tour can explain a
-   * menu that is actually open. The engine restores it automatically on the next
-   * step that does not ask for it, and when the tour ends.
-   */
-  openNav?: boolean
   /**
    * The anchor may legitimately be absent, so skip the step instead of waiting
    * for it.
@@ -522,18 +504,6 @@ export function chaptersFor(mode: TourMode, pageId?: TourChapterId): TourChapter
     .map(c => ({
       ...c,
       steps: c.steps.filter(s =>
-        (!s.only || s.only === mode) && !(mode === 'page' && (s.navTarget || s.openNav))),
+        (!s.only || s.only === mode) && !(mode === 'page' && s.navTarget)),
     }))
-}
-
-/**
- * Whether a step applies to the current viewport.
- *
- * The engine filters with this before building the Driver.js step list, so the
- * "N of M" progress text counts only the steps that viewport will actually show.
- */
-export function isStepInViewport(step: TourStep, isDesktop: boolean): boolean {
-  const viewport = step.viewport ?? 'all'
-  if (viewport === 'all') return true
-  return viewport === (isDesktop ? 'desktop' : 'mobile')
 }

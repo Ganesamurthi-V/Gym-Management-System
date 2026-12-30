@@ -542,6 +542,3 @@ export function recordMemberLogin(
     }
   })
 }
-
-// ─── Re-export pure formatters so server pages don't need a separate import ──
-export { formatPlan, formatDate, formatDateShort, formatCurrency } from '@/lib/member/member-utils'

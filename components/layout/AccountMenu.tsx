@@ -14,21 +14,14 @@ interface AccountMenuProps {
   initialEmail?: string | null
   initialGymId?: string | null
   initialGymName?: string | null
-  /**
-   * `null`/undefined means the server did not fetch it. AppShell deliberately
-   * skips that query so a cosmetic badge cannot delay the whole shell, so this
-   * component resolves the count on mount instead.
-   */
-  initialUnreadCount?: number | null
 }
 
-export default function AccountMenu({ initialEmail, initialGymId, initialGymName, initialUnreadCount }: AccountMenuProps = {}) {
+export default function AccountMenu({ initialEmail, initialGymId, initialGymName }: AccountMenuProps = {}) {
   const [isOpen, setIsOpen] = useState(false)
   const [email, setEmail] = useState<string | null>(initialEmail ?? null)
   const [gymId, setGymId] = useState<string | null>(initialGymId ?? null)
   const [gymName, setGymName] = useState<string | null>(initialGymName ?? null)
-  const [unreadCount, setUnreadCount] = useState(initialUnreadCount ?? 0)
-  const [toastMessage, setToastMessage] = useState<{ id: string, title: string, body: string } | null>(null)
+  const [unreadCount, setUnreadCount] = useState(0)
   const currentUserId = useRef<string | null>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const router = useRouter()
@@ -37,9 +30,9 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
     /**
      * Resolves just the notification badge.
      *
-     * Split out from `fetchForUser` because the common path now has valid gym
-     * props but an unknown count: AppShell stopped awaiting the unread query so
-     * that it could not gate the shell's time-to-first-byte.
+     * Split out from `fetchForUser` because the common path has valid gym props
+     * but an unknown count: AppShell does not query unread messages, so that a
+     * cosmetic badge cannot gate the shell's time-to-first-byte.
      */
     async function fetchUnreadCount() {
       try {
@@ -108,19 +101,15 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
         setGymId(initialGymId ?? null)
         setGymName(initialGymName ?? null)
 
-        if (typeof initialUnreadCount === 'number') {
-          setUnreadCount(initialUnreadCount)
-        } else {
-          // Not server-rendered — fetch it without blocking anything.
-          void fetchUnreadCount()
-        }
+        // Not server-rendered — fetch it without blocking anything.
+        void fetchUnreadCount()
       } else {
         fetchForUser(session.userId, session.email ?? '')
       }
     })
 
     return () => { cancelled = true }
-  }, [initialEmail, initialGymId, initialGymName, initialUnreadCount])
+  }, [initialEmail, initialGymId, initialGymName])
 
   // Sync prop changes from ShellGuard (for instant name updates)
   useEffect(() => {
@@ -141,45 +130,7 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
   useRealtimeChannel({
     channelName: `owner_account_messages_${gymId ?? 'disabled'}`,
     enabled: Boolean(gymId),
-    subscriptions: [
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'admin_messages',
-          filter: `gym_id=eq.${gymId ?? '00000000-0000-0000-0000-000000000000'}`,
-        },
-        callback: async (payload) => {
-          await syncUnreadCount()
-          if (!payload.new?.id) return
-
-          const msgRes = await fetch(`/api/support/message/${payload.new.id}`)
-          const msgJson = await msgRes.json()
-          const newMessage = msgJson.data
-
-          if (!newMessage) return
-          setToastMessage({
-            id: newMessage.id,
-            title: newMessage.subject || 'New Support Message',
-            body: newMessage.body,
-          })
-          window.setTimeout(() => {
-            setToastMessage((previous) => previous?.id === newMessage.id ? null : previous)
-          }, 6_000)
-        },
-      },
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'admin_messages',
-          filter: `gym_id=eq.${gymId ?? '00000000-0000-0000-0000-000000000000'}`,
-        },
-        callback: syncUnreadCount,
-      },
-    ],
+    subscriptions: [],
     onResync: syncUnreadCount,
   })
 
@@ -306,30 +257,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
             </div>
           </div>
         </>
-      )}
-
-      {/* Real-time Side Notification Toast */}
-      {toastMessage && (
-        <div 
-          onClick={() => {
-            setToastMessage(null)
-            router.push('/owner/account/notifications')
-          }}
-          className="fixed bottom-6 right-6 z-[100] bg-surface border border-slate-100 shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-2xl p-4 flex gap-4 items-start w-[320px] cursor-pointer hover:bg-slate-50 transition-all animate-pop-in group"
-        >
-          <div className="w-10 h-10 bg-brand-50 text-brand-600 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 relative">
-            <Bell className="w-5 h-5" />
-            <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 border-2 border-white rounded-full animate-pulse" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">{toastMessage.title}</p>
-            <p className="text-xs font-medium text-slate-500 mt-0.5 line-clamp-2">{toastMessage.body}</p>
-            <div className="flex items-center gap-1 text-[10px] font-bold text-brand-600 mt-2 opacity-80 group-hover:opacity-100 transition-opacity">
-              <span>View message</span>
-              <ChevronRight className="w-3 h-3" />
-            </div>
-          </div>
-        </div>
       )}
     </div>
   )

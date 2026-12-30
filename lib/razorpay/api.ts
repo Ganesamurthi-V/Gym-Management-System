@@ -13,7 +13,6 @@ export interface RazorpayPayment {
   status: 'created' | 'authorized' | 'captured' | 'refunded' | 'failed' | string
   method: string | null
   amount_refunded?: number
-  captured?: boolean
 }
 
 export interface RazorpayOrder {

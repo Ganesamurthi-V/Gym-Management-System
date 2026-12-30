@@ -74,7 +74,6 @@ const semanticScales = Object.fromEntries(
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: [
-    './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
     // Feature folders hold components too. Without this, a class used only inside
@@ -95,7 +94,6 @@ module.exports = {
     extend: {
       screens: {
         'xs': '360px',   // small phones (iPhone SE, Galaxy A)
-        '3xl': '1920px', // large monitors / TV-sized displays
       },
       colors: {
         /*
@@ -139,7 +137,6 @@ module.exports = {
           secondary: themed('surface-secondary'),
           card: themed('surface-card'),
           border: themed('surface-border'),
-          sunken: themed('surface-sunken'),
         },
 
         /**
@@ -151,7 +148,6 @@ module.exports = {
          * stay dark. These keep literal values and opt out of theming entirely.
          */
         ink: {
-          50: '#f8fafc',
           700: '#334155',
           800: '#1e293b',
           900: '#0f172a',
@@ -193,7 +189,6 @@ module.exports = {
          * Same non-flipping contract as ink: literal, never themed.
          */
         carbon: {
-          700: '#404040',
           800: '#262626',
           900: '#171717',
           950: '#0a0a0a',
@@ -213,16 +208,6 @@ module.exports = {
           muted: '#B4B8BE',
           silver: '#DFE3E8',
         },
-        // Achievement rarity tiers — driven by CSS custom properties declared
-        // in app/design-tokens.css so the member gamification UI can theme them
-        // without a Tailwind rebuild.
-        rarity: {
-          common: 'var(--color-rarity-common)',
-          rare: 'var(--color-rarity-rare)',
-          epic: 'var(--color-rarity-epic)',
-          legendary: 'var(--color-rarity-legendary)',
-          mythic: 'var(--color-rarity-mythic)',
-        },
         /*
           brand keeps its own hand-picked ramp rather than Tailwind's blue, themed on the same
           split as the families above: literal 300/400/500 for filled buttons, themed tints
@@ -239,7 +224,6 @@ module.exports = {
       },
       maxWidth: {
         '8xl': '88rem',  // 1408px – comfortable reading width for xxl screens
-        '9xl': '96rem',  // 1536px
       },
     },
   },

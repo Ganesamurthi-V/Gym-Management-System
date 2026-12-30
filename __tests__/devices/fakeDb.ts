@@ -12,6 +12,8 @@ export function createFakeDb() {
   }
   const api = {
     tables,
+    /** PostgREST cuts every select at this many rows. */
+    maxRows: Infinity,
     /** Return true to make that table/op fail with a DB error. */
     failOn: ((_table: string, _op: string) => false) as (table: string, op: string) => boolean,
     from(table: string) {
@@ -21,7 +23,8 @@ export function createFakeDb() {
       let payload: Row | Row[] = {}
       let ignoreDuplicates = false
       let onConflict = ''
-      let orderBy: { col: string; asc: boolean } | null = null
+      const orderBy: { col: string; asc: boolean }[] = []
+      let window: [number, number] | null = null
       let max = Infinity
       let single = false
       let returning = false
@@ -55,11 +58,14 @@ export function createFakeDb() {
           tables[table] = rows.filter(r => !matched.includes(r))
           return { data: null, error: null }
         }
-        if (orderBy) {
-          const { col, asc } = orderBy
-          matched = [...matched].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : 1) * (asc ? 1 : -1))
+        if (orderBy.length) {
+          matched = [...matched].sort((a, b) => {
+            const key = orderBy.find(k => String(a[k.col]) !== String(b[k.col]))
+            return key ? (String(a[key.col]) < String(b[key.col]) ? -1 : 1) * (key.asc ? 1 : -1) : 0
+          })
         }
-        return finish(matched.slice(0, max))
+        if (window) matched = matched.slice(window[0], window[1] + 1)
+        return finish(matched.slice(0, Math.min(max, api.maxRows)))
       }
 
       const b: Record<string, unknown> = {
@@ -73,7 +79,8 @@ export function createFakeDb() {
         gte(c: string, v: string | number) { filters.push(r => (typeof v === 'number' ? Number(r[c]) >= v : String(r[c]) >= v)); return b },
         lt(c: string, v: string | number) { filters.push(r => (typeof v === 'number' ? Number(r[c]) < v : String(r[c]) < v)); return b },
         lte(c: string, v: string) { filters.push(r => String(r[c]) <= v); return b },
-        order(col: string, o?: { ascending?: boolean }) { orderBy = { col, asc: o?.ascending !== false }; return b },
+        order(col: string, o?: { ascending?: boolean }) { orderBy.push({ col, asc: o?.ascending !== false }); return b },
+        range(from: number, to: number) { window = [from, to]; return b },
         limit(n: number) { max = n; return b },
         maybeSingle() { single = true; return Promise.resolve(run()) },
         single() { single = true; return Promise.resolve(run()) },

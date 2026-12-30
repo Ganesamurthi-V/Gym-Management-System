@@ -11,7 +11,6 @@ import SupportHeaderButton from '@/components/support/SupportHeaderButton'
 import FeedbackPrompt from '@/components/support/FeedbackPrompt'
 import { signOutViaApi } from '@/lib/auth/client-auth'
 import Image from 'next/image'
-import toast from 'react-hot-toast'
 
 import ActivityBeacon from './ActivityBeacon'
 import TrialBanner from './TrialBanner'
@@ -49,16 +48,14 @@ function MemberCapGate({ promise, onReady }: { promise: Promise<boolean>; onRead
 
 interface ShellGuardProps {
   children: React.ReactNode
-  initialUser: User | null
+  initialUser: User
   /** Started (not awaited) by AppShell so the chrome streams before the gym row arrives. */
   shellData: Promise<ShellData>
   /** Started (not awaited) by AppShell; trial/free gyms at the member cap lock Add Member. */
   memberCappedPromise: Promise<boolean>
-  /** `null` when the layout deliberately did not fetch it — AccountMenu will. */
-  initialUnreadCount: number | null
 }
 
-export default function ShellGuard({ children, initialUser, shellData, memberCappedPromise, initialUnreadCount }: ShellGuardProps) {
+export default function ShellGuard({ children, initialUser, shellData, memberCappedPromise }: ShellGuardProps) {
   const pathname = usePathname()
   const isShellless = SHELL_EXCLUDED.some(p => pathname.startsWith(p))
 
@@ -117,13 +114,6 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
   // Does NOT include `pathname` so the interval is not reset on every navigation.
   useEffect(() => {
     if (pathname.startsWith('/auth/')) return
-
-    if (!initialUser) {
-      signOutViaApi().then(() => {
-        window.location.href = '/auth/login'
-      })
-      return
-    }
 
     // Gym row still in flight: nothing below can be decided yet.
     if (!resolved) return
@@ -189,26 +179,8 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
       const refreshedState = computeSubscriptionState(gymRow)
       setLiveSubStatus(refreshedState.status)
       setLiveDaysLeft(refreshedState.daysLeft ?? 0)
-      if (refreshedState.isExpired && pathname !== '/owner/subscription') {
+      if (refreshedState.isExpired) {
         window.location.href = '/owner/subscription'
-        return
-      }
-
-      // Detect subscription just activated while user is on the paywall — same
-      // behaviour as the former Realtime channel callback.
-      if (
-        !refreshedState.isExpiringSoon &&
-        (gymRow.subscription_status === 'active' || gymRow.subscription_status === 'trial') &&
-        pathname === '/owner/subscription'
-      ) {
-        toast.success(
-          gymRow.subscription_status === 'active'
-            ? 'Your subscription has been activated!'
-            : 'Your trial has been reset. Redirecting...',
-        )
-        setTimeout(() => {
-          window.location.href = '/owner/dashboard'
-        }, 1500)
       }
     }
 
@@ -216,7 +188,7 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
     // Phase 4: Replaced Supabase Realtime channel with a 30 s poll interval.
     // checkAuth already fetches /api/account/status and applies every guard that
     // the Realtime callback did (name update, deactivation sign-out, subscription
-    // state, expiry redirect, activation toast). Running it periodically makes
+    // state, expiry redirect). Running it periodically makes
     // the socket redundant with zero Vercel cost and zero browser→Supabase traffic.
     window.addEventListener('focus', checkAuth)
     // Immediate first check so the announcement appears on load rather than
@@ -381,10 +353,9 @@ export default function ShellGuard({ children, initialUser, shellData, memberCap
               <ThemeToggle className="hidden md:inline-flex" />
               <ThemeToggleButton className="md:hidden" />
               <AccountMenu
-                initialEmail={initialUser?.email}
+                initialEmail={initialUser.email}
                 initialGymId={initialGym?.id}
                 initialGymName={liveGymName}
-                initialUnreadCount={initialUnreadCount}
               />
             </div>
           </div>

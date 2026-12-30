@@ -16,6 +16,8 @@ function hostAllowed(host: string): boolean {
  */
 export function isAllowedPushEndpoint(raw: unknown): boolean {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > PUSH_LIMITS.endpointMax) return false
+  // web-push connects with legacy url.parse, which can read another host than `new URL` (';', '%41'): take only a literal plain one.
+  if (!/^https:\/\/[a-z0-9.-]+(:443)?([/?#]|$)/i.test(raw)) return false
   let u: URL
   try { u = new URL(raw) } catch { return false }
   if (u.protocol !== 'https:') return false
@@ -36,7 +38,6 @@ export const pushSubscriptionSchema = z.object({
   }),
   userAgent: z.string().trim().max(300).optional(),
 })
-export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>
 
 export const unsubscribeSchema = z.object({
   endpoint: z.string().min(1).max(PUSH_LIMITS.endpointMax),

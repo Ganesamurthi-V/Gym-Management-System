@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Check, AlertTriangle, Search, Loader2, MapPin, Trash2, Users } from "lucide-react";
+import { ArrowLeft, Check, AlertTriangle, Search, Loader2, Trash2, Users } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { monthsForPlan, parseStartDate, resolveImportedMembership } from "@/lib/import/membershipDates";
 import { todayIST } from "@/lib/utils";
@@ -17,7 +17,7 @@ import PlanNotice from "@/components/subscription/PlanNotice";
 import { api } from "@/lib/api/client";
 import { idempotencyKeyFor, isDuplicateResponse, outcomeKnown, type IdempotencySlot } from "@/lib/api/idempotency-client";
 
-type Step = "edit" | "preview" | "done";
+type Step = "edit" | "done";
 interface DoneResult { success: number; skipped: number; planSkipped: number; alreadyIn: number; repeated: number }
 
 const EDIT_FIELDS: (keyof ImportedRow)[] = [
@@ -62,10 +62,7 @@ export default function ImportEditPage() {
     return () => { cancelled = true; };
   }, []);
   const [doneResult, setDoneResult] = useState<DoneResult>({ success: 0, skipped: 0, planSkipped: 0, alreadyIn: 0, repeated: 0 });
-  const [activeAreaIdx, setActiveAreaIdx] = useState<number | null>(null);
-  const [areaSuggestions] = useState<Record<number, Array<{ id: string; name: string; district: string }>>>({});
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const blurTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -79,22 +76,6 @@ export default function ImportEditPage() {
     const onStorage = () => setSidebarCollapsed(localStorage.getItem('gymflow_sidebar_collapsed') === 'true');
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
-  // Wheel isolation for all data-scroll-box elements
-  // Uses non-passive listener ONLY on the specific scroll boxes, not document-wide
-  useEffect(() => {
-    const onWheel = (e: WheelEvent) => {
-      const box = (e.target as HTMLElement).closest('[data-scroll-box]') as HTMLElement | null;
-      if (!box) return;
-      const { scrollTop, scrollHeight, clientHeight } = box;
-      // Only prevent default when the box can actually scroll further
-      const canScrollDown = e.deltaY > 0 && scrollTop + clientHeight < scrollHeight - 1;
-      const canScrollUp   = e.deltaY < 0 && scrollTop > 0;
-      if (canScrollDown || canScrollUp) e.preventDefault();
-    };
-    document.addEventListener('wheel', onWheel, { passive: false });
-    return () => document.removeEventListener('wheel', onWheel);
   }, []);
 
   useEffect(() => {
@@ -248,13 +229,9 @@ export default function ImportEditPage() {
       return;
     }
     const inDB = dbNums.has(num);
-    const inFile = rows.some((r, i) => i !== idx && r._status !== "error" && r._status !== "duplicate" && parseInt(r.member_number) === num);
+    const inFile = rows.some((r, i) => i !== idx && r._status !== "error" && parseInt(r.member_number) === num);
     setRows(prev => prev.map((r, i) => i === idx ? { ...r, _id_conflict: inDB || inFile, _id_missing: false } : r));
   }
-
-  const handleAreaSearch = useCallback((_idx: number, _query: string) => {
-    // Area suggestions removed — plain text input only
-  }, []);
 
   function isRowChanged(row: ImportedRow): boolean {
     const orig = originalRows.find(r => r._rowId === row._rowId);
@@ -262,36 +239,36 @@ export default function ImportEditPage() {
     return EDIT_FIELDS.some(f => row[f] !== orig[f]);
   }
 
-  const isExisting = (r: ImportedRow) => r._status !== "error" && r._status !== "duplicate" && existing.has(personKey(r) ?? "");
-  const repeatedIdx = repeatedRows(rows, r => r._status !== "error" && r._status !== "duplicate");
+  const isExisting = (r: ImportedRow) => r._status !== "error" && existing.has(personKey(r) ?? "");
+  const repeatedIdx = repeatedRows(rows, r => r._status !== "error");
   const isLeftOut = (r: ImportedRow, i: number) => (isExisting(r) || repeatedIdx.has(i)) && !r.add_anyway;
   const leftOutCount = rows.filter(r => isExisting(r) && !r.add_anyway).length;
   const repeatedCount = rows.filter(isLeftOut).length - leftOutCount;
 
-  const skippedRows = rows.filter(r => r._status === "error" || r._status === "duplicate");
+  const skippedRows = rows.filter(r => r._status === "error");
   // Valid rows past the plan cap are hidden and never sent, so the preview shows exactly what will
   // be imported. Derived from row order, so deleting a row pulls the next one back in.
   const overCapIdx = new Set<number>();
   if (importCap !== null) {
     let seen = 0;
     rows.forEach((r, i) => {
-      if (r._status === "error" || r._status === "duplicate" || isLeftOut(r, i)) return;
+      if (r._status === "error" || isLeftOut(r, i)) return;
       if (seen >= importCap) overCapIdx.add(i);
       seen++;
     });
   }
-  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r, i) && r._status !== "error" && r._status !== "duplicate");
+  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r, i) && r._status !== "error");
   const noStartCount = importRows.filter(r => r._start_defaulted).length;
   const expiredCount = importRows.filter(r => membershipOf(r)?.status === "expired").length;
   const editedCount = rows.reduce((count, row) => count + (isRowChanged(row) ? 1 : 0), 0);
 
-  const anyOriginallySkipped = originalRows.some(o => o._status === "error" || o._status === "duplicate");
+  const anyOriginallySkipped = originalRows.some(o => o._status === "error");
 
   const filtered = rows.map((r, i) => ({ ...r, _idx: i })).filter(r => {
     if (overCapIdx.has(r._idx)) return false;
     if (anyOriginallySkipped) {
       const orig = originalRows.find(o => o._rowId === r._rowId);
-      const originallySkipped = orig && (orig._status === "error" || orig._status === "duplicate");
+      const originallySkipped = orig && orig._status === "error";
       if (!originallySkipped && !isExisting(r) && !repeatedIdx.has(r._idx)) return false;
     }
     
@@ -326,7 +303,7 @@ export default function ImportEditPage() {
       const stored = sessionStorage.getItem("import_confirm_key");
       if (stored) confirmKey.current = JSON.parse(stored);
       // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
-      const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error" && r._status !== "duplicate"));
+      const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error"));
       sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
 
       const res = await fetch("/api/import/confirm", {
@@ -447,8 +424,6 @@ export default function ImportEditPage() {
     );
   }
 
-  // Removed read-only preview step to combine Edit & Preview
-
   // ── Edit ──────────────────────────────────────────────────────────────────
   const cls = "px-2 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-400 bg-surface disabled:bg-slate-50 disabled:text-slate-400";
 
@@ -556,24 +531,6 @@ export default function ImportEditPage() {
         </div>
       )}
 
-      {/* Areas needing review banner */}
-      {(() => {
-        const needsReview = rows.filter(r => r.area && (r._area_confidence ?? 1) < 0.90);
-        if (needsReview.length === 0) return null;
-        return (
-          <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
-            <MapPin className="w-4 h-4 text-amber-500 flex-shrink-0" />
-            <p className="text-sm font-semibold text-amber-800">
-              {needsReview.length} area{needsReview.length !== 1 ? 's' : ''} need review — check the dots in the Area column
-            </p>
-            <div className="flex items-center gap-2 ml-auto text-xs text-amber-700">
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-400 inline-block" />Suggested</span>
-              <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-400 inline-block" />Unresolved</span>
-            </div>
-          </div>
-        );
-      })()}
-
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px] sm:max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -620,12 +577,11 @@ export default function ImportEditPage() {
             <tbody className="divide-y divide-slate-50">
               {filtered.map(row => {
                 const idx = row._idx;
-                const isSkipped = row._status === "error" || row._status === "duplicate";
+                const isSkipped = row._status === "error";
                 const inGym = isExisting(row);
                 const known = inGym || repeatedIdx.has(idx);
                 const leftOut = isLeftOut(row, idx);
                 const changed = isRowChanged(row);
-                const suggestions = areaSuggestions[idx] ?? [];
 
                 return (
                   <tr key={idx} className={isSkipped ? "bg-red-50 opacity-60" : leftOut ? "bg-slate-50" : selected.has(idx) ? "bg-red-50/60" : changed ? "bg-brand-50/20" : "hover:bg-slate-50"}>
@@ -771,38 +727,12 @@ export default function ImportEditPage() {
                     <td className="px-3 py-2 relative" style={{ minWidth: '180px', maxWidth: '220px', width: '200px' }}>
                       <div className="flex items-center gap-1.5 w-full overflow-hidden">
                         {row.area && !isSkipped && (
-                          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                            (row._area_confidence ?? 1) >= 0.90 ? 'bg-emerald-500' :
-                            (row._area_confidence ?? 1) >= 0.70 ? 'bg-amber-400' : 'bg-red-400'
-                          }`} title={`${((row._area_confidence ?? 1) * 100).toFixed(0)}% confidence (${row._area_matched_by ?? 'unknown'})`} />
+                          <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${((row._area_confidence ?? 1) * 100).toFixed(0)}% confidence (${row._area_matched_by ?? 'unknown'})`} />
                         )}
                         <input type="text" value={row.area}
-                          onChange={e => {
-                            updateRow(idx, "area", e.target.value);
-                            setActiveAreaIdx(idx);
-                            handleAreaSearch(idx, e.target.value);
-                          }}
-                          onFocus={() => { clearTimeout(blurTimers.current[idx]); setActiveAreaIdx(idx); }}
-                          onBlur={() => { blurTimers.current[idx] = setTimeout(() => setActiveAreaIdx(null), 150); }}
+                          onChange={e => updateRow(idx, "area", e.target.value)}
                           className={`flex-1 min-w-0 ${cls}`} placeholder="Area" autoComplete="off" />
                       </div>
-                      {activeAreaIdx === idx && suggestions.length > 0 && (
-                        <ul className="absolute z-30 left-3 right-3 bg-surface border border-slate-200 rounded-xl shadow-xl max-h-36 overflow-y-auto mt-0.5" data-scroll-box>
-                          {suggestions.slice(0, 5).map(a => (
-                            <li key={a.id}
-                              onMouseDown={() => {
-                                updateRow(idx, "area", a.name);
-                                updateRow(idx, "_area_confidence" as any, "1");
-                                setActiveAreaIdx(null);
-                              }}
-                              className="px-3 py-1.5 text-xs text-slate-700 hover:bg-brand-50 hover:text-brand-700 cursor-pointer"
-                            >
-                              <span className="font-medium">{a.name}</span>
-                              {a.district && <span className="text-slate-400 ml-1">{a.district}</span>}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
                     </td>
                   </tr>
                 );

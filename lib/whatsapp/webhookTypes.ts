@@ -304,16 +304,3 @@ export interface WhatsAppMessage {
   created_at: string
   updated_at: string
 }
-
-export interface WhatsAppWebhookLog {
-  id: string
-  request_id: string
-  phone_number_id: string
-  event_type: 'message' | 'status' | 'error' | 'unknown'
-  payload: Record<string, unknown>
-  signature_valid: boolean
-  processed: boolean
-  error: string | null
-  processing_time_ms: number
-  created_at: string
-}

@@ -9,8 +9,6 @@ import {
   type MemberNotification,
 } from '@/lib/member/notificationsMerge'
 
-export type { MemberNotification }
-
 /**
  * Everything in the member's bell inbox: gym notices plus the outcome of their own payment requests.
  * Never throws: a failure is logged and whatever loaded is returned, so the home page cannot break.

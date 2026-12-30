@@ -3,7 +3,6 @@
 // Critically damped: things settle without a bounce, which read as "hard" on the member screens.
 export const spring = { type: 'spring', stiffness: 220, damping: 30 } as const
 export const easeSoft = [0.22, 0.8, 0.3, 1] as const
-export const PRESS_SCALE = 0.97
 /** Progress bars filling from empty. Slower than `spring`, so the fill is seen and not just its end. */
 export const barFill = { duration: 0.9, ease: easeSoft, delay: 0.15 } as const
 

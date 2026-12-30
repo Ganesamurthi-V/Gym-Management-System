@@ -7,6 +7,7 @@ import { GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
 import { assignMembers, unassignMembers, type Assignments } from './assignments'
+import { loadAllMembers } from './loadAllMembers'
 
 interface MemberRow {
   id: string
@@ -96,13 +97,12 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
       setLoading(true)
       setLoadFailed(false)
       try {
-        // Fetch all members via API (limit 500 for the modal)
-        const membersJson = await getJson('/api/members?limit=500&offset=0')
+        const allMembers = await loadAllMembers<MemberRow>(getJson, () => cancelled)
         const assigned = await loadAssigned()
 
         if (cancelled) return
 
-        setMembers(membersJson?.data ?? [])
+        setMembers(allMembers)
         setStored({ assigned, saving: [] })
       } catch {
         if (!cancelled) setLoadFailed(true)

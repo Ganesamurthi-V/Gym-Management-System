@@ -38,6 +38,8 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
   const mutate = useOptimisticMutate<WorkoutProgramSummary[]>('programs')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
+  // Kept here because the builder unmounts when the owner goes back to step 1.
+  const [schedule, setSchedule] = useState(() => normalizeSchedule(program.schedule))
 
   const [programData, setProgramData] = useState<ProgramSetupData>({
     name: program.name,
@@ -136,8 +138,11 @@ export default function EditProgramClient({ program }: { program: WorkoutProgram
           <ExerciseBuilder
             programId={program.id}
             programData={programData}
-            initialSchedule={normalizeSchedule(program.schedule)}
-            onBack={() => setStep(1)}
+            initialSchedule={schedule}
+            onBack={latest => {
+              setSchedule(latest)
+              setStep(1)
+            }}
           />
         )}
       </div>

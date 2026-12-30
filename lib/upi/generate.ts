@@ -21,8 +21,6 @@ export interface GenerateUPILinkParams {
   currency?: string
   /** Merchant category code (mc, optional) */
   merchantCode?: string | null
-  /** Transaction reference ID for future verification (tr, optional) */
-  transactionRef?: string
 }
 
 /**
@@ -41,7 +39,6 @@ export function generateUPILink(params: GenerateUPILinkParams): string {
     transactionNote = 'GymFlow Membership',
     currency = 'INR',
     merchantCode,
-    transactionRef,
   } = params
 
   if (!upiId || !upiId.includes('@')) {
@@ -60,9 +57,6 @@ export function generateUPILink(params: GenerateUPILinkParams): string {
 
   if (merchantCode) {
     searchParams.set('mc', merchantCode)
-  }
-  if (transactionRef) {
-    searchParams.set('tr', transactionRef)
   }
 
   return `upi://pay?${searchParams.toString()}`

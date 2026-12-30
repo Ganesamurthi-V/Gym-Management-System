@@ -11,11 +11,6 @@ export default async function NotificationsPage() {
 
   const { requireOwnerAccess } = await import('@/lib/owner/access')
   const { gym } = await requireOwnerAccess()
-  if (!gym) {
-    done()
-    return <div className="p-8 text-center text-slate-500">No gym found</div>
-  }
-
   const supabase = await createClient()
 
   // Previously these ran as 4-5 fully sequential awaits (unread probe → update →

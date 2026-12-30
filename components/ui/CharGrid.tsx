@@ -435,5 +435,3 @@ export function CharGrid({
 
   return <div ref={host} aria-hidden className={className} />
 }
-
-export default CharGrid

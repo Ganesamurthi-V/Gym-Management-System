@@ -55,8 +55,6 @@ export const bodyProfileSchema = z
     message: 'Enter both a target weight and a target date',
   })
 
-export type BodyLogInput = z.infer<typeof bodyLogSchema>
-
 const setSchema = z.object({
   reps: z.preprocess(toNumber, z.number().int().min(0).max(1000).nullable()),
   weight_kg: bounded(0, L.liftMax),
@@ -77,8 +75,6 @@ export const workoutSessionSchema = z.object({
   duration_seconds: z.preprocess(toNumber, z.number().int().min(0).max(86400)),
   exercises: z.array(exerciseSchema).min(1).max(L.maxExercises),
 })
-
-export type WorkoutSessionInput = z.infer<typeof workoutSessionSchema>
 
 // Row mappers
 

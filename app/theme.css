@@ -96,7 +96,6 @@
   --c-surface-secondary: 248 250 252;
   --c-surface-card: 241 245 249;
   --c-surface-border: 226 232 240;
-  --c-surface-sunken: 241 245 249;
   --skeleton-shimmer: rgb(255 255 255 / 70%);
 
   /* ── High-emphasis fill (selected chips, solid dark buttons) ─────────────── */
@@ -232,7 +231,6 @@
   --c-surface-secondary: 18 18 18;  /* page background, beneath cards */
   --c-surface-card: 38 38 38;       /* raised panel inside a card */
   --c-surface-border: 42 42 42;
-  --c-surface-sunken: 14 14 14;     /* wells, table stripes */
   /* The skeleton bar is only ~9 levels above the card (32 on 23), so the sweep is a
      faint lift rather than the near-white flash that reads as a glare on a dark UI. */
   --skeleton-shimmer: rgb(255 255 255 / 7%);
@@ -565,7 +563,6 @@ html:has([data-member-app]) {
   --c-surface-secondary: 244 245 246;
   --c-surface-card: 255 255 255;
   --c-surface-border: 228 230 233;
-  --c-surface-sunken: 238 240 242;
 
   --c-slate-50: 244 245 246;
   --c-slate-100: 238 240 242;
@@ -611,7 +608,6 @@ html.dark:has([data-member-app]) {
   --c-surface: 38 40 44;
   --c-surface-card: 38 40 44;
   --c-surface-border: 58 61 66;
-  --c-surface-sunken: 12 13 14;
 
   --c-slate-50: 28 30 33;
   --c-slate-100: 48 50 54;

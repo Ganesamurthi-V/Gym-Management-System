@@ -4,8 +4,7 @@ import { apiLogger } from '@/lib/logger'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildCommandLine, type CommandDialect, type CommandKind } from '@/lib/devices/commandLines'
 import { istDateOf } from '@/lib/devices/time'
-
-export type { CommandKind, CommandDialect }
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 const log = apiLogger('DEVICE_COMMANDS')
 
@@ -211,18 +210,21 @@ export async function queueExpiredMemberRemovals(db: SupabaseClient, now: Date =
   if (devError) throw new Error(`device list failed: ${devError.message}`)
   if (!devices || devices.length === 0) return { queued: 0 }
 
-  const { data: maps, error: mapError } = await db
-    .from('device_user_map').select('gym_id, device_id, pin, member_id').in('device_id', devices.map(d => d.id as string)).limit(5000)
-  if (mapError) throw new Error(`device map list failed: ${mapError.message}`)
-  const mapRows = (maps ?? []) as { gym_id: string; device_id: string; pin: string; member_id: string }[]
+  const deviceIds = devices.map(d => d.id as string)
+  const mapRows = await fetchAllRows<{ gym_id: string; device_id: string; pin: string; member_id: string }>((from, to) => db
+    .from('device_user_map').select('gym_id, device_id, pin, member_id').in('device_id', deviceIds)
+    .order('device_id').order('pin').range(from, to),
+  ).catch((err: Error) => { throw new Error(`device map list failed: ${err.message}`) })
   const memberIds = [...new Set(mapRows.map(m => m.member_id))]
 
   const latest = new Map<string, string>()
   for (let i = 0; i < memberIds.length; i += 200) {
-    const { data, error } = await db
-      .from('memberships').select('member_id, end_date').in('member_id', memberIds.slice(i, i + 200))
-    if (error) throw new Error(`membership lookup failed: ${error.message}`)
-    for (const r of (data ?? []) as { member_id: string; end_date: string | null }[]) {
+    const ids = memberIds.slice(i, i + 200)
+    // Paged: a cut-off result could miss a newer membership and remove a paid-up member.
+    const rows = await fetchAllRows<{ member_id: string; end_date: string | null }>((from, to) => db
+      .from('memberships').select('member_id, end_date').in('member_id', ids).order('id').range(from, to),
+    ).catch((err: Error) => { throw new Error(`membership lookup failed: ${err.message}`) })
+    for (const r of rows) {
       if (!r.end_date) continue
       const prev = latest.get(r.member_id)
       if (!prev || r.end_date > prev) latest.set(r.member_id, r.end_date)

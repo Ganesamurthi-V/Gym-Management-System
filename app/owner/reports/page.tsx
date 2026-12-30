@@ -22,14 +22,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const { topic } = await searchParams
   const done = startPageTimer('reports')
   const { gym } = await requireOwnerAccess()
-  if (!gym) {
-    return (
-      <div className="card p-6 text-center">
-        <p className="text-slate-500">No gym found. Please contact support.</p>
-      </div>
-    )
-  }
-
   // The gym's calendar day, not the server's: Vercel runs in UTC, where it is
   // still "yesterday" until 5:30 am in India.
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())

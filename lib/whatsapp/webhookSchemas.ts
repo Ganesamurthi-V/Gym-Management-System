@@ -257,10 +257,3 @@ export const webhookVerificationSchema = z.object({
   'hub.verify_token': z.string(),
   'hub.challenge': z.string(),
 })
-
-// ─── Type Exports ────────────────────────────────────────────────────────────
-
-export type WebhookPayload = z.infer<typeof webhookPayloadSchema>
-export type WebhookVerification = z.infer<typeof webhookVerificationSchema>
-export type WebhookMessage = z.infer<typeof messageSchema>
-export type WebhookStatus = z.infer<typeof statusSchema>

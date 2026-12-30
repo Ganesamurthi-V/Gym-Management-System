@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
     if (readOnly) { log.summary(403); return readOnly }
 
     const { searchParams } = req.nextUrl
-    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') ?? '50') || 50, 1), 100)
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') ?? '50') || 50, 1), 500)
     const offset = Math.min(Math.max(parseInt(searchParams.get('offset') ?? '0') || 0, 0), 1_000_000)
 
     log.start('DB_QUERY')
@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
       .select('id, name, phone, age, gender, member_number, legacy_member_id, created_at', { count: 'exact' })
       .eq('gym_id', gym.id)
       .order('created_at', { ascending: false })
+      .order('id') // imports share one created_at; without this, pages can skip or repeat rows
       .range(offset, offset + limit - 1)
     log.end('DB_QUERY')
 

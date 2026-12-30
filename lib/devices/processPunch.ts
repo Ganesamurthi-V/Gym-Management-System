@@ -21,10 +21,10 @@ const log = apiLogger('DEVICE_PUNCHES')
 /**
  * Applies one recorded punch. Returns the state it ended in; 'error' means a DB call failed and the
  * row is left in 'error' (the marker for "not processed yet") so a retry picks it up again.
- * `memberId` is passed by the replay; otherwise it comes from device_user_map.
+ * `who` is the member id (replay) or the batch's pins from device_user_map.
  */
 async function processRow(
-  db: SupabaseClient, device: DeviceRow, row: PunchRow, now: Date, memberId?: string, pinMap?: Map<string, PinEntry>,
+  db: SupabaseClient, device: DeviceRow, row: PunchRow, now: Date, who: string | Map<string, PinEntry>,
 ): Promise<PunchState> {
   const at = new Date(row.punched_at)
 
@@ -36,20 +36,15 @@ async function processRow(
 
   if (isStale(at, now)) return finish('stale', null)
 
-  let member = memberId
-  if (!member && pinMap) {
+  let member: string
+  if (typeof who === 'string') {
+    member = who
+  } else {
     // Batch path: the whole batch's pins were loaded in one query.
-    const entry = pinMap.get(row.pin)
+    const entry = who.get(row.pin)
     if (!entry) return finish('unmapped', null)
     if (entry.blocked) return finish('blocked', entry.memberId)
     member = entry.memberId
-  } else if (!member) {
-    const { data: map, error } = await db
-      .from('device_user_map').select('member_id, blocked').eq('device_id', device.id).eq('pin', row.pin).maybeSingle()
-    if (error) { log.error('device user lookup failed', error); return 'error' }
-    if (!map) return finish('unmapped', null)
-    if (map.blocked) return finish('blocked', map.member_id as string)
-    member = map.member_id as string
   }
 
   // A double tap on the reader must not turn a check-in straight into a check-out.
@@ -147,7 +142,7 @@ export async function ingestPunches(
   let failed = false
   // Sequential, in time order: each punch depends on the attendance row the previous one wrote.
   for (const row of work) {
-    if (await processRow(db, device, row, now, undefined, pinMap) === 'error') {
+    if (await processRow(db, device, row, now, pinMap) === 'error') {
       failed = true
       await db.from('device_punches').update({ state: 'error' }).eq('id', row.id)
     }

@@ -28,7 +28,6 @@ export const THEME_STORAGE_KEY = 'gf-app-theme'
  */
 export const DEFAULT_THEME: ThemeChoice = 'light'
 
-export const THEME_CHOICES: readonly ThemeChoice[] = ['light', 'dark', 'system'] as const
 
 export function isThemeChoice(value: unknown): value is ThemeChoice {
   return value === 'light' || value === 'dark' || value === 'system'

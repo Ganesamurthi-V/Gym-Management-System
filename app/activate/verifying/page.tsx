@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, MailCheck, MailWarning, RefreshCw } from 'lucide-react'
+import { signOutViaApi } from '@/lib/auth/client-auth'
 import { loadActivation, clearActivation } from '@/lib/member/activation-store'
+import { emailFromAccessToken } from '@/lib/auth/link-session'
 
 type State = 'processing' | 'confirm' | 'success' | 'consumed' | 'error'
 
@@ -44,6 +46,9 @@ function clearFragment() {
  *    /api/activate/callback with a session in the fragment; that route forwards
  *    here. This branch is kept so those emails keep working, and is why
  *    /api/activate/callback still exists.
+ *    It waits for a tap too, and first shows which account the link is for:
+ *    anyone can send a link holding their own tokens, and setting the session
+ *    on load would silently sign the visitor into the sender's account.
  *
  * `otp_expired` remains handled for both. Shape 2 was single-use-on-any-GET,
  * which is what produced the reported "link expired after 5-10 seconds"; the
@@ -59,6 +64,7 @@ export default function VerifyingPage() {
 
   // Held, deliberately unredeemed, until the member taps the button.
   const [pendingToken, setPendingToken] = useState<{ tokenHash: string; type: RedeemType } | null>(null)
+  const [pendingSession, setPendingSession] = useState<{ accessToken: string; refreshToken: string; email: string } | null>(null)
   const [redeeming, setRedeeming] = useState(false)
   const [redeemError, setRedeemError] = useState('')
   const redeemInFlight = useRef(false)
@@ -170,6 +176,84 @@ export default function VerifyingPage() {
     }
   }, [pendingToken, confirmActivated])
 
+  /** The older link shape: establish the session, then finalise. Only from a tap. */
+  const confirmPendingSession = useCallback(async () => {
+    if (!pendingSession || redeemInFlight.current) return
+
+    redeemInFlight.current = true
+    setRedeeming(true)
+    setRedeemError('')
+
+    try {
+      // Hand the fragment tokens to our own server, which establishes the
+      // session as HttpOnly cookies. This replaced a browser-side
+      // `supabase.auth.setSession(...)`: the tokens are validated by Supabase
+      // server-side, and the resulting session is no longer readable by page
+      // JavaScript.
+      const sessionRes = await fetch('/api/auth/set-session', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          access_token: pendingSession.accessToken,
+          refresh_token: pendingSession.refreshToken,
+        }),
+      })
+      const sessionJson = await sessionRes.json().catch(() => null)
+
+      if (!sessionRes.ok || !sessionJson?.userId) {
+        if (sessionRes.status === 401) clearFragment()
+        setState('error')
+        setDetail(sessionJson?.error ?? 'session_failed')
+        setCanResend(Boolean(loadActivation()))
+        return
+      }
+
+      // The address shown was read from an unverified token (an expired one is
+      // renewed from the refresh token alone), so hold the server to it.
+      if (sessionJson.email !== pendingSession.email) {
+        await signOutViaApi('local')
+        clearFragment()
+        setState('error')
+        setDetail('invalid_token')
+        setCanResend(Boolean(loadActivation()))
+        return
+      }
+
+      // Identity comes from the session cookie set-session just wrote.
+      const res = await fetch('/api/activate/finalize', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+      const json = await res.json()
+
+      if (!res.ok || !json.success) {
+        // The session exists but the DB write failed. Surface it rather than
+        // claiming success — the member would otherwise hit a portal that
+        // still thinks they are not activated.
+        setState('error')
+        setDetail(json?.error ?? 'finalize_failed')
+        setCanResend(Boolean(loadActivation()))
+        return
+      }
+
+      clearActivation()
+      clearFragment()
+      setState('success')
+      setTimeout(() => { window.location.href = '/activate/success' }, 1200)
+    } catch (err) {
+      console.error('[activate/verifying]', err)
+      setRedeemError('Check your internet connection and try again.')
+    } finally {
+      redeemInFlight.current = false
+      setRedeeming(false)
+    }
+  }, [pendingSession])
+
   useEffect(() => {
     let cancelled = false
 
@@ -246,63 +330,21 @@ export default function VerifyingPage() {
         return
       }
 
-      // ── Success path: establish the session, then finalise activation ─────
-      try {
-        // Hand the fragment tokens to our own server, which establishes the
-        // session as HttpOnly cookies. This replaced a browser-side
-        // `supabase.auth.setSession(...)`: the tokens are validated by Supabase
-        // server-side, and the resulting session is no longer readable by page
-        // JavaScript.
-        const sessionRes = await fetch('/api/auth/set-session', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
-        })
-        const sessionJson = await sessionRes.json().catch(() => null)
-
-        if (!sessionRes.ok || !sessionJson?.userId) {
-          if (cancelled) return
-          setState('error')
-          setDetail(sessionJson?.error ?? 'session_failed')
-          setCanResend(Boolean(stash))
-          return
-        }
-
-        // Identity comes from the session cookie set-session just wrote.
-        const res = await fetch('/api/activate/finalize', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        })
-        const json = await res.json()
-
-        if (cancelled) return
-
-        if (!res.ok || !json.success) {
-          // The session exists but the DB write failed. Surface it rather than
-          // claiming success — the member would otherwise hit a portal that
-          // still thinks they are not activated.
-          setState('error')
-          setDetail(json?.error ?? 'finalize_failed')
-          setCanResend(Boolean(stash))
-          return
-        }
-
-        clearActivation()
-        window.history.replaceState(null, '', window.location.pathname)
-        setState('success')
-        setTimeout(() => { window.location.href = '/activate/success' }, 1200)
-      } catch (err) {
-        if (cancelled) return
-        console.error('[activate/verifying]', err)
+      // ── Older links: a session in the fragment ────────────────────────────
+      // Nothing is sent here either — that waits for a tap.
+      const email = emailFromAccessToken(accessToken)
+      if (cancelled) return
+      if (!email) {
+        clearFragment()
         setState('error')
-        setDetail('unexpected')
+        setDetail('invalid_token')
         setCanResend(Boolean(stash))
+        return
       }
+
+      setPendingSession({ accessToken, refreshToken, email })
+      setCanResend(Boolean(stash))
+      setState('confirm')
     }
 
     void run()
@@ -377,6 +419,13 @@ export default function VerifyingPage() {
               GymFlow account.
             </p>
 
+            {pendingSession && (
+              <p className="mt-3 break-words text-sm leading-relaxed text-slate-600">
+                This link signs you in as <strong className="text-slate-900">{pendingSession.email}</strong>.
+                If that is not your email address, close this page.
+              </p>
+            )}
+
             {redeemError && (
               <p className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-2.5 text-sm font-medium text-red-600" role="alert">
                 {redeemError}
@@ -385,7 +434,7 @@ export default function VerifyingPage() {
 
             <button
               type="button"
-              onClick={redeemPendingToken}
+              onClick={pendingSession ? confirmPendingSession : redeemPendingToken}
               disabled={redeeming}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-500 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
             >

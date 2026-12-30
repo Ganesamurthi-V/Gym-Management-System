@@ -9,8 +9,6 @@ import { decryptToken } from '@/lib/razorpay/crypto'
 import { revokeToken } from '@/lib/razorpay/oauth'
 import type { RazorpayConnectionStatus, RazorpayStatus } from '@/types/razorpay'
 
-export type { RazorpayStatus } from '@/types/razorpay'
-
 const HIDDEN: RazorpayStatus = { available: false, status: 'not_connected', accountId: null, mode: null }
 
 /** The signed-in owner's Razorpay connection, without tokens. `available` false hides the card. */

@@ -13,10 +13,6 @@
  *   and webhook or queue internal IDs.
  */
 
-/** "Online" threshold for the recent-logins table (minutes). */
-export const ONLINE_THRESHOLD_MINUTES = 15
-
-import type { TemplateId } from '@/types/whatsapp'
 import type { GamificationSettings, LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,20 +35,10 @@ export interface MemberPortalRow {
   phone: string
   portalStatus: PortalStatus
   invitationStatus: InvitationStatus
-  /** ISO date */
-  activatedOn: string | null
   /** ISO datetime */
   lastLogin: string | null
   /** Access suspended by the owner; independent of portalStatus. */
   suspended?: boolean
-}
-
-/** Server-paginated envelope so the service can be swapped for a real query. */
-export interface Paginated<T> {
-  rows: T[]
-  total: number
-  page: number
-  pageSize: number
 }
 
 export type MemberRowAction =
@@ -85,58 +71,6 @@ export type MemberActivityType =
   | 'portal_disabled'
   | 'portal_enabled'
 
-export interface MemberActivityEvent {
-  id: string
-  memberId: string
-  memberName: string
-  memberNumber: number
-  activity: MemberActivityType
-  /** ISO datetime */
-  occurredAt: string
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 5 — Login Overview
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface LoginOverviewSummary {
-  totalActiveMembers: number
-  loggedInToday: number
-  activeThisWeek: number
-  pendingInvitations: number
-  suspendedAccounts: number
-}
-
-export interface RecentLogin {
-  memberId: string
-  memberName: string
-  memberNumber: number
-  /** ISO datetime */
-  lastLogin: string
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 6 — WhatsApp Templates
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * `broadcast_message` is a Member-App-only concept and is intentionally NOT
- * added to the shared `TemplateId` union in types/whatsapp.ts. That union is
- * the approved-template contract enforced by TEMPLATE_SPECS and
- * validateTemplatePayload before anything is dispatched to Meta; widening it
- * would both break that exhaustive Record and imply send approval this
- * template does not have.
- */
-export type MemberAppTemplateId = TemplateId | 'broadcast_message'
-
-export type TemplateApprovalStatus = 'approved' | 'pending' | 'rejected'
-
-export interface WhatsAppTemplateStatus {
-  templateId: MemberAppTemplateId
-  displayName: string
-  status: TemplateApprovalStatus
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 7 — Gamification
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,8 +95,6 @@ export interface GamificationSummary {
   activeStreaks: number
   /** Members with at least one attended day in the rolling last 7 days. */
   checkedInLast7Days: number
-  /** Same value as `settings.leaderboardsEnabled`; kept flat for the toggle. */
-  leaderboardsEnabled: boolean
   /** The gym's saved rules, or the defaults when it has never saved any. */
   settings: GamificationSettings
   /** Most recent first. Covers the current periods and the "Recently awarded" list. */
@@ -181,72 +113,6 @@ export interface GamificationSettingsResult extends ActionResult {
 
 export interface GamificationAwardResult extends ActionResult {
   award?: GamificationAward
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 8 — Analytics
-// ─────────────────────────────────────────────────────────────────────────────
-
-/** Generic time-series point. `label` is the pre-formatted x-axis value. */
-export interface TimeSeriesPoint {
-  label: string
-  value: number
-}
-
-export interface MemberAppAnalytics {
-  dailyActiveUsers: TimeSeriesPoint[]
-  weeklyActiveUsers: TimeSeriesPoint[]
-  monthlyActiveUsers: TimeSeriesPoint[]
-  retentionRate: TimeSeriesPoint[]
-  avgSessionDuration: TimeSeriesPoint[]
-  activationConversionRate: TimeSeriesPoint[]
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 9 — Maintenance
-// ─────────────────────────────────────────────────────────────────────────────
-
-export type ServiceHealth = 'operational' | 'degraded' | 'down'
-
-export interface MaintenanceStatus {
-  appVersion: string
-  latestVersion: string
-  maintenanceMode: boolean
-  supabaseStatus: ServiceHealth
-  whatsappApiStatus: ServiceHealth
-  notificationQueue: number
-  storageUsedMb: number
-  storageTotalMb: number
-  /** ISO datetime */
-  lastBackup: string
-}
-
-export type MaintenanceAction =
-  | 'toggle_maintenance'
-  | 'clear_cache'
-  | 'resend_failed_invitations'
-  | 'retry_failed_notifications'
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Section 10 — Settings
-// ─────────────────────────────────────────────────────────────────────────────
-
-export type InvitationExpiry = '24h' | '48h' | '7d' | '30d'
-export type PortalLanguage = 'en' | 'ta' | 'hi'
-
-export interface PortalSettingsData {
-  portalName: string
-  brandLogoUrl: string
-  primaryColour: string
-  supportEmail: string
-  supportPhone: string
-  privacyPolicyUrl: string
-  termsUrl: string
-  /** Read-only, derived from the gym slug. */
-  memberAppUrl: string
-  invitationExpiry: InvitationExpiry
-  defaultLanguage: PortalLanguage
-  timezone: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -91,8 +91,6 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
       // Indian days: the UTC date is still yesterday until 5:30 AM.
       if (dateRange === 'today') {
         startDate = todayIST()
-      } else if (dateRange === '7days') {
-        startDate = addDaysIso(todayIST(), -7)
       } else if (dateRange === '30days') {
         startDate = addDaysIso(todayIST(), -30)
       } else if (dateRange === 'custom') {

@@ -12,7 +12,6 @@ function row(overrides: Partial<MemberPortalRow> = {}): MemberPortalRow {
     phone: '9876543210',
     portalStatus: 'enabled',
     invitationStatus: 'not_sent',
-    activatedOn: null,
     lastLogin: null,
     ...overrides,
   }

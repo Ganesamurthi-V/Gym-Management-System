@@ -252,11 +252,6 @@ async function persistSent(supabase: SupabaseClient, rowId: string, messageId: s
 
 // ─── QStash drain trigger ─────────────────────────────────────────────────────
 
-/** Is QStash configured? When not (local/dev), callers drain inline instead. */
-export function isQStashConfigured(): boolean {
-  return !!process.env.QSTASH_TOKEN && !!drainUrl()
-}
-
 function drainUrl(): string | null {
   const base = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '')
   return base ? `${base}/api/whatsapp/queue/drain` : null

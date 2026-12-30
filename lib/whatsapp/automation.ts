@@ -33,6 +33,7 @@ import { isWhatsAppEnabledForGym } from './gymGate'
 import type { TemplateId, TemplateContext } from './sender'
 import { enqueueSend, kickDrain } from './queue'
 import { finalizeSendRow } from './finalize'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { reportAlert } from '@/lib/monitoring/alert'
 import {
   MAX_REMINDER_SENDS,
@@ -740,17 +741,20 @@ async function processGym(
   today: string,
   stats: Stats,
 ): Promise<void> {
-  const { data: members, error } = await supabase
-    .from('members')
-    .select(`
-      id, gym_id, member_number, name, phone, date_of_birth, pending_amount,
-      memberships!fk_memberships_member_same_gym(plan, end_date, category, created_at)
-    `)
-    .eq('gym_id', gym.id)
-    .not('phone', 'is', null)
-
-  if (error || !members) {
-    stats.errors.push(`Gym ${gym.id} member fetch: ${error?.message}`)
+  let members: unknown[]
+  try {
+    members = await fetchAllRows((from, to) => supabase
+      .from('members')
+      .select(`
+        id, gym_id, member_number, name, phone, date_of_birth, pending_amount,
+        memberships!fk_memberships_member_same_gym(plan, end_date, category, created_at)
+      `)
+      .eq('gym_id', gym.id)
+      .not('phone', 'is', null)
+      .order('id')
+      .range(from, to))
+  } catch (err) {
+    stats.errors.push(`Gym ${gym.id} member fetch: ${(err as Error).message}`)
     return
   }
 
@@ -1092,28 +1096,12 @@ const NUDGE_WINDOW_DAYS = 10
 const STREAK_REREAD_FROM = 4
 /** A streak older than this is reported as this long. */
 const STREAK_LOOKBACK_DAYS = 400
-/** PostgREST returns at most 1000 rows per request; a busy gym has more attendance than that. */
-const PAGE_SIZE = 1000
 /** Ids per `.in()` filter, to keep the request URL short. */
 const ID_CHUNK = 100
 
 /** The scheduled nudge templates that are switched on, in priority order. Empty by default. */
 function enabledNudgeTemplates(): NudgeTemplateId[] {
   return NUDGE_PRIORITY.filter(template => isGamificationTemplateEnabled(template))
-}
-
-/** Read every row of a query, one page at a time. The query must have a stable order. */
-async function fetchAllRows<T>(
-  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>,
-): Promise<T[]> {
-  const rows: T[] = []
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await page(from, from + PAGE_SIZE - 1)
-    if (error) throw new Error(error.message ?? 'query failed')
-    const batch = (data ?? []) as T[]
-    rows.push(...batch)
-    if (batch.length < PAGE_SIZE) return rows
-  }
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {

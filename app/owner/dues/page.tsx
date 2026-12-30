@@ -9,13 +9,14 @@ export default async function DuesPage() {
   const supabase = await createClient()
 
   // Filter pending_amount > 0 in DB, only fetch needed columns
-  const { data: members } = await supabase
+  const { data: members, error } = await supabase
     .from('members')
     .select('id, name, phone, member_number, pending_amount, memberships!fk_memberships_member_same_gym(end_date)')
     .eq('gym_id', gym.id)
     .gt('pending_amount', 0)
     .order('pending_amount', { ascending: false })
     .limit(500)
+  if (error) throw new Error(`Could not load pending dues: ${error.message}`)
 
   const dueMembers = (members ?? [])
     .map(m => {

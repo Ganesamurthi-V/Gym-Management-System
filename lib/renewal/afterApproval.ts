@@ -4,12 +4,14 @@ import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
 import { sendRenewalMessage, cancelReminderCycles } from '@/lib/whatsapp/automation'
 import { publishPushJob } from '@/lib/push/publish'
+import { syncMemberToDevices } from '@/lib/devices/commands'
 import { PUSH_COPY } from '@/lib/push/payload'
 
 /**
  * What follows a member payment being accepted, shared by the owner's manual approval and the
  * automatic Razorpay path so the two cannot drift: cache bust, the WhatsApp renewal message and
- * reminder cancel (renewals only), and the member push.
+ * reminder cancel (renewals only), putting the member back on the biometric devices (renewals
+ * only), and the member push.
  *
  * Everything here is best effort: the money is already recorded, so nothing may throw. The effects
  * are awaited (Promise.allSettled) rather than fired and forgotten, because on Lambda work left
@@ -89,6 +91,9 @@ export async function runAfterApproval(input: AfterApprovalInput): Promise<void>
     }
   })() : Promise.resolve()
 
+  // An expired member was removed from the readers; never throws, no-op without a device.
+  const devices = input.kind === 'renewal' ? syncMemberToDevices(gymId, memberId, 'add') : Promise.resolve()
+
   const push = publishPushJob({
     gymId,
     kind: 'payment_decision',
@@ -98,5 +103,5 @@ export async function runAfterApproval(input: AfterApprovalInput): Promise<void>
     url: '/m/notifications',
   }).catch(err => log.error(`${input.kind === 'due' ? 'Due' : 'Renewal'} approval push publish failed`, err))
 
-  await Promise.allSettled([bust, whatsapp, push])
+  await Promise.allSettled([bust, whatsapp, devices, push])
 }

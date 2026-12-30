@@ -157,4 +157,25 @@ describe('queueExpiredMemberRemovals', () => {
     // second run does not re-queue
     expect(await queueExpiredMemberRemovals(asDb(db), NOW)).toEqual({ queued: 0 })
   })
+
+  it('reads past the 1000-row cap, so a paid-up member is not removed', async () => {
+    const db = createFakeDb()
+    db.maxRows = 1000
+    db.tables.attendance_devices.push({ id: 'dev1', gym_id: 'gym1', is_active: true })
+    db.tables.device_user_map.push({ gym_id: 'gym1', device_id: 'dev1', pin: '1', member_id: 'renewed' })
+    for (let i = 0; i < 1000; i++) db.tables.memberships.push({ id: `m${1000 + i}`, member_id: 'renewed', end_date: '2026-10-01' })
+    db.tables.memberships.push({ id: 'm9999', member_id: 'renewed', end_date: '2026-12-01' })
+    expect(await queueExpiredMemberRemovals(asDb(db), NOW)).toEqual({ queued: 0 })
+    expect(db.tables.device_commands).toHaveLength(0)
+  })
+
+  it('sees a mapped member past the 1000-row cap', async () => {
+    const db = createFakeDb()
+    db.maxRows = 1000
+    db.tables.attendance_devices.push({ id: 'dev1', gym_id: 'gym1', is_active: true })
+    for (let i = 0; i < 1000; i++) db.tables.device_user_map.push({ gym_id: 'gym1', device_id: 'dev1', pin: String(10000 + i), member_id: 'nomembership' })
+    db.tables.device_user_map.push({ gym_id: 'gym1', device_id: 'dev1', pin: '99999', member_id: 'expired' })
+    db.tables.memberships.push({ id: 'm1', member_id: 'expired', end_date: '2026-11-01' })
+    expect(await queueExpiredMemberRemovals(asDb(db), NOW)).toEqual({ queued: 1 })
+  })
 })

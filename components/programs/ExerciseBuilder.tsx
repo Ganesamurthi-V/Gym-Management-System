@@ -189,7 +189,8 @@ interface Props {
   newId?: string;
   programData: any;
   initialSchedule?: Record<string, ExerciseInstance[]>;
-  onBack: () => void;
+  /** Hands the schedule to the parent: this component unmounts, and unsaved work lives only here. */
+  onBack: (schedule: Record<string, ExerciseInstance[]>) => void;
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -765,7 +766,7 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
             </button>
             <div className="flex gap-2">
               <button 
-                onClick={onBack} 
+                onClick={() => onBack(exercises)} 
                 disabled={isPublishing || isSavingDraft}
                 className="flex-1 py-2.5 text-sm font-bold text-slate-600 bg-surface border border-slate-200 rounded-xl shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
               >

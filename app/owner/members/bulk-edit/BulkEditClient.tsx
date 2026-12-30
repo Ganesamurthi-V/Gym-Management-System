@@ -14,28 +14,7 @@ import {
   bulkDraft, failedIdsFrom, inGroups, MEMBERS_SCOPE, namesList, patchMembers, removeMembers,
   type MembersData,
 } from '@/lib/optimistic/members'
-
-interface MemberRow {
-  id: string
-  member_number: number
-  name: string
-  phone: string
-  gender: string | null
-  age: number | null
-  area: string | null
-  pending_amount: number
-}
-
-interface EditedRow {
-  id: string
-  member_number: string
-  name: string
-  phone: string
-  gender: string
-  age: string
-  area: string
-  pending_amount: string
-}
+import { changedFields, type EditedRow, type MemberRow } from './changedFields'
 
 type Step = 'edit' | 'preview'
 
@@ -189,18 +168,9 @@ export function EditMembersClient({ members }: Props) {
     setDrafts(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
   }
 
-  const changes = members.filter(m => {
-    const e = edits[m.id]
-    return (
-      e.name !== m.name ||
-      e.phone !== m.phone ||
-      e.gender !== (m.gender ?? '') ||
-      e.age !== (m.age ? String(m.age) : '') ||
-      e.area !== (m.area ?? '') ||
-      parseInt(e.member_number) !== m.member_number ||
-      parseInt(e.pending_amount) !== (m.pending_amount ?? 0)
-    )
-  }).map(m => ({ original: m, edited: edits[m.id] }))
+  const changes = members
+    .filter(m => Object.keys(changedFields(m, edits[m.id])).length > 0)
+    .map(m => ({ original: m, edited: edits[m.id] }))
 
   const filtered = members.filter(m =>
     m.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -226,21 +196,12 @@ export function EditMembersClient({ members }: Props) {
     const duesCleared: string[] = []
 
     const updates = changes.map(({ original, edited }) => {
-      const newPending = parseInt(edited.pending_amount) || 0
+      const fields = changedFields(original, edited)
       const phone = edited.phone.trim()
-      if ((original.pending_amount ?? 0) > 0 && newPending === 0 && phone.replace(/\D/g, '').length >= 10) {
+      if ((original.pending_amount ?? 0) > 0 && fields.pending_amount === 0 && phone.replace(/\D/g, '').length >= 10) {
         duesCleared.push(original.id)
       }
-      return {
-        id: original.id,
-        member_number: parseInt(edited.member_number) || original.member_number,
-        name: edited.name.trim(),
-        phone: edited.phone.trim(),
-        gender: (edited.gender || null) as 'male' | 'female' | 'other' | null,
-        age: edited.age ? parseInt(edited.age) : null,
-        area: edited.area.trim() || null,
-        pending_amount: newPending,
-      }
+      return { id: original.id, ...fields }
     })
     const ids = updates.map(u => u.id)
     const fieldsById = Object.fromEntries(updates.map(({ id, ...fields }) => [id, fields]))

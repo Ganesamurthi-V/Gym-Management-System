@@ -8,6 +8,7 @@
 
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { leaderboardRpcArgs, mapLeaderboard } from '@/lib/gamification/mapLeaderboard'
 import { GAMIFICATION_SETTINGS_COLUMNS, normalizeSettings } from '@/lib/gamification/settings'
 import type { GamificationSettings, LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
@@ -43,14 +44,24 @@ function isoDate(d: string | null): string | null {
 export async function getMemberPortalRows(gymId: string): Promise<MemberPortalRow[]> {
   const supabase = await createClient()
 
-  const { data, error } = await supabase
+  // Every member: the page's totals are counted from these rows. A failed read throws to error.tsx.
+  const data = await fetchAllRows<{
+    id: string
+    name: string
+    member_number: number
+    phone: string
+    portal_enabled: boolean
+    portal_suspended: boolean
+    invitation_status: string
+    portal_activated_at: string | null
+    last_portal_login: string | null
+  }>((from, to) => supabase
     .from('members')
     .select('id, name, member_number, phone, portal_enabled, portal_suspended, invitation_status, portal_activated_at, last_portal_login')
     .eq('gym_id', gymId)
     .order('created_at', { ascending: false })
-    .limit(200)
-
-  if (error || !data) return []
+    .order('id')
+    .range(from, to))
 
   return data.map(row => ({
     memberId: row.id,

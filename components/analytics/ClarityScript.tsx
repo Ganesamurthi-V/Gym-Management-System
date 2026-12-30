@@ -1,10 +1,15 @@
+'use client'
+
+import { useEffect, useState } from 'react'
 import Script from 'next/script'
+import { isRecordingHost } from '@/lib/local-host'
 
 /**
  * Microsoft Clarity session recording + heatmaps for the owner console and member app.
  * The project id is public by design (it is in the page source of every site using Clarity).
  *
- * Production only, so local and dev sessions never land in the dashboard. `lazyOnload` keeps
+ * Production only, so local and dev sessions never land in the dashboard. Staging is a production
+ * build too, so the host is checked as well; the layouts skip our own test gyms. `lazyOnload` keeps
  * the recorder off the main thread until the page is idle (it is a few tens of KB that would
  * otherwise compete with first render on a cheap phone).
  *
@@ -15,7 +20,10 @@ import Script from 'next/script'
 const CLARITY_PROJECT_ID = 'znv9zaay6w'
 
 export function ClarityScript({ app }: { app: 'owner' | 'member' }) {
-  if (process.env.NODE_ENV !== 'production') return null
+  const [recordable, setRecordable] = useState(false)
+  useEffect(() => setRecordable(isRecordingHost(window.location.hostname)), [])
+
+  if (process.env.NODE_ENV !== 'production' || !recordable) return null
 
   return (
     <Script id="ms-clarity" strategy="lazyOnload">

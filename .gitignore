@@ -8,6 +8,7 @@ roles.sql
 schema.sql
 data.sql
 roles_old.sql
+schema.sql
 schema_old.sql
 data_old.sql
 data_clean.sql

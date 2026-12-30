@@ -95,6 +95,11 @@ const nextConfig = {
     // Installed apps keep the home-screen shortcut to the removed card page.
     return [{ source: '/m/membership/card', destination: '/m/membership', permanent: true }]
   },
+  // Inlined into the server code when set at build time, because it does not fit in Lambda's 4 KB of environment
+  // variables (BUILD_ONLY in infra/sst.config.ts). Only server-only code reads it, so it stays out of the browser.
+  env: process.env.RECORDING_EXCLUDED_GYM_IDS
+    ? { RECORDING_EXCLUDED_GYM_IDS: process.env.RECORDING_EXCLUDED_GYM_IDS }
+    : {},
   async headers() {
     return [
       { source: '/(.*)', headers: securityHeaders },
@@ -194,6 +199,9 @@ export default withSentryConfig(withSerwist(nextConfig), {
 
   // Upload a larger set of source maps for prettier stack traces (increases build time)
   widenClientFileUpload: true,
+
+  // Without a token nothing is uploaded, so generating source maps only slows the build down.
+  sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN },
 
   webpack: {
     // Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet

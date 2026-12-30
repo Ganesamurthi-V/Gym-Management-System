@@ -7,11 +7,11 @@ BEGIN;
 
 -- The last day on which the next check-in still continues a streak that reached p_day: the next day, or Monday
 -- when only a Saturday and Sunday lie between. Mirrored by streakNextDue() in lib/gamification/periods.ts.
+-- No SET search_path: it would stop Postgres inlining this (5x slower per attendance row), and no table is read.
 CREATE OR REPLACE FUNCTION public.streak_next_due(p_day DATE)
 RETURNS DATE
 LANGUAGE sql
 IMMUTABLE
-SET search_path = ''
 AS $$
   SELECT p_day + CASE EXTRACT(ISODOW FROM p_day)::int WHEN 5 THEN 3 WHEN 6 THEN 2 ELSE 1 END;
 $$;

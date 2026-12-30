@@ -91,6 +91,10 @@ const nextConfig = {
   // On a push to main the workflow's `check` job has already run `tsc --noEmit`, so the deploy build skips
   // the repeat. Local and manual-dispatch builds leave this unset and still type check.
   typescript: { ignoreBuildErrors: process.env.SKIP_BUILD_TYPECHECK === 'true' },
+  async redirects() {
+    // Installed apps keep the home-screen shortcut to the removed card page.
+    return [{ source: '/m/membership/card', destination: '/m/membership', permanent: true }]
+  },
   async headers() {
     return [
       { source: '/(.*)', headers: securityHeaders },

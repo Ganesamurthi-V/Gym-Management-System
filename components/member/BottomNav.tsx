@@ -50,8 +50,9 @@ export function BottomNav() {
 
   const isUnder = (base: string) => pathname === base || pathname.startsWith(`${base}/`)
   const current =
-    navItems.find((item) => isUnder(item.href)) ??
+    navItems.find((item) => item.href === pathname) ??
     navItems.find((item) => item.href === openedFrom) ??
+    navItems.find((item) => isUnder(item.href)) ??
     navItems.find((item) => item.alsoFor?.some(isUnder))
   const currentHref = current?.href
 

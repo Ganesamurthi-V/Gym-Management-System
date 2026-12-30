@@ -15,8 +15,8 @@ export const LOGGABLE = {
 } as const
 export type Loggable = keyof typeof LOGGABLE
 
-/** Where the step buttons start when there is no earlier value. */
-const STEP_FROM = 60
+/** Where the step buttons start when there is no earlier value: kg for weight, cm for the rest. */
+const STEP_FROM: Record<Loggable, number> = { weight: 60, waist: 80, hips: 95, chest: 95, arm: 30, thigh: 50 }
 
 const stepButton =
   'flex h-[60px] w-[60px] shrink-0 touch-manipulation select-none items-center justify-center rounded-full bg-slate-100 text-slate-900 transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis'
@@ -48,12 +48,14 @@ function LogWeightForm({ measure, logs, profile, today, saving, onSave, onCancel
   const valid = n >= min && n <= max
 
   const notes: string[] = []
-  if (valid && last) {
-    const diff = Math.round((n - last.value) * 10) / 10
+  // The entry before the chosen date: saving replaces one on the same day.
+  const before = series.filter((p) => p.date < (date || today)).at(-1)
+  if (valid && before) {
+    const diff = Math.round((n - before.value) * 10) / 10
     notes.push(
       diff === 0
-        ? `Same as last time, ${shortDate(last.date)}`
-        : `${fmtNum(Math.abs(diff))} ${unit} ${diff < 0 ? 'less' : 'more'} than on ${shortDate(last.date)}`,
+        ? `Same as last time, ${shortDate(before.date)}`
+        : `${fmtNum(Math.abs(diff))} ${unit} ${diff < 0 ? 'less' : 'more'} than on ${shortDate(before.date)}`,
     )
   }
   if (valid && isWeight) notes.push(`BMI ${fmtNum(bmi(n, profile.heightCm))}`)
@@ -62,7 +64,7 @@ function LogWeightForm({ measure, logs, profile, today, saving, onSave, onCancel
     // From the latest value, not this render's, so quick taps are all counted.
     setValue((v) => {
       const from = toNumber(v)
-      return fmtNum(Math.min(max, Math.max(min, (Number.isFinite(from) ? from : STEP_FROM) + by)))
+      return fmtNum(Math.min(max, Math.max(min, (Number.isFinite(from) ? from : STEP_FROM[measure]) + by)))
     })
     setError(null)
   }

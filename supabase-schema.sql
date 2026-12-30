@@ -3469,11 +3469,11 @@ $$;
 
 -- The last day on which the next check-in still continues a streak that reached p_day: the next day, or Monday
 -- when only a Saturday and Sunday lie between. Mirrored by streakNextDue() in lib/gamification/periods.ts.
+-- No SET search_path: it would stop Postgres inlining this (5x slower per attendance row), and no table is read.
 CREATE OR REPLACE FUNCTION public.streak_next_due(p_day DATE)
 RETURNS DATE
 LANGUAGE sql
 IMMUTABLE
-SET search_path = ''
 AS $$
   SELECT p_day + CASE EXTRACT(ISODOW FROM p_day)::int WHEN 5 THEN 3 WHEN 6 THEN 2 ELSE 1 END;
 $$;
@@ -4466,6 +4466,7 @@ BEGIN
   -- Callable with the public anon key and a member login, so the limits are checked here too.
   IF (NULLIF(p_emergency_phone, '') IS NOT NULL AND p_emergency_phone !~ '^[0-9]{10}$')
      OR char_length(COALESCE(p_email, '')) > 254
+     OR (NULLIF(btrim(p_email), '') IS NOT NULL AND btrim(p_email) !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$')
      OR char_length(COALESCE(p_area, '')) > 100
      OR char_length(COALESCE(p_emergency_name, '')) > 100 THEN
     RAISE EXCEPTION 'invalid_details' USING ERRCODE = '22023';

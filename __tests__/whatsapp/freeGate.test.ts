@@ -62,5 +62,6 @@ describe('owner member-app invitation', () => {
     expect(h.send).toHaveBeenCalledTimes(1)
     expect(h.send.mock.calls[0][0]).toBe('member_app_invitation')
     expect(h.send.mock.calls[0][1]).toMatchObject({ gymId: 'gym-1' })
-  })
+    // Loading the whole actions module takes about 5 s when every suite runs at once.
+  }, 20_000)
 })

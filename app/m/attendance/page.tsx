@@ -20,7 +20,8 @@ export default async function AttendancePage() {
     return null
   }
   const { records, thisWeekCount, checkedInDates } = data.attendance
-  const challenge = nextChallenge(challenges, todayIST())
+  const today = todayIST()
+  const challenge = nextChallenge(challenges, today, checkedInDates.has(today))
 
   done()
 

@@ -756,7 +756,8 @@ describe('gamification nudges: off until a template is enabled', () => {
   it('sends only the templates that are enabled', async () => {
     h.enabledGamification = ['gym_weekly_goal_reached']
     addMember()
-    attend('mem-1', [-4, -3, -2, -1]) // streak applies too, but that template is not enabled
+    setDay(4) // a Friday: the four days before it are all in this Sunday-to-Saturday week
+    attend('mem-1', [0, 1, 2, 3]) // streak applies too, but that template is not enabled
     await runDailyWhatsAppAutomation()
     expect(gamificationSends()).toEqual(['gym_weekly_goal_reached'])
     expect(logsFor('gym_streak_at_risk')).toHaveLength(0)
@@ -867,7 +868,8 @@ describe('gamification nudges: the daily step', () => {
     h.enabledGamification = ['gym_weekly_goal_reached']
     h.store.gym_gamification_settings.push({ gym_id: 'gym-1', leaderboards_enabled: true, weekly_goal_days: 2 })
     addMember()
-    attend('mem-1', [-2, -1])
+    setDay(4) // a Friday, so both days are in this week
+    attend('mem-1', [2, 3])
     await runDailyWhatsAppAutomation()
     expect(gamificationSends()).toEqual(['gym_weekly_goal_reached'])
     expect(h.sendMock.mock.calls[0][1]).toMatchObject({ daysAttended: 2 })

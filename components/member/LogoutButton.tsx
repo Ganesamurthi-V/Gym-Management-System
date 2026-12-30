@@ -5,6 +5,7 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { Sheet } from '@/components/ui/motion/Sheet'
 import { signOutViaApi } from '@/lib/auth/client-auth'
+import { NOTIF_SEEN_KEY } from '@/lib/member/notificationSeen'
 
 export function LogoutButton() {
   const router = useRouter()
@@ -29,7 +30,7 @@ export function LogoutButton() {
         await Promise.all(cacheNames.map((name) => caches.delete(name)))
       }
       Object.keys(localStorage)
-        .filter((key) => key.startsWith('gymflow-member:'))
+        .filter((key) => key.startsWith('gymflow-member:') || key === NOTIF_SEEN_KEY)
         .forEach((key) => localStorage.removeItem(key))
       sessionStorage.clear()
     } catch { /* best effort */ }
@@ -49,7 +50,7 @@ export function LogoutButton() {
       </button>
       <Sheet
         open={asking}
-        onOpenChange={setAsking}
+        onOpenChange={(open) => { if (!loading) setAsking(open) }}
         title="Sign out?"
         description="You will need to sign in again to see your workouts and membership."
       >

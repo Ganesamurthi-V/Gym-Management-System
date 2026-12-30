@@ -4,11 +4,10 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { ChevronRight, Target } from 'lucide-react'
 import { CountUp, Stagger, StaggerItem } from '@/components/ui/motion'
-import { cn } from '@/lib/utils'
 import { SectionSwitch } from '@/components/member/SectionSwitch'
 import { HeroText, HeroTitle, MemberBody, MemberHero, pageChip } from '@/components/member/MemberHero'
 import { DialRing } from '@/components/member/DialRing'
-import { motivationLine } from '@/lib/gamification/leaderboardDisplay'
+import { motivationWithoutRank } from '@/lib/gamification/leaderboardDisplay'
 import type { LeaderboardRow } from '@/lib/gamification/types'
 import type { Achievement, AchievementRarity } from '@/lib/member/achievements/types'
 import { RARITY_ORDER } from '@/lib/member/achievements/types'
@@ -72,7 +71,7 @@ export default function RewardsClient({
   // The member's own place. The RPC always returns the caller, with a value of 0 while unranked.
   const me = weekRows.find(r => r.isMe)
   // The rank is shown big beside the line, so the line does not repeat "You are #4."
-  const nudge = motivationLine('week', weekRows)?.replace(/^You are (tied at )?#\d+\. /, '')
+  const nudge = motivationWithoutRank('week', weekRows)
 
   return (
     <>

@@ -20,6 +20,10 @@ describe('update_my_details', () => {
     expect(updateMyDetails(read('supabase/migrations/20261230120000_member_edit_details.sql'))).toBe(schema)
   })
 
+  it('checks the email format, not only its length', () => {
+    expect(schema).toContain("btrim(p_email) !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'")
+  })
+
   it('cannot change the phone number', () => {
     expect(schema).not.toMatch(/\bp_phone\b|\bphone\s*=/)
   })

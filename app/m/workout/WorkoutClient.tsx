@@ -7,7 +7,7 @@ import type { WorkoutProgram } from '@/types/member-db'
 import type { LastWeights } from '@/types/progress'
 import { MY_PROGRAM_COOKIE } from '@/lib/member/todays-workout'
 import { istDateOf, shortDate } from '@/lib/progress/chart'
-import { cn } from '@/lib/utils'
+import { cn, formatIST, todayIST } from '@/lib/utils'
 import { Sheet } from '@/components/ui/motion'
 import FocusOverlay from './FocusOverlay'
 import WorkoutDetail from './WorkoutDetail'
@@ -46,7 +46,6 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
   // Read after mount: the server does not have it.
   const [draft, setDraft] = useState<SessionDraft | null>(null)
   const [resuming, setResuming] = useState(false)
-  const loadDraft = () => setDraft(readDraft(memberId))
   // Set by ?start=1: Exit then returns to Home, where the session was started from.
   const [fromHome, setFromHome] = useState(false)
   const [autoStart, setAutoStart] = useState(false)
@@ -63,7 +62,9 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
     })
     setFromHome(true)
     const shown = programs.find(p => p.id === openProgramId) ?? programs.find(p => p.id === myProgramId) ?? programs[0]
-    if (kept?.programName === shown.name) setResuming(true)
+    // Only today's own workout is picked up again; an older one asks first (`mayStart`).
+    const isTodays = kept?.programName === shown.name && kept.dayLabel === formatIST(new Date(), 'EEE') && istDateOf(kept.startedAt) === todayIST()
+    if (isTodays) setResuming(true)
     else setAutoStart(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit; a later refresh must not restart
   }, [memberId])
@@ -81,7 +82,7 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
   function leaveSession() {
     setResuming(false)
     setFromHome(false)
-    loadDraft()
+    setDraft(readDraft(memberId))
   }
   function exitSession() {
     leaveSession()
@@ -188,7 +189,7 @@ export default function WorkoutClient({ memberId, programs, lastWeights, openPro
 
       {/* Keyed by program so the selected day and the "Mark as done" state reset when switching */}
       <WorkoutDetail
-        key={program.id} program={program} lastWeights={lastWeights} memberId={memberId} mayStart={mayStart} onLeave={loadDraft}
+        key={program.id} program={program} lastWeights={lastWeights} memberId={memberId} mayStart={mayStart} onLeave={leaveSession}
         onExit={exitSession} autoStart={autoStart} onAutoStarted={() => setAutoStart(false)}
         doneToday={doneToday.includes(program.name)} onOpenPrograms={() => setSheetOpen(true)} resumeCard={resumeCard}
       />

@@ -11,8 +11,9 @@
  *
  *   gym_streak_at_risk       a streak of MIN_STREAK_FOR_NUDGE+ days that still needs today's
  *                            check-in. At most once per streak-day.
- *   gym_weekly_goal_reached  attended days in the last 7 days reached the gym's weekly goal,
- *                            and the member was in yesterday or today. Once per ISO week.
+ *   gym_weekly_goal_reached  attended days this week (Sunday to Saturday, as on the member's Home)
+ *                            reached the gym's weekly goal, and the member was in yesterday or
+ *                            today. Once per week.
  *   gym_leaderboard_rank_up  the member is alone at #1 on the gym's last-7-days board.
  *                            At most once per RANK_UP_COOLDOWN_DAYS days.
  *
@@ -25,6 +26,7 @@
 
 import { computeStreak, attendedDays } from '@/lib/gamification/streak'
 import { addDays, countDaysInWindow, diffDays, istDateOf, istToday, rollingWindow } from '@/lib/gamification/periods'
+import { weekDates } from '@/lib/member/week'
 import { BOARD_WINDOW_DAYS } from '@/lib/gamification/constants'
 import type { AttendanceStamp, DateString } from '@/lib/gamification/types'
 import type { GamificationTemplateId } from '@/types/whatsapp'
@@ -109,22 +111,10 @@ export function hasSendablePhone(phone: string | null | undefined): phone is str
   return !!phone && phone.replace(/\D/g, '').length >= 10
 }
 
-/** ISO-8601 week of a date, e.g. "2026-W42". Weeks start on Monday; week 1 holds 4 January. */
-export function isoWeekLabel(date: DateString): string {
-  const d = new Date(`${date}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) throw new Error(`Invalid date: ${date}`)
-  // The ISO week-year is the year of that week's Thursday.
-  const dayOfWeek = d.getUTCDay() || 7 // Monday = 1 .. Sunday = 7
-  d.setUTCDate(d.getUTCDate() + 4 - dayOfWeek)
-  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1)
-  const week = Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7)
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
-}
-
 export const nudgeCycleKeys = {
   /** One per streak-day: the last attended day identifies "this streak, still waiting for the next check-in". */
   streakAtRisk: (memberId: string, lastAttendedDay: DateString) => `gym_streak_at_risk:${memberId}:${lastAttendedDay}`,
-  weeklyGoal: (memberId: string, isoWeek: string) => `gym_weekly_goal_reached:${memberId}:${isoWeek}`,
+  weeklyGoal: (memberId: string, sunday: DateString) => `gym_weekly_goal_reached:${memberId}:${sunday}`,
   rankUp: (memberId: string, today: DateString) => `gym_leaderboard_rank_up:${memberId}:${today}`,
 }
 
@@ -194,7 +184,6 @@ export function selectNudges(input: SelectNudgesInput): SelectedNudge[] {
   const today = istToday(now)
   const yesterday = addDays(today, -1)
   const week = rollingWindow(BOARD_WINDOW_DAYS.week, now)
-  const isoWeek = isoWeekLabel(today)
   const history = indexHistory(input.history, now)
   const goal = Math.max(1, Math.floor(input.weeklyGoalDays))
 
@@ -202,6 +191,7 @@ export function selectNudges(input: SelectNudgesInput): SelectedNudge[] {
     const days = attendedDays(member.attendance)
     return {
       member,
+      days,
       streak: computeStreak(member.attendance, now),
       daysLast7: countDaysInWindow(days, week),
     }
@@ -213,7 +203,7 @@ export function selectNudges(input: SelectNudgesInput): SelectedNudge[] {
 
   const selected: SelectedNudge[] = []
 
-  for (const { member, streak, daysLast7 } of computed) {
+  for (const { member, days, streak } of computed) {
     if (!hasSendablePhone(member.phone)) continue
     const past = history.get(member.id)
     if (past?.nudgedToday) continue // one gamification message per member per day
@@ -230,13 +220,16 @@ export function selectNudges(input: SelectNudgesInput): SelectedNudge[] {
       }
 
       if (template === 'gym_weekly_goal_reached') {
-        if (daysLast7 < goal) continue
         // Only the morning after a visit (or later the same day): the message should follow
         // the check-in that earned it, not arrive days after the member stopped coming.
         if (!streak.lastAttendedDay || streak.lastAttendedDay < yesterday) continue
-        const cycleKey = nudgeCycleKeys.weeklyGoal(member.id, isoWeek)
+        // The week of that visit: on Sunday morning a goal reached on Saturday still counts.
+        const [sunday] = weekDates(streak.lastAttendedDay)
+        const daysAttended = countDaysInWindow(days, { start: sunday, end: streak.lastAttendedDay })
+        if (daysAttended < goal) continue
+        const cycleKey = nudgeCycleKeys.weeklyGoal(member.id, sunday)
         if (past?.cycleKeys.has(cycleKey)) continue
-        selected.push({ ...base, template, cycleKey, triggerDate: today, context: { daysAttended: daysLast7 } })
+        selected.push({ ...base, template, cycleKey, triggerDate: today, context: { daysAttended } })
         break
       }
 

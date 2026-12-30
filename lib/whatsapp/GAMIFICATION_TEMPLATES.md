@@ -52,7 +52,7 @@ Hi *{{1}}*! 💪 Amazing consistency! You've built a check-in streak of *{{2}}* 
 Body:
 
 ```text
-🎉 Well done, {{1}}! You've attended the gym {{2}} days 🔥 in the last 7 days and achieved your weekly goal at {{3}}!
+🎉 Well done, {{1}}! You've attended the gym {{2}} days 🔥 this week and achieved your weekly goal at {{3}}!
 
 🔥 Keep up the great work! Stay consistent, keep pushing your limits, and make every workout count. See you at the gym! 🏋️
 ```
@@ -60,11 +60,11 @@ Body:
 | Position | Meaning | Example |
 |----------|---------|---------|
 | {{1}} | Member's first name | Arjun |
-| {{2}} | Days attended in the last 7 days | 4 |
+| {{2}} | Days attended this week (Sunday to Saturday) | 4 |
 | {{3}} | Gym name | Iron Temple |
 
-- **Sent when:** in the daily morning run, when the member's attended days in the last 7 days have reached the gym's weekly goal (Member App → Gamification → weekly goal, default 4) and the member was at the gym yesterday or today.
-- **At most:** once per calendar week (Monday to Sunday) per member.
+- **Sent when:** in the daily morning run, when the member's attended days this week (Sunday to Saturday, the same week as on their Home) have reached the gym's weekly goal (Member App → Gamification → weekly goal, default 4) and the member was at the gym yesterday or today.
+- **At most:** once per week (Sunday to Saturday) per member.
 - **Sent by:** `runGamificationNudges()` in `lib/whatsapp/automation.ts` (rule in `selectNudges()`, `lib/whatsapp/gamificationNudges.ts`). Template id constant: `'gym_weekly_goal_reached'`.
 
 ## gym_leaderboard_rank_up

@@ -2,7 +2,7 @@ import { addDays, dayOfWeek } from '@/lib/gamification/periods'
 
 /**
  * The member's own week on Home and Attendance: Sunday to Saturday, India days. Pure.
- * Only what a member sees about themselves uses this; boards, XP and WhatsApp keep their own rules in SQL.
+ * Also the week of the WhatsApp "weekly goal reached" message. The boards use the last 7 days instead.
  */
 
 /** The seven dates of the week `today` is in, Sunday first. */

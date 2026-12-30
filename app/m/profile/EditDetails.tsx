@@ -21,8 +21,8 @@ const FIELDS: ReadonlyArray<{ key: keyof EditableDetails; label: string } & Inpu
 ]
 
 const digits = (v: string) => v.replace(/\D/g, '')
-/** Saved numbers may carry +91 or spaces; the field holds the 10-digit number. */
-const tenDigits = (v: string) => (digits(v).length > 10 ? digits(v).slice(-10) : digits(v))
+/** Saved or pasted numbers may carry +91, a leading 0 or spaces; this is the 10-digit number. */
+const tenDigits = (v: string) => digits(v).replace(/^(91|0)(?=\d{10}$)/, '')
 
 /** The "Edit" button of Personal details and its bottom sheet. */
 export function EditDetails({ details }: Readonly<{ details: EditableDetails }>) {
@@ -41,11 +41,12 @@ export function EditDetails({ details }: Readonly<{ details: EditableDetails }>)
 
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (values.emergencyPhone && digits(values.emergencyPhone).length !== 10) return setError('Emergency phone needs 10 digits.')
+    const emergencyPhone = tenDigits(values.emergencyPhone)
+    if (emergencyPhone && emergencyPhone.length !== 10) return setError('Emergency phone needs 10 digits.')
     setSaving(true)
     setError(null)
     try {
-      const result = await updateMyDetails(values)
+      const result = await updateMyDetails({ ...values, emergencyPhone })
       if (!result.success) return setError(result.error)
       setOpen(false)
       toast.success('Details saved')
@@ -67,7 +68,7 @@ export function EditDetails({ details }: Readonly<{ details: EditableDetails }>)
       >
         Edit
       </button>
-      <Sheet open={open} onOpenChange={setOpen} title="Edit personal details">
+      <Sheet open={open} onOpenChange={(next) => { if (!saving) setOpen(next) }} title="Edit personal details">
         <form noValidate onSubmit={save} className="flex flex-col gap-3">
           {FIELDS.map(({ key, label, ...input }) => (
             <label key={key} className="block">
@@ -87,7 +88,7 @@ export function EditDetails({ details }: Readonly<{ details: EditableDetails }>)
             <button type="submit" className="pill-btn" disabled={saving} aria-busy={saving}>
               {saving ? 'Saving…' : 'Save'}
             </button>
-            <button type="button" onClick={() => setOpen(false)} className="mt-1 min-h-[48px] w-full text-base font-bold text-slate-900">
+            <button type="button" onClick={() => setOpen(false)} disabled={saving} className="mt-1 min-h-[48px] w-full text-base font-bold text-slate-900 disabled:opacity-60">
               Cancel
             </button>
           </div>

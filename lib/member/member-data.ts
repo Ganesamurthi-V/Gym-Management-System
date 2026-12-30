@@ -294,9 +294,7 @@ export const getMemberMemberships = cache(async (): Promise<Membership[]> => {
 
 export interface AttendanceSummary {
   records: Attendance[]
-  thisMonthCount: number
   thisWeekCount: number
-  totalCount: number
   /** Dates with at least one check-in as YYYY-MM-DD strings */
   checkedInDates: Set<string>
 }
@@ -317,7 +315,8 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
       .select(ATTENDANCE_COLUMNS)
       .gte('date', sixMonthsAgo.toISOString().slice(0, 10))
       .order('date', { ascending: false })
-      .limit(300),
+      // Two sessions a day for six months.
+      .limit(400),
   )
 
   if (error) {
@@ -326,25 +325,13 @@ export const getMemberAttendance = cache(async (): Promise<AttendanceSummary> =>
 
   const records = (error ? [] : data ?? []) as Attendance[]
 
-  const now = new Date()
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-
-  let thisMonthCount = 0
-  const checkedInDates = new Set<string>()
-
-  for (const r of records) {
-    checkedInDates.add(r.date)
-    const d = new Date(r.date)
-    if (d >= startOfMonth) thisMonthCount++
-  }
+  const checkedInDates = new Set<string>(records.map((r) => r.date))
   // Sunday to Saturday, the same week Home draws, so the two pages never disagree.
   const thisWeekCount = daysThisWeek(checkedInDates, todayIST())
 
   return {
     records,
-    thisMonthCount,
     thisWeekCount,
-    totalCount: records.length,
     checkedInDates,
   }
 })

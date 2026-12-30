@@ -62,6 +62,7 @@ export default async function HomePage() {
   const weekDays = daysThisWeek(attendance.checkedInDates, today)
   const goal = weeklyGoalProgress(weekDays, game.weeklyGoalDays)
   const remaining = goal.target - goal.done
+  const weekText = weekDays > goal.target ? `${weekDays} days this week, goal ${goal.target}` : `${weekDays} of ${goal.target} days done`
   const pendingAmount = member.pending_amount > 0 ? member.pending_amount : 0
   const chosenProgramId = (await cookies()).get(MY_PROGRAM_COOKIE)?.value
   const homePrograms = programsForHome(programs, chosenProgramId)
@@ -108,7 +109,7 @@ export default async function HomePage() {
         </p>
         <Link
           href="/m/attendance"
-          aria-label={`${weekDays} of ${goal.target} days done. Open attendance calendar`}
+          aria-label={`${weekText}. Open attendance calendar`}
           className="mx-auto mt-3.5 block max-w-sm rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-white [@media(max-height:600px)]:mt-2"
         >
           <DialRing
@@ -117,10 +118,11 @@ export default async function HomePage() {
             className="mx-auto [&_circle[stroke]]:hidden"
             value={0}
             segments={{ done: goal.done, total: goal.target }}
-            label={`${weekDays} of ${goal.target} days done`}
+            label={weekText}
           >
             <DialNumber><CountUp value={weekDays} /></DialNumber>
-            <DialCaption>of {goal.target} days</DialCaption>
+            {/* Past the goal, "5 of 3" reads like a mistake. */}
+            <DialCaption>{weekDays > goal.target ? 'days this week' : `of ${goal.target} days`}</DialCaption>
           </DialRing>
           <Week today={today} attended={attendance.checkedInDates} />
         </Link>

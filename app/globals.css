@@ -245,8 +245,6 @@
 
   /* Premium member-PWA surface. */
   .tile { @apply rounded-3xl bg-surface-card border border-surface-border; }
-  /* The one card per screen that floats over the member app's dark header panel. */
-  .tile-float { @apply rounded-3xl bg-surface-card; box-shadow: 0 14px 30px -10px rgba(23, 24, 26, 0.28); }
   /* The tinted block on the member sheet, for the one thing that matters most on a screen. */
   .tint { @apply rounded-2xl bg-slate-100 p-4; }
   /* Member buttons and fields: one filled button per screen, outlined for the rest. */

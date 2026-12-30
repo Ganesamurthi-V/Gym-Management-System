@@ -136,7 +136,7 @@ export default function WorkoutComplete({ programName, dayLabel, log, lastWeight
           </DialRing>
           <div className="min-w-0 max-w-full">
             <h2 className="mt-3.5 text-[30px] font-bold leading-9 tracking-[-0.015em] [@media(max-height:500px)]:mt-0">
-              {stats.completedSets < stats.totalSets ? 'Workout saved' : 'Workout complete'}
+              {stats.completedSets < stats.totalSets ? 'Workout finished' : 'Workout complete'}
             </h2>
             <p className="mt-0.5 break-words text-base leading-[22px] text-hero-muted">
               {programName}, {DAY_NAMES[dayLabel] ?? dayLabel}

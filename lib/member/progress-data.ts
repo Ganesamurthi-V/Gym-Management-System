@@ -47,18 +47,6 @@ export const getBodyProfile = cache(async (): Promise<BodyProfile | null> => {
   }
 })
 
-/** Newest first. Throws on a query error. */
-export const getRecentSessions = cache(async (limit = 20): Promise<WorkoutSessionSummary[]> => {
-  const supabase = await getServerClient()
-  const { data, error } = await supabase
-    .from('member_workout_sessions')
-    .select(SESSION_COLUMNS)
-    .order('started_at', { ascending: false })
-    .limit(limit)
-  if (error) throw new Error(`getRecentSessions failed: ${error.message}`)
-  return (data ?? []).map((r) => mapSessionRow(r as Record<string, unknown>))
-})
-
 export const SESSIONS_PER_PAGE = 5
 
 export interface SessionFilter {
@@ -82,16 +70,16 @@ export async function getSessionsPage({ days, program, page }: SessionFilter): P
   return { sessions: (data ?? []).map((r) => mapSessionRow(r as Record<string, unknown>)), total: count ?? 0 }
 }
 
-/** Names of the programs the member has logged, for the history filter. Throws on a query error. */
+/** Names of the programs in the newest 1,000 workouts, for the history filter; '' for one saved without a name. Throws on a query error. */
 export async function getLoggedPrograms(): Promise<string[]> {
   const supabase = await getServerClient()
   const { data, error } = await supabase
     .from('member_workout_sessions')
     .select('program_name')
     .order('started_at', { ascending: false })
-    .limit(500)
+    .limit(1000)
   if (error) throw new Error(`getLoggedPrograms failed: ${error.message}`)
-  return [...new Set((data ?? []).map((r) => String((r as { program_name: unknown }).program_name)))].filter(Boolean)
+  return [...new Set((data ?? []).map((r) => String((r as { program_name: unknown }).program_name)))]
 }
 
 /** Never throws: the workout screen must work without pre-filled weights. */

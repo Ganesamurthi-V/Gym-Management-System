@@ -70,11 +70,13 @@ export default async function WorkoutHistoryPage({ searchParams }: { searchParam
   const named = typeof params.workout === 'string' && params.workout ? params.workout : undefined
 
   // Both throw on a failed query on purpose: an error must not render as "no workouts".
-  const [programs, first] = await Promise.all([
+  const [logged, first] = await Promise.all([
     getLoggedPrograms(),
     getSessionsPage({ days: range.days, program: named, page }),
   ])
-  const workout = programs.find((p) => p === named)
+  // A name with results is real even when it is too old for the list.
+  const workout = named && (logged.includes(named) || first.total > 0) ? named : undefined
+  const programs = [...new Set([...logged, workout])].filter((p) => !!p)
   // A workout the member never logged means no filter, so ask again without it.
   const { sessions, total } = named && !workout ? await getSessionsPage({ days: range.days, page }) : first
   // A page past the end (an old link): back to the newest.
@@ -98,7 +100,7 @@ export default async function WorkoutHistoryPage({ searchParams }: { searchParam
         </nav>
       </MemberHero>
       <MemberBody>
-        {programs.length === 0 ? (
+        {logged.length === 0 ? (
           <p className="py-6 text-center text-slate-500">No workouts saved yet. Finish a guided workout and it appears here.</p>
         ) : (
           <>

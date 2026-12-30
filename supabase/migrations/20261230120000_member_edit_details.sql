@@ -30,6 +30,7 @@ BEGIN
   -- Callable with the public anon key and a member login, so the limits are checked here too.
   IF (NULLIF(p_emergency_phone, '') IS NOT NULL AND p_emergency_phone !~ '^[0-9]{10}$')
      OR char_length(COALESCE(p_email, '')) > 254
+     OR (NULLIF(btrim(p_email), '') IS NOT NULL AND btrim(p_email) !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$')
      OR char_length(COALESCE(p_area, '')) > 100
      OR char_length(COALESCE(p_emergency_name, '')) > 100 THEN
     RAISE EXCEPTION 'invalid_details' USING ERRCODE = '22023';

@@ -290,7 +290,7 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
       <Sheet
         open={confirmSelf !== null}
         onOpenChange={(open) => { if (!open) setConfirmSelf(null) }}
-        title="Mark today's workout as completed?"
+        title={`Mark ${isToday ? 'today' : dayName}'s workout as completed?`}
         description="All sets are saved as done, without weights. Use this when you trained without the app."
       >
         <div className="grid grid-cols-2 gap-2.5 pt-2">

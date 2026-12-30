@@ -72,8 +72,6 @@ const detailsSchema = z.object({
   emergencyPhone: phone.pipe(z.string().regex(/^(\d{10})?$/, 'Emergency phone needs 10 digits.')),
 })
 
-export type MemberDetails = z.input<typeof detailsSchema>
-
 /**
  * The member's own contact details. Like the switch above, `update_my_details()` finds the member from
  * `auth.uid()`; the email here is only the contact address, never the login. The phone number is left out on

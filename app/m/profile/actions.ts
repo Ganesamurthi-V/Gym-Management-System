@@ -66,7 +66,6 @@ export async function setLeaderboardVisibility(visible: unknown): Promise<Leader
 
 const phone = z.string().transform((v) => v.replace(/\D/g, ''))
 const detailsSchema = z.object({
-  phone: phone.pipe(z.string().length(10, 'Phone number needs 10 digits.')),
   email: z.union([z.literal(''), z.string().trim().max(254).email('Check the email address.')]),
   area: z.string().trim().max(100, 'Area is too long.'),
   emergencyName: z.string().trim().max(100, 'Name is too long.'),
@@ -77,7 +76,8 @@ export type MemberDetails = z.input<typeof detailsSchema>
 
 /**
  * The member's own contact details. Like the switch above, `update_my_details()` finds the member from
- * `auth.uid()`; the email here is only the contact address, never the login.
+ * `auth.uid()`; the email here is only the contact address, never the login. The phone number is left out on
+ * purpose: the gym's WhatsApp reminders go to it, so only the gym desk changes it.
  */
 export async function updateMyDetails(details: unknown): Promise<MemberDetailsResult> {
   const parsed = detailsSchema.safeParse(details)
@@ -99,7 +99,7 @@ export async function updateMyDetails(details: unknown): Promise<MemberDetailsRe
   const d = parsed.data
   const supabase = await getServerClient()
   const { data, error } = await supabase.rpc('update_my_details', {
-    p_phone: d.phone, p_email: d.email, p_area: d.area, p_emergency_name: d.emergencyName, p_emergency_phone: d.emergencyPhone,
+    p_email: d.email, p_area: d.area, p_emergency_name: d.emergencyName, p_emergency_phone: d.emergencyPhone,
   })
   if (error) {
     console.error('[updateMyDetails] failed', { code: error.code, message: error.message })

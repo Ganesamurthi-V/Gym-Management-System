@@ -132,7 +132,6 @@ export default async function ProfilePage() {
             <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">Personal details</h2>
             <EditDetails
               details={{
-                phone: member.phone ?? '',
                 email: member.email ?? '',
                 area: member.area ?? '',
                 emergencyName: member.emergency_name ?? '',

@@ -4440,9 +4440,9 @@ END;
 $$;
 
 -- A member's own contact details, from the member app.
--- Date of birth and blood group are left out on purpose: the gym desk changes those.
+-- Phone, date of birth and blood group are left out on purpose: the gym desk changes those
+-- (WhatsApp reminders go to the phone).
 CREATE OR REPLACE FUNCTION public.update_my_details(
-  p_phone           TEXT,
   p_email           TEXT,
   p_area            TEXT,
   p_emergency_name  TEXT,
@@ -4464,8 +4464,7 @@ BEGIN
     RAISE EXCEPTION 'member_app_not_allowed' USING ERRCODE = '42501';
   END IF;
   -- Callable with the public anon key and a member login, so the limits are checked here too.
-  IF p_phone IS NULL OR p_phone !~ '^[0-9]{10}$'
-     OR (NULLIF(p_emergency_phone, '') IS NOT NULL AND p_emergency_phone !~ '^[0-9]{10}$')
+  IF (NULLIF(p_emergency_phone, '') IS NOT NULL AND p_emergency_phone !~ '^[0-9]{10}$')
      OR char_length(COALESCE(p_email, '')) > 254
      OR char_length(COALESCE(p_area, '')) > 100
      OR char_length(COALESCE(p_emergency_name, '')) > 100 THEN
@@ -4473,8 +4472,7 @@ BEGIN
   END IF;
 
   UPDATE members
-     SET phone           = p_phone,
-         email           = NULLIF(btrim(p_email), ''),
+     SET email           = NULLIF(btrim(p_email), ''),
          area            = NULLIF(btrim(p_area), ''),
          emergency_name  = NULLIF(btrim(p_emergency_name), ''),
          emergency_phone = NULLIF(p_emergency_phone, '')
@@ -7824,8 +7822,8 @@ REVOKE ALL ON FUNCTION public.get_member_gamification()             FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.get_member_gamification()          TO authenticated;
 REVOKE ALL ON FUNCTION public.set_leaderboard_visibility(BOOLEAN)   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_leaderboard_visibility(BOOLEAN) TO authenticated;
-REVOKE ALL ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT, TEXT) TO authenticated;
+REVOKE ALL ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.update_my_details(TEXT, TEXT, TEXT, TEXT) TO authenticated;
 REVOKE ALL ON FUNCTION public.owner_switch_to_free()   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.owner_switch_to_free() TO authenticated;
 REVOKE ALL ON FUNCTION public.record_member_achievements(TEXT[])    FROM PUBLIC, anon;

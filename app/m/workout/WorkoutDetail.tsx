@@ -70,7 +70,8 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
   const [activeDay, setActiveDay] = useState<string>(TODAY_KEY)
   const [sessionStarted, setSessionStarted] = useState(false)
   // "Mark as done": the member trained without the phone, so the day is saved as done in one tap.
-  const [confirmSelf, setConfirmSelf] = useState(false)
+  // Holds the client_id made when the pop-up opens: a second quick tap on "Yes" re-sends the same workout, not a new one.
+  const [confirmSelf, setConfirmSelf] = useState<string | null>(null)
   // Day -> client_id of the self-logged session sent from this screen.
   const [selfIds, setSelfIds] = useState<Record<string, string>>({})
   const unsent = useUnsentWorkouts()
@@ -106,8 +107,9 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
 
   // Marked at once; the outbox holds it until the server confirms, and keeps it if that fails.
   function markDoneByMyself() {
-    const clientId = newClientId()
-    setConfirmSelf(false)
+    const clientId = confirmSelf
+    if (!clientId) return
+    setConfirmSelf(null)
     setSelfIds(ids => ({ ...ids, [activeDay]: clientId }))
     void saveWorkout({
       client_id: clientId,
@@ -278,7 +280,7 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
                 {otherDay && (
                   <button type="button" onClick={startSession} className={smallAction}>Train this day instead</button>
                 )}
-                <button type="button" onClick={() => setConfirmSelf(true)} className={smallAction}>Mark as done</button>
+                <button type="button" onClick={() => setConfirmSelf(newClientId())} className={smallAction}>Mark as done</button>
               </div>
             )}
           </div>
@@ -286,13 +288,13 @@ export default function WorkoutDetail({ program, lastWeights, memberId, mayStart
       )}
 
       <Sheet
-        open={confirmSelf}
-        onOpenChange={setConfirmSelf}
+        open={confirmSelf !== null}
+        onOpenChange={(open) => { if (!open) setConfirmSelf(null) }}
         title="Mark today's workout as completed?"
         description="All sets are saved as done, without weights. Use this when you trained without the app."
       >
         <div className="grid grid-cols-2 gap-2.5 pt-2">
-          <button type="button" onClick={() => setConfirmSelf(false)} className="pill-btn-outline px-3">Cancel</button>
+          <button type="button" onClick={() => setConfirmSelf(null)} className="pill-btn-outline px-3">Cancel</button>
           <button type="button" onClick={markDoneByMyself} className="pill-btn min-h-[50px] px-3 text-base">Yes, mark done</button>
         </div>
       </Sheet>

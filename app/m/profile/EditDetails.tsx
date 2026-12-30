@@ -7,7 +7,6 @@ import { Sheet } from '@/components/ui/motion/Sheet'
 import { updateMyDetails } from './actions'
 
 export interface EditableDetails {
-  phone: string
   email: string
   area: string
   emergencyName: string
@@ -15,7 +14,6 @@ export interface EditableDetails {
 }
 
 const FIELDS: ReadonlyArray<{ key: keyof EditableDetails; label: string } & InputHTMLAttributes<HTMLInputElement>> = [
-  { key: 'phone', label: 'Phone', type: 'tel', inputMode: 'numeric', autoComplete: 'tel-national' },
   { key: 'email', label: 'Email', type: 'email', inputMode: 'email', autoComplete: 'email' },
   { key: 'area', label: 'Area', type: 'text', autoComplete: 'address-level3', maxLength: 100 },
   { key: 'emergencyName', label: 'Emergency contact name', type: 'text', autoComplete: 'off', maxLength: 100 },
@@ -36,14 +34,13 @@ export function EditDetails({ details }: Readonly<{ details: EditableDetails }>)
 
   // Filled from the server's values each time it opens, so a refresh after saving shows through.
   function start() {
-    setValues({ ...details, phone: tenDigits(details.phone), emergencyPhone: tenDigits(details.emergencyPhone) })
+    setValues({ ...details, emergencyPhone: tenDigits(details.emergencyPhone) })
     setError(null)
     setOpen(true)
   }
 
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (digits(values.phone).length !== 10) return setError('Phone number needs 10 digits.')
     if (values.emergencyPhone && digits(values.emergencyPhone).length !== 10) return setError('Emergency phone needs 10 digits.')
     setSaving(true)
     setError(null)
@@ -84,7 +81,7 @@ export function EditDetails({ details }: Readonly<{ details: EditableDetails }>)
               />
             </label>
           ))}
-          <p className="text-[15px] leading-5 text-slate-500">To change your date of birth or blood group, ask the gym desk.</p>
+          <p className="text-[15px] leading-5 text-slate-500">To change your phone number, date of birth or blood group, ask the gym desk.</p>
           {error && <p role="alert" className="text-[15px] leading-5 text-red-600">{error}</p>}
           <div>
             <button type="submit" className="pill-btn" disabled={saving} aria-busy={saving}>

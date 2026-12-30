@@ -160,7 +160,7 @@ export const GAMIFICATION_TEMPLATE_COPY: Record<GamificationTemplateId, Gamifica
   gym_streak_at_risk: {
     category: 'MARKETING',
     bodyText:
-      'Hi *{{1}}*! 💪 Amazing consistency! You\'ve checked in for *{{2}}* consecutive days at *{{3}}*.\n\n🔥 Keep your streak alive! Head to the gym today and check in to maintain your streak. Don\'t let your hard-earned progress break — stay consistent and keep pushing towards your fitness goals! 🚀',
+      'Hi *{{1}}*! 💪 Amazing consistency! You\'ve built a check-in streak of *{{2}}* days at *{{3}}*.\n\n🔥 Keep your streak alive! Head to the gym today and check in to maintain your streak. Don\'t let your hard-earned progress break — stay consistent and keep pushing towards your fitness goals! 🚀',
     examples: ['Arjun', '5', 'Iron Temple'],
   },
   gym_weekly_goal_reached: {

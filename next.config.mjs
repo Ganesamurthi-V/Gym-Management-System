@@ -91,6 +91,10 @@ const nextConfig = {
   // On a push to main the workflow's `check` job has already run `tsc --noEmit`, so the deploy build skips
   // the repeat. Local and manual-dispatch builds leave this unset and still type check.
   typescript: { ignoreBuildErrors: process.env.SKIP_BUILD_TYPECHECK === 'true' },
+  async redirects() {
+    // Installed apps keep the home-screen shortcut to the removed card page.
+    return [{ source: '/m/membership/card', destination: '/m/membership', permanent: true }]
+  },
   // Inlined into the server code when set at build time, because it does not fit in Lambda's 4 KB of environment
   // variables (BUILD_ONLY in infra/sst.config.ts). Only server-only code reads it, so it stays out of the browser.
   env: process.env.RECORDING_EXCLUDED_GYM_IDS

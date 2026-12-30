@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatEventDate,
   goalSentence,
+  nextChallenge,
   previewSentence,
   rewardSentence,
 } from '@/lib/gamification/eventCopy'
@@ -89,5 +90,38 @@ describe('dates and previews', () => {
     expect(daysLeftText(e, '2026-11-05')).toBe('Ends today')
     expect(daysLeftText(e, '2026-11-04')).toBe('1 day left')
     expect(daysLeftText(e, '2026-10-30')).toBe('6 days left')
+  })
+})
+
+describe('nextChallenge', () => {
+  const event = {
+    title: 'December challenge', goalType: 'checkin_days' as const, goalTarget: 18, progress: 17, completed: false, sessionFilter: null,
+    startDate: '2026-12-01', endDate: '2026-12-31', rewardXp: 0, rewardText: 'a protein shake',
+  }
+  it('names what is left and the reward', () => {
+    expect(nextChallenge([event], '2026-12-30')).toEqual({ line: '1 more day for a protein shake', detail: 'December challenge: 17 of 18 days' })
+    expect(nextChallenge([{ ...event, progress: 16, rewardText: null }], '2026-12-30')?.line).toBe('2 more days to finish')
+  })
+  it('picks the one ending first', () => {
+    expect(nextChallenge([{ ...event, title: 'Later', endDate: '2027-01-10' }, event], '2026-12-30')?.detail).toContain('December')
+  })
+  it('skips one that cannot be finished in the days left', () => {
+    expect(nextChallenge([{ ...event, progress: 15 }], '2026-12-30')).toBeNull() // 3 to go, 2 days left
+    expect(nextChallenge([{ ...event, progress: 17 }], '2026-12-31')).not.toBeNull()
+    expect(nextChallenge([{ ...event, progress: 17 }], '2026-12-31', true)).toBeNull() // today is already counted
+    // The next one that can still be finished is shown instead.
+    expect(nextChallenge([{ ...event, progress: 15 }, { ...event, title: 'Later', endDate: '2027-01-10' }], '2026-12-30')?.detail).toContain('Later')
+  })
+  it('says which visits count when only mornings or evenings do', () => {
+    expect(nextChallenge([{ ...event, sessionFilter: 'morning' }], '2026-12-30')?.line).toBe('1 more morning for a protein shake')
+    expect(nextChallenge([{ ...event, sessionFilter: 'evening', progress: 16 }], '2026-12-30')?.line).toBe('2 more evenings for a protein shake')
+  })
+  it('skips finished, ended, upcoming and streak challenges', () => {
+    expect(nextChallenge([
+      { ...event, completed: true },
+      { ...event, endDate: '2026-12-29' },
+      { ...event, startDate: '2026-12-31' },
+      { ...event, goalType: 'streak_days' },
+    ], '2026-12-30')).toBeNull()
   })
 })

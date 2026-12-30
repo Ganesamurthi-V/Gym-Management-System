@@ -1085,9 +1085,12 @@ export async function cancelReminderCycles({
 /** Attendance loaded for every member of a gym: enough for the 7-day board plus a margin. */
 const NUDGE_WINDOW_DAYS = 10
 /**
- * A streak that fills the whole first window may be longer than the window, so those few
- * members get a second, deeper read. A streak older than this is reported as this long.
+ * A streak that fills the whole first window may be longer than the window, so those
+ * members get a second, deeper read. A weekend off does not break a streak, so one that fills
+ * the window can hold as few as 5 check-ins; one less leaves a margin at the edge.
  */
+const STREAK_REREAD_FROM = 4
+/** A streak older than this is reported as this long. */
 const STREAK_LOOKBACK_DAYS = 400
 /** PostgREST returns at most 1000 rows per request; a busy gym has more attendance than that. */
 const PAGE_SIZE = 1000
@@ -1216,7 +1219,7 @@ export async function runGamificationNudges(
   // A streak that reaches the edge of the window is cut off by it. Re-read those members
   // further back so the number in the message is the real one.
   const longStreakIds = [...rowsByMember.entries()]
-    .filter(([, rows]) => computeStreak(rows, now).streak >= NUDGE_WINDOW_DAYS - 2)
+    .filter(([, rows]) => computeStreak(rows, now).streak >= STREAK_REREAD_FROM)
     .map(([memberId]) => memberId)
   if (enabled.includes('gym_streak_at_risk') && longStreakIds.length > 0) {
     const deep = new Map<string, AttendanceStamp[]>()

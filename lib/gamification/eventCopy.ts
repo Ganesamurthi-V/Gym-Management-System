@@ -108,3 +108,26 @@ export function daysLeftText(
   if (left === 0) return 'Ends today'
   return `${plural(left, 'day')} left`
 }
+
+/**
+ * The running check-in challenge that ends first and is not finished yet, as one line: "1 more day for a protein shake".
+ * Streak and long-session challenges are left out: for them, one more visit may not be enough. So is one with fewer days
+ * left than visits needed. `cameToday`: today is already counted.
+ */
+export function nextChallenge(
+  events: readonly (RewardLike & { title: string; goalType: EventGoalType; sessionFilter: EventSessionFilter | null; startDate: DateString; endDate: DateString; goalTarget: number; progress: number; completed: boolean })[],
+  today: DateString,
+  cameToday = false,
+): { line: string; detail: string } | null {
+  const open = events
+    .filter(e => e.goalType === 'checkin_days' && !e.completed && e.startDate <= today && e.endDate >= today && e.progress < e.goalTarget)
+    .filter(e => e.goalTarget - e.progress <= diffDays(today, e.endDate) + (cameToday && !e.sessionFilter ? 0 : 1))
+    .sort((a, b) => a.endDate.localeCompare(b.endDate))[0]
+  if (!open) return null
+  const left = open.goalTarget - open.progress
+  const reward = rewardSentence(open)
+  return {
+    line: `${left} more ${open.sessionFilter ?? 'day'}${left === 1 ? '' : 's'} ${reward ? `for ${reward}` : 'to finish'}`,
+    detail: `${open.title}: ${open.progress} of ${plural(open.goalTarget, 'day')}`,
+  }
+}

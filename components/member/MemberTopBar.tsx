@@ -1,9 +1,10 @@
 import Link from 'next/link'
+import { BackLink } from '@/components/member/BackLink'
 import { ChevronLeft } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 type Props =
-  | { variant: 'root'; title: string; memberName: string; actions?: React.ReactNode }
+  | { variant: 'root'; title: string; actions?: React.ReactNode }
   | { variant: 'sub'; title: string; backHref: string; backLabel?: string; actions?: React.ReactNode }
 
 const circle =
@@ -35,25 +36,14 @@ export function MemberTopBar(props: Props) {
     <header className="sticky top-0 [@media(max-height:500px)]:relative z-[var(--z-sticky)] -mt-[env(safe-area-inset-top,0px)] bg-hero pt-[env(safe-area-inset-top,0px)] text-white">
       <div className="page-container flex h-[68px] items-center gap-1.5">
         {props.variant === 'sub' && (
-          <Link href={props.backHref} prefetch aria-label={props.backLabel ?? 'Back'} className={cn(circle, '-ml-2.5')}>
+          <BackLink href={props.backHref} label={props.backLabel ?? 'Back'} className={cn(circle, '-ml-2.5')}>
             <ChevronLeft aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
-          </Link>
+          </BackLink>
         )}
 
         <p className="min-w-0 flex-1 truncate text-[17px] font-semibold">{props.title}</p>
 
         {props.actions && <div className="flex shrink-0 items-center gap-1.5">{props.actions}</div>}
-
-        {props.variant === 'root' && (
-          <Link
-            href="/m/profile"
-            prefetch
-            aria-label="Your profile"
-            className={cn(circle, 'border border-hero-line bg-hero-raised text-[15px] font-semibold')}
-          >
-            {initialsOf(props.memberName)}
-          </Link>
-        )}
       </div>
     </header>
   )

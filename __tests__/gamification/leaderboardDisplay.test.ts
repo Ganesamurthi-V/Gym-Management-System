@@ -9,6 +9,7 @@ import {
   formatBoardValue,
   formatCount,
   motivationLine,
+  motivationWithoutRank,
   rankedRows,
   weeklyGoalProgress,
 } from '@/lib/gamification/leaderboardDisplay'
@@ -57,6 +58,16 @@ describe('formatBoardValue', () => {
     expect(formatBoardValue('all', 12.9)).toBe('12 XP')
     expect(formatBoardValue('streak', Number.NaN)).toBe('0-day streak')
     expect(formatCount(Number.POSITIVE_INFINITY)).toBe('0')
+  })
+})
+
+describe('motivationWithoutRank', () => {
+  it('never repeats the rank shown beside it', () => {
+    expect(motivationWithoutRank('week', [row('Ravi K.', 1, 5), me(1, 5)])).toBe('Tied with Ravi K. 1 more check-in puts you ahead.')
+    expect(motivationWithoutRank('week', [row('Ravi K.', 6, 4), me(7, 3)])).toBe('2 more check-ins to pass Ravi K.')
+    expect(motivationWithoutRank('week', [row('Asha R.', 1, 6), row('Dev S.', 3, 3), me(3, 3)])).toBe('4 more check-ins to pass Asha R.')
+    expect(motivationWithoutRank('week', [me(1, 3)])).toBe('Keep it going.')
+    expect(motivationWithoutRank('week', [])).toBeNull()
   })
 })
 

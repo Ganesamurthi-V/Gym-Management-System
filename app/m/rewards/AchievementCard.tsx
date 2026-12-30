@@ -1,31 +1,16 @@
 'use client'
 
-import { CalendarDays, Check, CreditCard, Dumbbell, Flame, Lock, Star, Sun, Trophy, type LucideIcon } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { spring } from '@/lib/motion'
-import { cn } from '@/lib/utils'
-import type { Achievement, AchievementCategory } from '@/lib/member/achievements/types'
+import { barFill, spring } from '@/lib/motion'
+import type { Achievement } from '@/lib/member/achievements/types'
 import { formatDate } from '@/lib/member/member-utils'
+import { AchievementBadge } from './AchievementBadge'
 
 /**
- * One badge: a round emblem (dark when earned, soft with a lock when not),
- * name, description, progress (locked and measurable), rarity and the date the
- * unlock was recorded.
+ * One badge: its medal (charcoal when earned, soft grey when not), name,
+ * description, progress (locked and measurable) and the date the unlock was
+ * recorded. The medal's shape shows the rarity.
  */
-
-const CATEGORY_ICONS: Record<AchievementCategory, LucideIcon> = {
-  attendance: CalendarDays,
-  streak: Flame,
-  workout: Dumbbell,
-  membership: CreditCard,
-  xp: Star,
-  special: Trophy,
-}
-
-const ICON_OVERRIDES: Record<string, LucideIcon> = {
-  'att-first-checkin': Check,
-  'spc-early-bird': Sun,
-}
 
 export default function AchievementCard({
   achievement,
@@ -35,9 +20,8 @@ export default function AchievementCard({
   /** Unlocked for the first time on this visit. */
   isNew?: boolean
 }) {
-  const { id, category, unlocked, unlockedAt, rarity, name, description, progress, requirement } = achievement
+  const { id, unlocked, unlockedAt, rarity, name, description, progress, requirement } = achievement
   const reduce = useReducedMotion()
-  const Icon = unlocked ? ICON_OVERRIDES[id] ?? CATEGORY_ICONS[category] : Lock
 
   const showProgress = !unlocked && progress !== undefined && requirement > 0
   const progressPct = showProgress ? Math.min(100, Math.round((progress! / requirement) * 100)) : 0
@@ -48,29 +32,22 @@ export default function AchievementCard({
       initial={unlocked && !reduce ? { scale: 0.85, opacity: 0 } : false}
       animate={{ scale: 1, opacity: 1 }}
       transition={spring}
-      className={cn('tile relative flex h-full flex-col items-center px-2.5 pb-3.5 pt-4 text-center', isNew && 'ring-2 ring-emphasis')}
+      className="relative flex h-full flex-col items-center text-center"
       role="article"
       aria-label={`${name}. ${isNew ? 'Newly earned' : unlocked ? 'Earned' : 'Locked'}. ${rarity} rarity.`}
     >
       {/* New-unlock marker */}
       {isNew && (
-        <span className="absolute right-2.5 top-2.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[13px] font-bold text-emerald-700">
+        <span className="absolute right-0 top-0 rounded-lg bg-emerald-50 px-2 py-0.5 text-[13px] font-bold text-emerald-700">
           New
         </span>
       )}
 
-      <span
-        aria-hidden="true"
-        className={cn(
-          'flex h-[68px] w-[68px] shrink-0 items-center justify-center rounded-full',
-          // The emblem stays dark in both themes, like the header panel.
-          unlocked ? 'bg-hero text-hero-silver shadow-[inset_0_0_0_4px_rgb(var(--c-hero)),inset_0_0_0_5px_#55595F]' : 'bg-slate-100 text-slate-600',
-        )}
-      >
-        <Icon className="h-[26px] w-[26px]" strokeWidth={1.75} />
+      <span aria-hidden="true" className="shrink-0">
+        <AchievementBadge id={id} rarity={rarity} locked={!unlocked} className="h-[76px] w-[76px]" />
       </span>
 
-      <p className="mt-2.5 max-w-full break-words text-base font-bold leading-[21px] text-slate-900">{name}</p>
+      <p className="mt-2 max-w-full break-words text-base font-bold leading-[21px] text-slate-900">{name}</p>
       <p className="max-w-full break-words text-sm leading-[19px] text-slate-500">{description}</p>
 
       {/* Recorded unlocks are permanent, so the date is what tells a member "you
@@ -82,22 +59,22 @@ export default function AchievementCard({
 
       {/* Progress bar (locked + measurable) */}
       {showProgress && (
-        <div className="mt-2 w-full">
-          <p className="mb-1.5 text-[13px] font-semibold tabular-nums text-slate-900">
-            {progress} of {requirement}
-          </p>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div className="mt-1.5 flex w-full flex-col items-center">
+          <div className="h-1.5 w-4/5 overflow-hidden rounded-full bg-slate-100">
             <motion.div
               className="h-full origin-left rounded-full bg-emphasis"
               initial={{ scaleX: reduce ? progressPct / 100 : 0 }}
-              animate={{ scaleX: progressPct / 100 }}
-              transition={reduce ? { duration: 0 } : spring}
+              // Most badges are below the fold: fill when the bar is scrolled into view, not unseen on load.
+              whileInView={{ scaleX: progressPct / 100 }}
+              viewport={{ once: true }}
+              transition={reduce ? { duration: 0 } : barFill}
             />
           </div>
+          <p className="mt-0.5 text-sm leading-[19px] tabular-nums text-slate-500">
+            {progress} of {requirement}
+          </p>
         </div>
       )}
-
-      <span className="mt-auto pt-2 text-[13px] font-medium capitalize text-slate-500">{rarity}</span>
     </motion.div>
   )
 }

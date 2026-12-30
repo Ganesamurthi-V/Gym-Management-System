@@ -15,16 +15,27 @@ import {
   gymToday,
   isInWindow,
   isValidDateString,
+  isWeekend,
   istDateOf,
   istMinutesOfDay,
   istToday,
   monthWindow,
   rollingWindow,
+  streakNextDue,
   weekWindow,
 } from '@/lib/gamification/periods'
 
 /** An instant given as IST wall-clock time. */
 const ist = (date: string, time: string) => new Date(`${date}T${time}:00+05:30`)
+
+describe('streakNextDue', () => {
+  it('is the next day, or Monday when only a weekend lies between', () => {
+    // Monday 21 to Sunday 27 December 2026.
+    const due = ['21', '22', '23', '24', '25', '26', '27'].map(d => streakNextDue(`2026-12-${d}`).slice(8))
+    expect(due).toEqual(['22', '23', '24', '25', '28', '28', '28'])
+    expect(['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28'].map(isWeekend)).toEqual([false, true, true, false])
+  })
+})
 
 describe('IST calendar date', () => {
   it('23:50 IST is still the same day', () => {

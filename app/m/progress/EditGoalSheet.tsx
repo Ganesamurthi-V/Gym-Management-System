@@ -60,7 +60,7 @@ export function EditGoalSheet({ profile, basis, today, open, setOpen, onDone }: 
           editing passed={passed}
           weight={targetWeight} days={targetDays} onWeight={setTargetWeight} onDays={setTargetDays}
         />
-        {error && <p role="alert" className="text-[15px] font-semibold text-red-600">{error}</p>}
+        {error && <p role="alert" className="animate-soft-fade text-[15px] font-semibold text-red-600">{error}</p>}
         <div className="flex gap-2.5">
           <button type="button" onClick={() => setOpen(false)} className="pill-btn-outline">Cancel</button>
           <button type="submit" disabled={saving} className="pill-btn min-h-[52px]">{saving ? 'Saving…' : 'Save'}</button>

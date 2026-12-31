@@ -627,5 +627,3 @@ export function getAlertGuide(fullKey: string): AlertGuide {
   if (/^cron:[a-z_]+:failed$/.test(key)) return EXACT['cron:whatsapp:failed']
   return GENERIC_GUIDE
 }
-
-export const ALERT_GUIDE_COUNT = Object.keys(EXACT).length + PREFIX.length

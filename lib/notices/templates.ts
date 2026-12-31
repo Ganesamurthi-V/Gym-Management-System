@@ -10,18 +10,16 @@ export interface NoticeTemplate {
   kind: NoticeKind
   title: string
   body: string
-  /** 'end-of-day' = relevant for one day only, so the composer pre-fills "Show until" with the event date hint. */
-  suggestExpiry?: 'none' | 'end-of-day'
 }
 
 export const NOTICE_TEMPLATES: readonly NoticeTemplate[] = [
   {
-    id: 'holiday-timings', label: 'Holiday timings', kind: 'holiday', suggestExpiry: 'end-of-day',
+    id: 'holiday-timings', label: 'Holiday timings', kind: 'holiday',
     title: 'Holiday timings',
     body: 'On [date] the gym will follow special holiday timings. Regular timings resume from [resume date]. Happy holidays to all our members!',
   },
   {
-    id: 'closed-today', label: 'Closed for the day', kind: 'closure', suggestExpiry: 'end-of-day',
+    id: 'closed-today', label: 'Closed for the day', kind: 'closure',
     title: 'Gym closed on [date]',
     body: 'The gym will remain closed on [date] for the day. We reopen on [resume date]. Sorry for the inconvenience.',
   },
@@ -46,7 +44,7 @@ export const NOTICE_TEMPLATES: readonly NoticeTemplate[] = [
     body: 'Please welcome our new trainer, who joined on [date]. Ask at the front desk to book a session.',
   },
   {
-    id: 'equipment-maintenance', label: 'Equipment maintenance', kind: 'info', suggestExpiry: 'end-of-day',
+    id: 'equipment-maintenance', label: 'Equipment maintenance', kind: 'info',
     title: 'Equipment under maintenance',
     body: 'Some equipment will be out of use from [from date] to [to date] for servicing. Please use other equipment in the meantime. Thank you for your patience.',
   },

@@ -135,6 +135,22 @@ describe('tools', () => {
     expect(r).toMatchObject({ ok: true, data: { total: { amount: 1250 }, memberships: { amount: 1100 }, dues_collected: { amount: 100 }, inventory_sales: { amount: 50 } } })
   })
 
+  it('revenue_report counts rows past the 1000-row page', async () => {
+    const pages = <T>(row: T) => [
+      { data: Array.from({ length: 1000 }, () => row), error: null },
+      { data: [row], error: null },
+    ]
+    const { ctx, calls } = makeCtx({
+      memberships: pages({ amount: 10, admission_fee: 0, due_amount: 0, payment_mode: 'upi', created_at: '2026-12-02T05:00:00Z', start_date: '2026-12-02', member: { is_imported: false } }),
+      due_payments: pages({ amount: 1, payment_mode: 'cash' }),
+      inventory_sales: pages({ total_price: 2, payment_mode: 'card' }),
+    })
+    const r = await tool('revenue_report').handler({ period: 'this_month' } as never, ctx)
+    expect(r).toMatchObject({ ok: true, data: { memberships: { amount: 10010 }, dues_collected: { amount: 1001 }, inventory_sales: { amount: 2002 }, transactions: 3003 } })
+    for (const c of calls) expect(c.filters).toContainEqual(['order', 'id'])
+    expect(calls.map(c => c.filters.find(f => f[0] === 'range')?.slice(1))).toEqual(expect.arrayContaining([[0, 999], [1000, 1999]]))
+  })
+
   it('get_member returns NOT_FOUND for another gym or unknown id', async () => {
     const { ctx } = makeCtx({ members: { data: [], error: null } })
     expect(await tool('get_member').handler({ member: 'GF0099' } as never, ctx)).toMatchObject({ ok: false, code: 'NOT_FOUND' })

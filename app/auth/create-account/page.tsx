@@ -53,7 +53,7 @@ function EmailSentScreen({ email }: { email: string }) {
       const res = await fetch('/api/auth/resend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, type: 'signup' }),
+        body: JSON.stringify({ email }),
       })
 
       setResending(false)

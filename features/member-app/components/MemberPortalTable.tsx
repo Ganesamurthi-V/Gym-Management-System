@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import type { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { ActionError } from '@/lib/optimistic/errors'
 import { applyRowAction, markBusy, unwrapMessage, type PortalRow as MemberPortalRow } from '../utils/optimistic'
-import { useFilteredRows, useRowSelection, useTableFilters } from '../hooks/useMemberAppFilters'
+import { useFilteredRows, useRowSelection } from '../hooks/useMemberAppFilters'
 import {
   APP_USE_LABEL, APP_USE_TONE, appUseStatus, duplicatePhones, lastOpenedText,
 } from '../utils/appStatus'
@@ -64,10 +64,10 @@ export default function MemberPortalTable({
 }) {
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<FilterId>('all')
-  const filters = useTableFilters<AppUseStatus>()
+  const [search, setSearch] = useState('')
 
   const statuses = useMemo<AppUseStatus[]>(() => (filter === 'all' ? [] : [filter]), [filter])
-  const filtered = useFilteredRows(rows, { search: filters.search, statuses, from: '', to: '' }, {
+  const filtered = useFilteredRows(rows, { search, statuses }, {
     searchText: row => `${row.memberName} ${row.memberNumber} ${row.phone}`,
     status: appUseStatus,
   })
@@ -155,8 +155,8 @@ export default function MemberPortalTable({
     <Card className="!p-4 sm:!p-6">
       <div className="mb-4">
         <SearchInput
-          value={filters.search}
-          onChange={value => { filters.setSearch(value); setPage(1) }}
+          value={search}
+          onChange={value => { setSearch(value); setPage(1) }}
           placeholder="Search name, ID or phone"
         />
       </div>

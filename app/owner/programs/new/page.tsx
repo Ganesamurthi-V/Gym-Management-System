@@ -4,12 +4,13 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import ProgramSetupForm, { ProgramSetupData } from '@/components/programs/ProgramSetupForm'
-import ExerciseBuilder from '@/components/programs/ExerciseBuilder'
+import ExerciseBuilder, { ExerciseInstance } from '@/components/programs/ExerciseBuilder'
 
 export default function CreateProgramPage() {
   const [step, setStep] = useState(1)
   // Kept here because the builder unmounts when the owner goes back to step 1.
   const [newId] = useState(() => crypto.randomUUID())
+  const [schedule, setSchedule] = useState<Record<string, ExerciseInstance[]>>()
   const [programData, setProgramData] = useState<ProgramSetupData>({
     name: '',
     summary: '',
@@ -57,7 +58,11 @@ export default function CreateProgramPage() {
           <ExerciseBuilder
             newId={newId}
             programData={programData}
-            onBack={() => setStep(1)}
+            initialSchedule={schedule}
+            onBack={latest => {
+              setSchedule(latest)
+              setStep(1)
+            }}
           />
         )}
       </div>

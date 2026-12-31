@@ -1,15 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, FlatList, RefreshControl, ActivityIndicator } from 'react-native';
 
-import { CacheKeys, invalidate, peek, write } from '@/lib/cache';
+import { CacheKeys, invalidate, optimistic } from '@/lib/cache';
 import { useCachedQuery } from '@/lib/use-cached-query';
 import { useAppTheme } from '@/lib/theme';
-import { refreshEmailInbox, useEmailRefresher, useOpenEmailThreads } from '@/lib/email-sync';
+import { useEmailRefresher, useOpenEmailThreads } from '@/lib/email-sync';
 import {
   fetchEmailThreads, deleteEmailThread, deleteAllEmailThreads, setEmailThreadStatus,
   type EmailThread, type EmailThreadStatus, type EmailThreadsResponse,
 } from '@/lib/api';
+import {
+  byNewest, listCleared, registerOlderRows, threadMoved, threadRemoved, type UnsentEmail,
+} from '@/lib/email-optimistic';
+import { dropUnsent, useUnsent } from '@/lib/unsent';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
+import { UnsentCard } from '@/components/dashboard/UnsentCard';
 import { EmailRow } from '@/components/EmailRow';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -26,7 +31,9 @@ type Props = TabScreenProps<'Inbox'>;
  *
  * The first page of each list comes from the shared cache, so switching to this tab paints
  * at once and a new message arrives through the single realtime subscription in
- * email-sync.ts. Older pages load on scroll and live only in this screen's state.
+ * email-sync.ts. Older pages load on scroll and live only in this screen's state, where the
+ * cache cannot roll them back, so each action on them (here or on the thread screen) is undone
+ * by hand if the server refuses.
  */
 export default function InboxScreen({ navigation }: Props) {
   const { colors } = useAppTheme();
@@ -45,86 +52,102 @@ export default function InboxScreen({ navigation }: Props) {
   const current = status === 'open' ? open : archived;
   const first = current.data?.threads ?? [];
 
-  // Pages beyond the first. Reset whenever the first page changes, so a refresh or a new
-  // message never leaves stale older rows stacked under fresh ones.
+  // Pages beyond the first. They are only dropped on a tab change, pull-to-refresh and
+  // delete-all, so removing or receiving a row never makes a scrolled list jump back.
   const [extra, setExtra] = useState<EmailThread[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  // undefined until an older page is loaded: the next one then follows the first page.
+  const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
   const [loadingMore, setLoadingMore] = useState(false);
-  // Keyed on what the first page contains, not on the data object: every silent refresh
-  // (focus, realtime hint) writes a new object, and resetting on that threw away the older
-  // pages the admin had scrolled to even when nothing had changed.
-  const firstKey = `${status}|${current.data?.nextCursor ?? ''}|${first.map(t => `${t.id}:${t.last_message_at}`).join(',')}`;
-  const dataRef = useRef(current.data);
-  dataRef.current = current.data;
-  useEffect(() => {
+  // Bumped on every reset, so a page requested before it (say, on the other tab) is ignored.
+  const generation = useRef(0);
+  const cursor = olderCursor === undefined ? current.data?.nextCursor : olderCursor;
+
+  const resetOlder = useCallback(() => {
+    generation.current += 1;
     setExtra([]);
-    setCursor(dataRef.current?.nextCursor ?? null);
-  }, [firstKey]);
+    setOlderCursor(undefined);
+    setLoadingMore(false);
+  }, []);
+
+  // New mail pushes the last row off a full first page. The older pages start after it, so
+  // it is moved there or it would vanish. A shorter page means a row was removed instead.
+  const firstPage = current.data?.threads;
+  const shown = useRef({ status, rows: firstPage });
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = { status, rows: firstPage };
+    if (olderCursor === undefined || before.status !== status || !before.rows || !firstPage?.length) return;
+    if (firstPage.length < before.rows.length) return;
+    const oldest = firstPage[firstPage.length - 1].last_message_at;
+    const pushed = before.rows.filter(t => t.last_message_at < oldest && !firstPage.some(x => x.id === t.id));
+    if (pushed.length) setExtra(prev => [...pushed, ...prev.filter(x => !pushed.some(p => p.id === x.id))]);
+  }, [firstPage, status, olderCursor]);
 
   const loadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
+    const asked = generation.current;
     setLoadingMore(true);
     try {
       const page = await fetchEmailThreads(status, cursor);
+      if (asked !== generation.current) return;
       setExtra(prev => [...prev, ...page.threads]);
-      setCursor(page.nextCursor);
+      setOlderCursor(page.nextCursor);
     } catch {
       // Leave the cursor as it was: the next scroll to the end tries again.
     } finally {
-      setLoadingMore(false);
+      if (asked === generation.current) setLoadingMore(false);
     }
   }, [cursor, loadingMore, status]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    resetOlder();
     try { await current.refresh(); } finally { setRefreshing(false); }
-  }, [current]);
+  }, [current, resetOlder]);
 
-  const threads = [...first, ...extra];
+  const firstIds = new Set(first.map(t => t.id));
+  const threads = [...first, ...extra.filter(t => !firstIds.has(t.id))];
 
-  // The row has already slid away: remove it from the shared first-page cache (which also
-  // fixes the tab's unread badge) and from any older pages held here, then tell the server.
-  // A refusal puts the real list back through the refresh.
-  const onDeleteOne = useCallback((t: EmailThread) => {
-    const key = CacheKeys.emailThreads(status);
-    const cur = peek<EmailThreadsResponse>(key)?.data;
-    if (cur) {
-      write<EmailThreadsResponse>(key, {
-        ...cur,
-        threads: cur.threads.filter(x => x.id !== t.id),
-        unreadTotal: status === 'open' ? Math.max(0, cur.unreadTotal - t.unread_count) : cur.unreadTotal,
+  /** Changes or removes (null) a row of the older pages at once, and returns how to undo it. */
+  const extraRef = useRef(extra);
+  extraRef.current = extra;
+  const changeOlder = useCallback((id: string, apply: (row: EmailThread) => EmailThread | null) => {
+    const row = extraRef.current.find(x => x.id === id);
+    const next = row && apply(row);
+    if (!row || next === row) return () => {};
+    const asked = generation.current;
+    setExtra(prev => (next ? prev.map(x => (x.id === id ? next : x)) : prev.filter(x => x.id !== id)));
+    return () => {
+      if (asked !== generation.current) return;
+      setExtra(prev => {
+        // A changed row is only restored while it is still there as this change left it.
+        if (next) return prev.map(x => (x === next ? row : x));
+        return prev.some(x => x.id === id) ? prev : [...prev, row].sort(byNewest);
       });
-    }
-    setExtra(prev => prev.filter(x => x.id !== t.id));
-    invalidate(CacheKeys.emailThread(t.id));
-    deleteEmailThread(t.id).catch(e => {
-      toast.show(`Could not delete: ${e?.message ?? 'Please try again.'}`, 'error');
-      current.refresh();
-    });
-  }, [status, current]);
+    };
+  }, []);
+  useEffect(() => registerOlderRows(changeOlder), [changeOlder]);
 
-  // Swipe left: archive (from Inbox) or move back to the inbox (from Archived). The row has
-  // already slid away, so it leaves this list at once; the other list is marked stale so it
-  // shows the thread the next time it is opened.
+  const onDeleteOne = useCallback((t: EmailThread) => {
+    const putBack = changeOlder(t.id, () => null);
+    optimistic(threadRemoved(t.id), () => deleteEmailThread(t.id), `email-thread:${t.id}`)
+      .then(() => invalidate(CacheKeys.emailThread(t.id)))
+      .catch(e => {
+        putBack();
+        toast.show(`Could not delete: ${e?.message ?? 'Please try again.'}`, 'error');
+      });
+  }, [changeOlder]);
+
+  // Swipe left: archive (from Inbox) or move back to the inbox (from Archived).
   const onMoveOne = useCallback((t: EmailThread) => {
     const target: EmailThreadStatus = status === 'open' ? 'archived' : 'open';
-    const key = CacheKeys.emailThreads(status);
-    const cur = peek<EmailThreadsResponse>(key)?.data;
-    if (cur) {
-      write<EmailThreadsResponse>(key, {
-        ...cur,
-        threads: cur.threads.filter(x => x.id !== t.id),
-        unreadTotal: status === 'open' ? Math.max(0, cur.unreadTotal - t.unread_count) : cur.unreadTotal,
-      });
-    }
-    setExtra(prev => prev.filter(x => x.id !== t.id));
-    setEmailThreadStatus(t.id, target)
-      .then(() => { invalidate(CacheKeys.emailThreads(target)); refreshEmailInbox(); })
+    const putBack = changeOlder(t.id, () => null);
+    optimistic(threadMoved(t, target), () => setEmailThreadStatus(t.id, target), `email-thread:${t.id}`)
       .catch(e => {
+        putBack();
         toast.show(`Could not move: ${e?.message ?? 'Please try again.'}`, 'error');
-        current.refresh();
       });
-  }, [status, current]);
+  }, [status, changeOlder]);
 
   const onDeleteAll = useCallback(async () => {
     const label = status === 'open' ? 'Inbox' : 'Archived';
@@ -135,24 +158,27 @@ export default function InboxScreen({ navigation }: Props) {
       destructive: true,
     });
     if (!ok) return;
-    const key = CacheKeys.emailThreads(status);
-    const cur = peek<EmailThreadsResponse>(key)?.data;
-    write<EmailThreadsResponse>(key, {
-      threads: [], nextCursor: null, unreadTotal: status === 'open' ? 0 : (cur?.unreadTotal ?? 0),
-    });
-    setExtra([]);
-    setCursor(null);
-    deleteAllEmailThreads(status).catch(e => {
-      toast.show(`Could not delete: ${e?.message ?? 'Please try again.'}`, 'error');
-      current.refresh();
-    });
-  }, [status, current, confirm]);
+    const before = { extra, olderCursor };
+    resetOlder();
+    const asked = generation.current;
+    optimistic(listCleared(status), () => deleteAllEmailThreads(status))
+      .catch(e => {
+        if (asked === generation.current) {
+          setExtra(before.extra);
+          setOlderCursor(before.olderCursor);
+        }
+        toast.show(`Could not delete: ${e?.message ?? 'Please try again.'}`, 'error');
+      });
+  }, [status, confirm, extra, olderCursor, resetOlder]);
+
+  // New emails that failed to send, each kept until it is sent again or thrown away.
+  const unsent = useUnsent<UnsentEmail>('email');
 
   return (
     <View className="flex-1 bg-background">
       <Tabs
         value={status}
-        onValueChange={v => setStatus(v === 'archived' ? 'archived' : 'open')}
+        onValueChange={v => { resetOlder(); setStatus(v === 'archived' ? 'archived' : 'open'); }}
         className="m-4 mb-0"
       >
         <TabsList className="w-full">
@@ -184,6 +210,19 @@ export default function InboxScreen({ navigation }: Props) {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />}
         onEndReached={loadMore}
         onEndReachedThreshold={0.4}
+        ListHeaderComponent={
+          <>
+            {unsent.map(u => (
+              <UnsentCard
+                key={u.id}
+                className="mx-4 mb-2"
+                preview={[u.contact?.name || u.contact?.email, u.subject].filter(Boolean).join(': ')}
+                onOpen={() => navigation.navigate('EmailCompose', { unsentId: u.id })}
+                onDiscard={() => dropUnsent('email', u.id)}
+              />
+            ))}
+          </>
+        }
         renderItem={({ item }) => (
           <SwipeToDelete
             onDelete={() => onDeleteOne(item)}

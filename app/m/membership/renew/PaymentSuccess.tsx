@@ -38,8 +38,9 @@ export default function PaymentSuccess({
     <>
       {applied && <Confetti />}
 
-      <MemberHero overlap>
-        <div className="flex flex-col items-center pt-5 text-center" role="status" aria-live="polite">
+      {/* No top bar here; the panel takes its place, up under the status bar. */}
+      <MemberHero className="-mt-[env(safe-area-inset-top,0px)] pt-[env(safe-area-inset-top,0px)]">
+        <div className="flex flex-col items-center pt-7 text-center [@media(max-height:500px)]:pt-4" role="status" aria-live="polite">
           <motion.div initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={spring}>
             <DialRing size={128} value={applied ? 1 : 0.5} label={applied ? 'Paid' : 'Waiting'}>
               {applied
@@ -53,13 +54,13 @@ export default function PaymentSuccess({
               ? receipt.kind === 'renewal' ? 'Your membership is renewed.' : 'Your dues are updated.'
               : `${gymName || 'Your gym'} will confirm it shortly.`}
           </HeroText>
-          <p className="mt-3.5 text-5xl font-semibold leading-[54px] tracking-[-0.02em]">{formatCurrency(amount)}</p>
+          <p className="mt-1.5 break-words text-[44px] font-bold leading-[50px] tracking-[-0.02em]">{formatCurrency(amount)}</p>
         </div>
       </MemberHero>
 
-      <MemberBody overlap>
-        <motion.div initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...spring, delay: 0.15 }}>
-          <OrderSummary title="Receipt" className="tile-float">
+      <MemberBody>
+        <motion.div data-steady initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ ...spring, delay: 0.15 }}>
+          <OrderSummary title="Receipt">
             {rows.map((r) => <SummaryRow key={r.label} label={r.label} value={r.value} />)}
             <SummaryRow label="Paid to" value={gymName || 'your gym'} />
             <SummaryRow label="Paid on" value={fmtDateTime(receipt.confirmedAt)} />

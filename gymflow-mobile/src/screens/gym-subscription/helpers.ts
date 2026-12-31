@@ -84,6 +84,20 @@ export function approveMessage(plan: ApprovablePlan, gymName: string, amount?: n
   return `Approve the payment for ${gymName} and activate ${planPhrase(plan, amount)}?`;
 }
 
+const PERIOD_DAYS: Record<string, number> = { trial: 14, monthly: 30, quarterly: 90, yearly: 365 };
+
+/*
+  How full the "Days Remaining" bar is: days left over one period of the plan. The start
+  date cannot be used, as renewals leave it unchanged. No end date (null) is a full bar.
+*/
+export function daysLeftRatio(days: number | null, period: string): number {
+  if (days === null) return 1;
+  if (days <= 0) return 0;
+  const total = PERIOD_DAYS[period];
+  // More than one period left (renewed early) is still just a full bar.
+  return total ? Math.min(1, days / total) : 1;
+}
+
 /** Status dot tone for the subscription status badge (was getStatusColor). */
 export function statusTone(status: string): StatusTone {
   switch (status) {

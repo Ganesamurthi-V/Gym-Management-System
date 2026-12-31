@@ -112,4 +112,4 @@ export function authenticateMcpRequest(req: Request): Promise<McpAuthResult> {
   return getDefaultAuthenticator()(req)
 }
 
-export { mcpResourceUrl, mcpResourceMetadataUrl, mcpChallengeHeaders } from '@/lib/mcp/resource'
+export { mcpChallengeHeaders } from '@/lib/mcp/resource'

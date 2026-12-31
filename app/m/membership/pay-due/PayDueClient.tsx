@@ -6,9 +6,10 @@ import { CheckCircle2, Clock, AlertCircle } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
 import { DialRing } from '@/components/member/DialRing'
 import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { MemberTopBar } from '@/components/member/MemberTopBar'
 import { DetailRows } from '@/components/member/Rows'
 import type { RenewalPageData } from '@/types/renewal'
-import UpiPayPanel from '../renew/UpiPayPanel'
+import UpiPayPanel, { focusRing } from '../renew/UpiPayPanel'
 import ProofUpload from '../renew/ProofUpload'
 import { useRefresh } from '@/lib/hooks/useRefresh'
 import { submitProof } from '../renew/submitProof'
@@ -18,6 +19,8 @@ import PaymentSuccess from '../renew/PaymentSuccess'
 import { CheckoutBar, CheckoutBarSpacer, OrderSummary, SummaryRow } from '../renew/CheckoutParts'
 
 const APPROVED_VISIBLE_MS = 3 * 24 * 60 * 60 * 1000
+
+const topBar = <MemberTopBar variant="sub" title="Pay dues" backHref="/m/membership" />
 
 export default function PayDueClient({ data }: { data: RenewalPageData }) {
   const [, refreshPage] = useRefresh()
@@ -76,19 +79,22 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     )
   }
 
-  const approvedNote = 'flex items-center gap-2 rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-[15px] font-bold text-emerald-700'
+  const approvedNote = 'flex items-center gap-2 rounded-2xl bg-emerald-50 p-4 text-[15px] font-bold text-emerald-700'
   // The header of the screens that ask for money: the balance is the page's heading.
   const duesHero = (
-    <MemberHero overlap>
-      <p className="mt-1 text-base leading-[22px] text-hero-muted">Pending dues</p>
-      <HeroTitle className="text-[52px] leading-[60px] tracking-[-0.03em]">{formatCurrency(pendingDue)}</HeroTitle>
-      <HeroText className="break-words">{options.gymName}</HeroText>
-    </MemberHero>
+    <>
+      {topBar}
+      <MemberHero>
+        <p className="text-base leading-[22px] text-hero-muted">Pending dues</p>
+        <HeroTitle className="break-words text-5xl leading-[54px]">{formatCurrency(pendingDue)}</HeroTitle>
+      </MemberHero>
+    </>
   )
 
   if (pendingDue === 0) {
     return (
       <>
+        {topBar}
         <MemberHero>
           <HeroTitle>You have no pending dues</HeroTitle>
           <HeroText className="mt-0.5">Nothing to pay right now.</HeroText>
@@ -109,7 +115,8 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
   if (latestDue?.status === 'pending') {
     return (
       <>
-        <MemberHero overlap>
+        {topBar}
+        <MemberHero>
           <div className="flex flex-col items-center pb-1 pt-2.5 text-center" aria-live="polite">
             <DialRing size={148} value={0.5} label="Waiting">
               <Clock aria-hidden="true" className="h-11 w-11" strokeWidth={1.75} />
@@ -118,8 +125,8 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
             <HeroText className="mt-0.5">They will confirm your payment.</HeroText>
           </div>
         </MemberHero>
-        <MemberBody overlap>
-          <section aria-label="Your payment" className="tile-float px-[18px] py-1">
+        <MemberBody>
+          <section aria-label="Your payment">
             <DetailRows rows={[{ label: 'Amount', value: formatCurrency(latestDue.amount) }]} />
           </section>
           <p className="my-1 text-center text-base leading-[23px] text-slate-500">You&apos;ll get a confirmation when it&apos;s approved.</p>
@@ -134,10 +141,8 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
     return (
       <>
         {duesHero}
-        <MemberBody overlap>
-          <section className="tile-float p-[18px]">
-            <p className="text-base font-bold text-slate-900">Please pay your dues at the front desk.</p>
-          </section>
+        <MemberBody>
+          <p className="text-base font-bold text-slate-900">Please pay your dues at the front desk.</p>
           {backLink}
         </MemberBody>
       </>
@@ -164,14 +169,18 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
   }
 
   const stepTitle = 'text-[19px] font-bold leading-[25px] text-slate-900'
-  const notice = latestDue?.status === 'rejected' || recentlyApproved
+  // Half is rounded to a whole rupee; with ₹1 owed it would just repeat "All".
+  const chips = [
+    ...(pendingDue >= 2 ? [{ label: 'Half', value: Math.round(pendingDue / 2) }] : []),
+    { label: 'All', value: pendingDue },
+  ]
 
   return (
     <>
       {duesHero}
-      <MemberBody overlap>
+      <MemberBody>
         {latestDue?.status === 'rejected' && (
-          <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
+          <div className="rounded-2xl bg-amber-50 p-4" role="status">
             <p className="flex items-center gap-2 text-[15px] font-bold text-amber-700">
               <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
               Your last payment was not approved
@@ -187,11 +196,17 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
           </p>
         )}
 
-        <section aria-labelledby="amount-title" className={cn('p-[18px]', notice ? 'tile' : 'tile-float')}>
-          <h2 id="amount-title" className="mb-2 text-[15px] font-semibold leading-5 text-slate-900">
+        <section aria-labelledby="amount-title">
+          <h2 id="amount-title" className="mb-2 text-[17px] font-bold leading-[22px] text-slate-900">
             <label htmlFor="due-amount">{options.online ? 'Amount to pay' : '1. Amount to pay'}</label>
           </h2>
-          <div className="flex min-h-[60px] items-center gap-3 rounded-[18px] border border-surface-border bg-surface-secondary px-4 focus-within:ring-2 focus-within:ring-emphasis">
+          <div
+            className={cn(
+              'flex min-h-[64px] items-center gap-1.5 rounded-[14px] border-2 px-4 text-[28px] font-bold text-slate-900 focus-within:ring-2 focus-within:ring-emphasis',
+              amountError ? 'border-red-600' : 'border-emphasis',
+            )}
+          >
+            <span aria-hidden="true">₹</span>
             <input
               id="due-amount"
               type="text"
@@ -200,25 +215,42 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
               value={amountText}
               onChange={(e) => setAmountText(e.target.value)}
               aria-invalid={!!amountError}
-              aria-describedby={amountError ? 'due-amount-hint due-amount-error' : 'due-amount-hint'}
-              className="min-h-[56px] w-full min-w-0 flex-1 bg-transparent text-2xl font-semibold text-slate-900 focus:outline-none"
+              aria-describedby={amountError ? 'due-amount-error' : 'due-amount-hint'}
+              className="min-h-[56px] w-full min-w-0 flex-1 bg-transparent focus:outline-none"
             />
-            <span aria-hidden="true" className="shrink-0 text-base text-slate-500">rupees</span>
           </div>
-          <p id="due-amount-hint" className="mt-1.5 text-sm leading-[19px] text-slate-500">Lower it to pay part of your dues.</p>
-          {amountError && (
-            <p id="due-amount-error" className="mt-1 text-[15px] font-medium text-red-600">{amountError}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {chips.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                onClick={() => setAmountText(String(c.value))}
+                className={cn('min-h-[44px] rounded-xl bg-slate-100 px-3.5 text-base font-bold text-slate-900', focusRing)}
+              >
+                {c.label}, {formatCurrency(c.value)}
+              </button>
+            ))}
+          </div>
+          {amountError ? (
+            <p id="due-amount-error" role="status" className="animate-soft-fade mt-2.5 text-base font-medium text-red-600">{amountError}</p>
+          ) : (
+            <p id="due-amount-hint" className="mt-2.5 text-base text-slate-500">You can pay a part now and the rest later.</p>
           )}
         </section>
 
-        {options.online && !amountError && (
-          <>
+        {!amountError && (
+          <div className="border-t border-surface-border">
             <OrderSummary>
               <SummaryRow label="Paying now" value={formatCurrency(amount)} />
               <SummaryRow label="Left after this" value={formatCurrency(pendingDue - amount)} />
             </OrderSummary>
+          </div>
+        )}
+
+        {options.online && !amountError && (
+          <>
             <CheckoutBarSpacer />
-            <CheckoutBar total={amount}>
+            <CheckoutBar>
               {/* Keyed on the balance so a partial payment leaves a fresh button for the rest. */}
               <RazorpayPayButton
                 key={pendingDue}
@@ -232,14 +264,14 @@ export default function PayDueClient({ data }: { data: RenewalPageData }) {
         )}
 
         {!options.online && upi && !amountError && (
-          <section aria-labelledby="pay-title">
+          <section aria-labelledby="pay-title" className="border-t border-surface-border pt-4">
             <h2 id="pay-title" className={stepTitle}>2. Pay {formatCurrency(amount)}</h2>
             <UpiPayPanel upi={upi} amount={amount} note="Dues payment" />
           </section>
         )}
 
         {!options.online && (
-          <section aria-labelledby="proof-title">
+          <section aria-labelledby="proof-title" className="border-t border-surface-border pt-4">
             <h2 id="proof-title" className={stepTitle}>3. Send your payment proof</h2>
             <ProofUpload onSubmit={submit} disabled={!!amountError} />
           </section>

@@ -28,25 +28,6 @@ export type RazorpayReviewReason =
   | 'refunded_before_apply'
   | 'repeat_payment'
 
-/** A razorpay_payment_attempts row as the owner list reads it (RLS, user session). */
-export interface RazorpayPaymentAttemptRow {
-  id: string
-  gym_id: string
-  member_id: string
-  kind: OnlinePaymentKind
-  plan_name: string
-  /** Whole rupees. */
-  amount: number
-  method: string | null
-  status: RazorpayAttemptStatus
-  review_reason: RazorpayReviewReason | null
-  excess_amount: number
-  refunded_paise: number
-  disputed: boolean
-  created_at: string
-  applied_at: string | null
-}
-
 /** POST /api/member/payments/razorpay/order: `data` on success. */
 export interface RazorpayOrderResponse {
   attemptId: string
@@ -69,17 +50,6 @@ export interface RazorpayVerifyResponse {
   /** Rupees collected, dues only. */
   collected?: number
 }
-
-export type RazorpayOrderErrorCode =
-  | 'NOT_CONNECTED'
-  | 'INVALID_PLAN'
-  | 'NO_PLANS'
-  | 'NOTHING_DUE'
-  | 'INVALID_AMOUNT'
-  | 'ALREADY_PENDING'
-  | 'RATE_LIMITED'
-  | 'FORBIDDEN'
-  | 'GATEWAY_ERROR'
 
 /** What apply_razorpay_payment() returns. Only 'applied' runs side effects. */
 export type RazorpayApplyResult =

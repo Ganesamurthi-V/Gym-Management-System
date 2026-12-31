@@ -51,12 +51,6 @@ describe('members actions refuse a lapsed or banned gym', () => {
     const { exportMembersToExcelAction } = await import('@/app/owner/members/actions')
     expect(await exportMembersToExcelAction('g1', 'all', '', '')).toEqual({ success: false, error: ENDED })
   })
-
-  it('load more is refused for a lapsed gym', async () => {
-    state.gym = LAPSED
-    const { loadMoreMembersAction } = await import('@/app/owner/members/actions')
-    expect(await loadMoreMembersAction('g1', 0, 50)).toEqual({ success: false, error: ENDED })
-  })
 })
 
 describe('payments and attendance actions', () => {

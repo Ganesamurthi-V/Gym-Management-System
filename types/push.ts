@@ -71,12 +71,6 @@ export const PUSH_LIMITS = {
   failuresBeforeDelete: 5,
 } as const
 
-/** What the browser's PushManager.subscribe() gives back (subscription.toJSON()). */
-export interface PushSubscriptionJSON {
-  endpoint: string
-  keys: { p256dh: string; auth: string }
-}
-
 /** What the service worker receives in the push event (JSON). Owner-written text, ranks, masked names and prize names are allowed; never money amounts, weights or measurements (lock screens are public). */
 export interface PushPayload {
   title: string

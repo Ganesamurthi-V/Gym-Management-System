@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { apiLogger } from '@/lib/logger'
 import { gymIsWritable } from '@/lib/subscription-utils'
 import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
+import { readAttendanceLog } from '@/lib/attendance/log'
 
 const INVALID_FILTER = 'Invalid date or session filter'
 const SAFE_ERRORS = new Set(['Not authenticated', 'Unauthorized', SUBSCRIPTION_ENDED_MESSAGE, INVALID_FILTER])
@@ -50,42 +51,11 @@ export async function fetchAttendanceLogsAction(
       throw new Error(INVALID_FILTER)
     }
 
-    let query = supabase
-      .from('attendance')
-      .select(`
-        id, member_id, gym_id, date, created_at, check_out_time, session,
-        members!fk_attendance_member_same_gym ( id, name, member_number, phone )
-      `)
-      .eq('gym_id', gymId)
-
-    if (startDate) {
-      if (startDate.includes('T')) {
-        query = query.gte('created_at', new Date(startDate).toISOString())
-      } else {
-        query = query.gte('date', startDate)
-      }
-    }
-    if (endDate) {
-      if (endDate.includes('T')) {
-        query = query.lte('created_at', new Date(endDate).toISOString())
-      } else {
-        query = query.lte('date', endDate)
-      }
-    }
-    if (session !== 'all') {
-      query = query.eq('session', session)
-    }
-
-    // Default limit to 1000 records to prevent browser crashing
-    query = query.order('date', { ascending: false }).order('created_at', { ascending: false }).limit(1000)
-
     logger.start('FETCH_LOGS')
-    const { data, error } = await query
+    const { rows: data, cut } = await readAttendanceLog(supabase, gymId, { start: startDate, end: endDate, session })
     logger.end('FETCH_LOGS')
 
-    if (error) throw error
-
-    return { success: true, data }
+    return { success: true, data, cut }
   } catch (err: any) {
     logger.error('ERROR', err)
     // Only our own messages are shown; a raw Postgres/PostgREST message stays in the log.

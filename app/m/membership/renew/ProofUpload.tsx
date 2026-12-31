@@ -56,7 +56,7 @@ export default function ProofUpload({
 
   return (
     <form id="proof-upload" onSubmit={submit} className="mt-3 scroll-mt-4 space-y-3.5">
-      <div className="tile space-y-4 p-[18px]">
+      <div className="space-y-4">
         <div>
           {/* The native input stays in the tab order, visually hidden; the dashed box is its label. */}
           <input
@@ -69,7 +69,7 @@ export default function ProofUpload({
           />
           <label
             htmlFor="proof-file"
-            className="flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[20px] border-2 border-dashed border-slate-400 bg-surface-secondary px-3 py-3 text-center text-base font-semibold text-slate-900 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-emphasis"
+            className="flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[14px] border-2 border-dashed border-slate-400 bg-surface-secondary px-3 py-3 text-center text-base font-semibold text-slate-900 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-emphasis"
           >
             <Upload aria-hidden="true" className="h-6 w-6 shrink-0 text-slate-600" />
             <span className="max-w-full break-all">{file ? file.name : 'Add screenshot or PDF'}</span>

@@ -41,7 +41,7 @@ export function mapSupabaseError(error: { code: string; message: string }) {
   return mapped
 }
 
-/** Drop-in for `handleSupabaseError` from withAuth with the same no-leak rule. */
+/** Turns a Supabase error into an API error response, with the same no-leak rule. */
 export function handleSupabaseError(error: { code: string; message: string }) {
   const mapped = mapSupabaseError(error)
   return apiError(mapped.status, mapped.code, mapped.message)

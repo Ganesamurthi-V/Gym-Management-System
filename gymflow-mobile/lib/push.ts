@@ -113,13 +113,13 @@ export async function initPushNotifications(): Promise<void> {
 }
 
 /**
- * Drops this device's token server-side. Call on sign-out, BEFORE the auth token
- * is cleared — the endpoint is authenticated.
+ * Drops this device's token server-side. Call on sign-out with the auth token that was
+ * just cleared — the endpoint is authenticated.
  */
-export async function unregisterPushDevice(): Promise<void> {
+export async function unregisterPushDevice(authToken: string): Promise<void> {
   try {
     const fcmToken = await getFcmToken(fcm);
-    if (fcmToken) await unregisterPushToken(fcmToken);
+    if (fcmToken) await unregisterPushToken(fcmToken, authToken);
   } catch (e) {
     if (__DEV__) console.warn('[push] unregister failed', e);
   }

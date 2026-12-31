@@ -5,6 +5,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { ownerRegistrationIndexKey } from '@/lib/auth/owner-registration'
 import { invalidatePattern } from '@/lib/cache'
 import { verifyDeleteOtp } from '@/lib/account/delete-otp'
+import { settleInGroups } from '@/lib/settle-in-groups'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export const dynamic = 'force-dynamic'
 
@@ -103,11 +105,15 @@ export const POST = withAuth('ACCOUNT_DELETE_GYM', async (req: NextRequest, ctx)
   // ── 1. Collect member logins before the cascade removes the rows ──────────
   // Uses the admin client so an RLS policy cannot hide a member from this sweep
   // and leave their login behind.
-  const { data: memberRows, error: memberLookupError } = await admin
+  // Every page of them: past the first 1,000 rows a login would outlive its member.
+  const { data: memberRows, error: memberLookupError } = await fetchAllRows<{ auth_user_id: string | null }>((from, to) => admin
     .from('members')
     .select('auth_user_id')
     .eq('gym_id', gym.id)
     .not('auth_user_id', 'is', null)
+    .order('id')
+    .range(from, to),
+  ).then(data => ({ data, error: null }), (error: Error) => ({ data: null, error }))
 
   if (memberLookupError) {
     log.error('Failed to collect member logins before deletion', memberLookupError)
@@ -146,14 +152,17 @@ export const POST = withAuth('ACCOUNT_DELETE_GYM', async (req: NextRequest, ctx)
   // ── 3. Delete every member login belonging to that gym ───────────────────
   // Reported but not fatal: the gym data is already gone, and failing the whole
   // request here would strand the owner's login too.
+  // A few at a time, or a large gym passes the 60 s limit before step 4 is reached. A call that throws
+  // counts as a failure like any other, so it cannot strand the owner's login either.
   const failedMemberDeletions: string[] = []
-  for (const memberAuthId of memberAuthIds) {
-    const { error } = await admin.auth.admin.deleteUser(memberAuthId)
+  const results = await settleInGroups(memberAuthIds, 5, id => admin.auth.admin.deleteUser(id))
+  results.forEach((result, i) => {
+    const error = result.status === 'fulfilled' ? result.value.error : result.reason
     if (error) {
-      failedMemberDeletions.push(memberAuthId)
-      log.error('Failed to delete member login', { memberAuthId, message: error.message })
+      failedMemberDeletions.push(memberAuthIds[i])
+      log.error('Failed to delete member login', { memberAuthId: memberAuthIds[i], message: error.message })
     }
-  }
+  })
 
   // ── 4. Delete the owner's login LAST — this invalidates the session ──────
   // The result is checked explicitly. This is the exact step that used to fail

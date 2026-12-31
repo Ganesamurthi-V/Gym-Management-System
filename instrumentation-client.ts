@@ -4,6 +4,12 @@
 
 import * as Sentry from "@sentry/nextjs";
 import posthog from "posthog-js";
+import {
+  AnalyticsExtensions,
+  ErrorTrackingExtensions,
+  SessionReplayExtensions,
+  TracingExtensions,
+} from "posthog-js/dist/extension-bundles";
 import { resilientRefresh } from "@/lib/net/resilientRefresh";
 import { NO_RECORDING_KEY, isRecordingHost } from "@/lib/local-host";
 
@@ -24,6 +30,15 @@ if (token && host) {
   posthog.init(token, {
     api_host: host,
     defaults: '2026-08-30',
+    // The slim build (aliased in next.config.mjs) does only what is listed here. Without SessionReplayExtensions
+    // nothing is recorded; surveys, feature flags, product tours and experiments need their own entry.
+    __extensionClasses: {
+      ...SessionReplayExtensions,
+      ...AnalyticsExtensions,
+      ...ErrorTrackingExtensions,
+      ...TracingExtensions,
+      // The package declares these same classes once per entry file, and TypeScript takes them for different ones.
+    } as unknown as NonNullable<Parameters<typeof posthog.init>[1]>['__extensionClasses'],
     capture_exceptions: true,
     // Every screen shows member names, phones and payments: collect nothing readable.
     person_profiles: 'identified_only',
@@ -53,17 +68,8 @@ Sentry.init({
   environment: process.env.NEXT_PUBLIC_VERCEL_ENV ?? process.env.NODE_ENV,
   release: process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA,
 
-  // Add optional integrations for additional features
-  // Replays show real on-screen text (names, phones, amounts) so bugs are reproducible; disclosed in the
-  // privacy policy. Password and one-time-code fields stay masked: they hold credentials, not context.
-  integrations: [
-    Sentry.replayIntegration({
-      maskAllText: false,
-      maskAllInputs: false,
-      blockAllMedia: false,
-      mask: ['input[type="password"]', 'input[autocomplete="one-time-code"]', '[data-sentry-mask]'],
-    }),
-  ],
+  // No replayIntegration: PostHog is the only session recorder. Each one watches every change on the page,
+  // which is slow on a cheap phone.
 
   // Issue 7 fix: 10% sampling in production avoids quota exhaustion and reduces per-request overhead (~5-15ms).
   // 100% sampling retained in development for full visibility.
@@ -71,11 +77,6 @@ Sentry.init({
 
   // Enable logs to be sent to Sentry
   enableLogs: true,
-
-  // Reduced replay sampling in production (5%) to control Sentry quota.
-  // Error-triggered replays remain at 100% — most valuable for debugging.
-  replaysSessionSampleRate: isProd ? 0.05 : 0.1,
-  replaysOnErrorSampleRate: 1.0,
 
   // Issue 2 fix: sendDefaultPii REMOVED (was `true`).
   // This prevents automatic capture of IPs, cookies, and request bodies which may contain

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { MemberBody } from '@/components/member/MemberHero'
+import { HeroText, HeroTitle, MemberBody } from '@/components/member/MemberHero'
 import { fmtNum, shortDate } from '@/lib/progress/chart'
 import { currentPlan, currentStructuredPlan, planHero, progressState, weightSeries } from '@/lib/progress/overview'
 import { BMI_WARNING_TEXT, foodList, planMessage, weekList } from '@/lib/progress/plan'
@@ -11,6 +11,10 @@ import type { BodyLog, BodyProfile } from '@/types/progress'
 import { TabHero } from './HeroLine'
 
 const LISTS = [['week', 'Every week'], ['food', 'Food and rest']] as const
+
+// The path draws stop by stop: each half of the track takes half a step.
+const STOP_MS = 180
+const trackStyle = (halves: number) => ({ animationDuration: `${STOP_MS / 2}ms`, animationTimingFunction: 'linear', animationDelay: `${halves * (STOP_MS / 2)}ms` })
 
 /** "Now" then every milestone on one line. More than five stops scroll sideways, with a part of the next showing. */
 function MilestonePath({ stops }: { stops: { label: string; value: number }[] }) {
@@ -22,21 +26,22 @@ function MilestonePath({ stops }: { stops: { label: string; value: number }[] })
     >
       <ol aria-label="Milestones" className="flex py-1.5">
         {stops.map((s, i) => (
-          <li key={s.label} className={cn('relative flex min-w-0 flex-col items-center gap-2', scrolls ? 'w-[22%] shrink-0' : 'flex-1')}>
+          <li key={s.label} className={cn('relative flex min-w-0 flex-col items-center gap-[7px]', scrolls ? 'w-[22%] shrink-0' : 'flex-1')}>
             {/* The track, in two halves so it starts at the first dot and ends at the last. */}
-            {i > 0 && <span aria-hidden="true" className="absolute left-0 right-1/2 top-10 h-1 bg-hero-track" />}
-            {i < stops.length - 1 && <span aria-hidden="true" className="absolute left-1/2 right-0 top-10 h-1 bg-hero-track" />}
+            {i > 0 && <span aria-hidden="true" className="animate-draw-right absolute left-0 right-1/2 top-10 h-1 bg-hero-track" style={trackStyle(i * 2 - 1)} />}
+            {i < stops.length - 1 && <span aria-hidden="true" className="animate-draw-right absolute left-1/2 right-0 top-10 h-1 bg-hero-track" style={trackStyle(i * 2)} />}
             <span className={cn('text-[17px] leading-[22px]', i === 1 ? 'font-bold' : 'font-semibold', i < 2 ? 'text-white' : 'text-hero-silver')}>
               {fmtNum(s.value)}
             </span>
             <span
               aria-hidden="true"
               className={cn(
-                'relative h-6 w-6 rounded-full',
-                i === 0 ? 'border-[6px] border-hero bg-white ring-[3px] ring-white' : 'border-4 bg-hero',
+                'animate-soft-fade relative h-6 w-6 rounded-full',
+                i === 0 ? 'bg-white' : 'border-4 bg-hero',
                 i === 1 && 'border-white',
                 i > 1 && 'border-hero-line',
               )}
+              style={{ animationDelay: `${i * STOP_MS}ms` }}
             />
             <span className={cn('whitespace-nowrap text-sm font-medium leading-[18px]', i === 1 ? 'text-white' : 'text-hero-muted')}>{s.label}</span>
           </li>
@@ -64,7 +69,14 @@ export function PlanTab({ logs, profile, today, onEdit, onLog }: Readonly<{
 
   return (
     <>
-      <TabHero title={hero.title} text={hero.text}>
+      <TabHero
+        head={
+          <>
+            <HeroTitle className="break-words">{hero.title}</HeroTitle>
+            <HeroText className="mt-0.5">{hero.text}</HeroText>
+          </>
+        }
+      >
         {structured && weight != null && (
           <MilestonePath
             stops={[
@@ -74,41 +86,41 @@ export function PlanTab({ logs, profile, today, onEdit, onLog }: Readonly<{
           />
         )}
       </TabHero>
-      <MemberBody overlap className="md:grid md:grid-cols-2 md:items-start">
-        <section className="tile-float px-[18px] pb-4 pt-3">
+      <MemberBody>
+        <section>
           {warnings.map((w) => (
             <p key={w} className="mb-3 flex gap-2.5 text-[15px] leading-[21px] text-amber-700">
               <AlertTriangle aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0" />
               <span className="min-w-0">{w}</span>
             </p>
           ))}
-          <div role="group" aria-label="Plan details" className="-mx-1.5 flex gap-1 rounded-full bg-slate-100 p-1">
+          <div role="group" aria-label="Plan details" className="flex gap-1 rounded-[14px] bg-slate-100 p-1">
             {LISTS.map(([key, label]) => (
               <button
                 key={key} type="button" aria-pressed={list === key} onClick={() => setList(key)}
                 className={cn(
-                  'min-h-[44px] min-w-0 flex-1 rounded-full text-base font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis',
-                  list === key ? 'bg-emphasis text-emphasis-fg' : 'text-slate-500',
+                  'min-h-[44px] min-w-0 flex-1 rounded-[10px] text-[15px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis',
+                  list === key ? 'bg-surface-card font-bold text-slate-900' : 'font-semibold text-slate-500',
                 )}
               >
                 {label}
               </button>
             ))}
           </div>
-          <dl className="mt-1.5 divide-y divide-surface-border">
+          <dl className="mt-1.5 divide-y divide-surface-border border-b border-surface-border">
             {rows.map((r) => (
-              <div key={r.label} className="flex min-h-[50px] items-center justify-between gap-3.5 py-1.5 text-base leading-[21px]">
+              <div key={r.label} className="flex min-h-[52px] items-center justify-between gap-3.5 py-1.5 text-base leading-[21px]">
                 <dt className="text-slate-500">{r.label}</dt>
                 <dd className="min-w-0 text-right font-bold text-slate-900">{r.value}</dd>
               </div>
             ))}
           </dl>
-          <p className="mt-1.5 text-sm leading-[19px] text-slate-500">{note}</p>
+          <p className="mt-2 text-sm leading-[19px] text-slate-500">{note}</p>
         </section>
         {state === 'no_weight' ? (
-          <button type="button" onClick={onLog} className="pill-btn md:mt-[60px]">Log weight</button>
+          <button type="button" onClick={onLog} className="pill-btn">Log weight</button>
         ) : (
-          <button type="button" onClick={onEdit} className="pill-btn-outline md:mt-[60px]">{state === 'no_target' ? 'Set target' : 'Edit goal'}</button>
+          <button type="button" onClick={onEdit} className="pill-btn-outline">{state === 'no_target' ? 'Set target' : 'Edit goal'}</button>
         )}
       </MemberBody>
     </>

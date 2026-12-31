@@ -33,33 +33,14 @@
 
 let tourActive = false
 
-type Listener = (active: boolean) => void
-const listeners = new Set<Listener>()
-
 /** Whether a guided tour is currently on screen. */
 export function isTourActive(): boolean {
   return tourActive
 }
 
-/** Flip the flag. No-ops when the value is unchanged. */
+/** Flip the flag. */
 export function setTourActive(active: boolean): void {
-  if (tourActive === active) return
   tourActive = active
-  for (const listener of listeners) {
-    try {
-      listener(active)
-    } catch {
-      // A misbehaving listener must never break tour teardown.
-    }
-  }
-}
-
-/** Subscribe to changes. Returns an unsubscribe function. */
-export function subscribeTourActive(listener: Listener): () => void {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
 }
 
 // ── Replay signal ───────────────────────────────────────────────────────────

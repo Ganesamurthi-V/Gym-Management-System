@@ -1,18 +1,19 @@
-import { Dumbbell, History } from 'lucide-react'
+import { Dumbbell } from 'lucide-react'
 import { getWorkoutPageData } from '@/lib/member/member-data'
 import { startPageTimer } from '@/lib/perf'
 import { getLastWeights, getProgramsDoneToday } from '@/lib/member/progress-data'
 import { cookies } from 'next/headers'
-import { MY_PROGRAM_COOKIE } from '@/lib/member/todays-workout'
+import { MY_PROGRAM_COOKIE, workoutToday } from '@/lib/member/todays-workout'
+import { todayIST } from '@/lib/utils'
 import { getMemberNotifications } from '@/lib/member/notifications'
 import { NotificationBell } from '@/components/member/NotificationBell'
 import { HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
-import { MemberTopBar, TopBarButton } from '@/components/member/MemberTopBar'
+import { MemberTopBar } from '@/components/member/MemberTopBar'
 import WorkoutClient from './WorkoutClient'
 
-export default async function WorkoutPage({ searchParams }: { searchParams: Promise<{ program?: string }> }) {
+export default async function WorkoutPage({ searchParams }: { searchParams: Promise<{ program?: string; start?: string }> }) {
   const done = startPageTimer('workout')
-  const { program: openProgramId } = await searchParams
+  const { program: openProgramId, start } = await searchParams
   const myProgramId = (await cookies()).get(MY_PROGRAM_COOKIE)?.value
 
   const [data, lastWeights, doneToday, notifications] = await Promise.all([
@@ -24,6 +25,10 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
     return null
   }
   const { member, programs } = data
+  // Without a chosen program, open the one Home offers today rather than a rest day of another.
+  const offered = workoutToday(programs, todayIST())
+  const shownId = openProgramId
+    ?? (programs.some(p => p.id === myProgramId) || offered.kind !== 'workout' ? undefined : offered.workout.programId)
 
   done()
 
@@ -32,31 +37,23 @@ export default async function WorkoutPage({ searchParams }: { searchParams: Prom
       <MemberTopBar
         variant="root"
         title="Workout"
-        memberName={member.name}
-        actions={
-          <>
-            <NotificationBell latestAt={notifications.items[0]?.at ?? null} />
-            <TopBarButton href="/m/progress/workouts" label="Workout history">
-              <History aria-hidden="true" className="h-[22px] w-[22px]" strokeWidth={1.75} />
-            </TopBarButton>
-          </>
-        }
+        actions={<NotificationBell latestAt={notifications.items[0]?.at ?? null} />}
       />
 
       {programs.length === 0 ? (
         <>
-          <MemberHero overlap>
+          <MemberHero>
             <HeroTitle className="mt-1">No programs assigned yet</HeroTitle>
           </MemberHero>
-          <MemberBody overlap>
-            <div className="tile-float flex flex-col items-center px-5 py-10 text-center">
+          <MemberBody>
+            <div className="flex flex-col items-center py-10 text-center">
               <Dumbbell aria-hidden="true" className="mb-3 h-8 w-8 text-slate-600" />
               <p className="text-base text-slate-500">Your gym will assign workout programs to you soon.</p>
             </div>
           </MemberBody>
         </>
       ) : (
-        <WorkoutClient memberId={member.id} programs={programs} lastWeights={lastWeights} doneToday={doneToday} openProgramId={openProgramId} myProgramId={myProgramId} />
+        <WorkoutClient memberId={member.id} programs={programs} lastWeights={lastWeights} doneToday={doneToday} openProgramId={shownId} myProgramId={myProgramId} startNow={start === '1'} />
       )}
     </>
   )

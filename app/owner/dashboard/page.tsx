@@ -51,6 +51,10 @@ async function getDashboardData(gymId: string, logger: RequestLogger) {
     ])
     logger.end('DB_QUERIES')
 
+    // Throwing also keeps cacheWrapper from storing zeros for 5 minutes.
+    const failed = [membershipsRes, attendanceRes, todayPaymentsRes, duesRes, todayDuePaymentsRes].find(r => r.error)
+    if (failed?.error) throw new Error(`Could not load the dashboard: ${failed.error.message}`)
+
     const memberMap = new Map<string, any>()
     for (const m of membershipsRes.data ?? []) {
       if (!m.member || memberMap.has(m.member_id)) continue
@@ -91,10 +95,7 @@ async function countMembers(gymId: string): Promise<number> {
     .from('members')
     .select('id', { count: 'exact', head: true })
     .eq('gym_id', gymId)
-  if (error) {
-    console.warn('Dashboard: could not count members', error.message)
-    return 0
-  }
+  if (error) throw new Error(`Could not load the member count: ${error.message}`)
   return count ?? 0
 }
 

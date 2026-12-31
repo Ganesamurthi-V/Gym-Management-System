@@ -19,7 +19,8 @@ export type RootStackParamList = {
   // An email conversation in the support inbox. Push taps and the inbox list open it.
   EmailThread: { threadId: string };
   // Writing a reply: Gmail-style composer with formatting and attachments. `initialText`
-  // carries an AI draft or the text of a failed reply; `retryMessageId` reuses the failed row.
+  // carries an AI draft or the text of a failed reply; `retryMessageId` reuses the failed row;
+  // `unsentId` reopens that kept failed send (lib/unsent.ts), with its formatting and files.
   // With no threadId it is a NEW message: the recipient is picked from people who have
   // written to support, and the subject is typed.
   EmailCompose: {
@@ -29,6 +30,7 @@ export type RootStackParamList = {
     toEmail?: string;
     initialText?: string;
     retryMessageId?: string;
+    unsentId?: string;
   } | undefined;
 };
 

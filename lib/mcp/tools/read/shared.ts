@@ -40,4 +40,4 @@ export function escapeLike(s: string): string {
 
 /** Embed of a member's plans, newest end date first; callers take the first row. */
 export const MEMBER_SELECT =
-  'id, member_number, name, pending_amount, created_at, memberships:memberships!fk_memberships_member_same_gym(plan, category, start_date, end_date, amount)'
+  'id, member_number, name, pending_amount, created_at, memberships:memberships!fk_memberships_member_same_gym(plan, start_date, end_date, amount)'

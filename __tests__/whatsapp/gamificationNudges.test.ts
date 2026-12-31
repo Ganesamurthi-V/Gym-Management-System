@@ -8,7 +8,6 @@ import { describe, it, expect } from 'vitest'
 import {
   selectNudges,
   soleWeeklyLeader,
-  isoWeekLabel,
   hasSendablePhone,
   nudgeCycleKeys,
   NUDGE_PRIORITY,
@@ -50,15 +49,6 @@ function select(
 }
 
 describe('helpers', () => {
-  it('isoWeekLabel follows ISO-8601 (Monday start, week 1 holds 4 January)', () => {
-    expect(isoWeekLabel('2026-10-12')).toBe('2026-W42') // a Monday
-    expect(isoWeekLabel('2026-10-18')).toBe('2026-W42') // the Sunday of that week
-    expect(isoWeekLabel('2026-10-19')).toBe('2026-W43')
-    expect(isoWeekLabel('2026-01-01')).toBe('2026-W01')
-    expect(isoWeekLabel('2027-01-01')).toBe('2026-W53') // a Friday: still last year's week
-    expect(isoWeekLabel('2024-12-30')).toBe('2025-W01')
-  })
-
   it('hasSendablePhone needs at least 10 digits', () => {
     expect(hasSendablePhone('98765 43210')).toBe(true)
     expect(hasSendablePhone('12345')).toBe(false)
@@ -102,7 +92,14 @@ describe('gym_streak_at_risk', () => {
   })
 
   it('does not nudge a streak that has already ended', () => {
-    expect(select([member('a', [7, 8, 9])], streakOnly)).toEqual([])
+    expect(select([member('a', [6, 7, 8])], streakOnly)).toEqual([])
+  })
+
+  it('sends nothing on Saturday or Sunday, and asks again on Monday', () => {
+    const friday = [member('a', [7, 8, 9])]
+    expect(select(friday, { ...streakOnly, now: '2026-10-10T03:30:00.000Z' })).toEqual([])
+    expect(select(friday, { ...streakOnly, now: '2026-10-11T03:30:00.000Z' })).toEqual([])
+    expect(select(friday, { ...streakOnly, now: '2026-10-12T03:30:00.000Z' })[0].context.streakDays).toBe(3)
   })
 
   it('counts two check-ins on one day as one day', () => {
@@ -128,50 +125,53 @@ describe('gym_streak_at_risk', () => {
 })
 
 describe('gym_weekly_goal_reached', () => {
-  const goalOnly = { isEnabled: only('gym_weekly_goal_reached') }
+  // The week of Sunday 11 to Saturday 17 October 2026.
+  const at = (day: number) => `2026-10-${day}T03:30:00.000Z`
+  const goalOnly = { isEnabled: only('gym_weekly_goal_reached'), now: at(16) }
 
-  it('fires when the days in the last 7 days reach the goal, the morning after a visit', () => {
-    const picks = select([member('a', [6, 8, 10, 11])], goalOnly)
+  it('fires when the days since Sunday reach the goal, the morning after a visit', () => {
+    const picks = select([member('a', [11, 12, 14, 15])], goalOnly)
     expect(picks).toHaveLength(1)
     expect(picks[0]).toMatchObject({
       template: 'gym_weekly_goal_reached',
-      cycleKey: 'gym_weekly_goal_reached:a:2026-W42',
+      cycleKey: 'gym_weekly_goal_reached:a:2026-10-11',
       context: { daysAttended: 4 },
     })
   })
 
   it('does not fire below the goal', () => {
-    expect(select([member('a', [8, 10, 11])], goalOnly)).toEqual([])
+    expect(select([member('a', [12, 14, 15])], goalOnly)).toEqual([])
   })
 
   it('uses the gym\'s own goal', () => {
-    expect(select([member('a', [10, 11])], { ...goalOnly, goal: 2 })).toHaveLength(1)
-    expect(select([member('a', [6, 8, 10, 11])], { ...goalOnly, goal: 5 })).toEqual([])
+    expect(select([member('a', [14, 15])], { ...goalOnly, goal: 2 })).toHaveLength(1)
+    expect(select([member('a', [11, 12, 14, 15])], { ...goalOnly, goal: 5 })).toEqual([])
   })
 
-  it('ignores days older than the last 7 days', () => {
-    // 5 October is outside the window that ends on the 12th (6..12).
-    expect(select([member('a', [5, 8, 10, 11])], goalOnly)).toEqual([])
+  it('ignores last week, so it never says "reached" while Home still asks for more days', () => {
+    // Four days within the last 7, but only one of them in this week.
+    expect(select([member('a', [8, 9, 10, 11])], { ...goalOnly, now: at(12) })).toEqual([])
+  })
+
+  it('still counts a goal reached on Saturday the next morning', () => {
+    const picks = select([member('a', [12, 14, 16, 17])], { ...goalOnly, now: at(18) })
+    expect(picks).toMatchObject([{ cycleKey: 'gym_weekly_goal_reached:a:2026-10-11', context: { daysAttended: 4 } }])
   })
 
   it('does not fire days after the member last came in', () => {
-    expect(select([member('a', [6, 7, 8, 9])], goalOnly)).toEqual([])
+    expect(select([member('a', [11, 12, 13, 14])], goalOnly)).toEqual([])
   })
 
-  it('fires once per ISO week', () => {
-    const wednesday = '2026-10-14T03:30:00.000Z'
+  it('fires once per week', () => {
     const history: NudgeLogRow[] = [{
       memberId: 'a',
       templateName: 'gym_weekly_goal_reached',
-      cycleKey: nudgeCycleKeys.weeklyGoal('a', '2026-W42'),
-      sentAt: '2026-10-12T03:31:00.000Z',
+      cycleKey: nudgeCycleKeys.weeklyGoal('a', '2026-10-11'),
+      sentAt: '2026-10-15T03:31:00.000Z',
     }]
-    const m = member('a', [8, 10, 11, 12, 13])
-    expect(select([m], { ...goalOnly, now: wednesday, history })).toEqual([])
-    // the following Monday is a new ISO week
-    const nextMonday = '2026-10-19T03:30:00.000Z'
-    const again = select([member('a', [14, 15, 16, 18])], { ...goalOnly, now: nextMonday, history })
-    expect(again.map(p => p.cycleKey)).toEqual(['gym_weekly_goal_reached:a:2026-W43'])
+    expect(select([member('a', [11, 12, 13, 14, 15])], { ...goalOnly, history })).toEqual([])
+    const again = select([member('a', [18, 19, 20, 21])], { ...goalOnly, now: at(22), history })
+    expect(again.map(p => p.cycleKey)).toEqual(['gym_weekly_goal_reached:a:2026-10-18'])
   })
 })
 
@@ -227,38 +227,39 @@ describe('gym_leaderboard_rank_up', () => {
 
 describe('one message per member per day', () => {
   // Streak of 4 that needs today, weekly goal of 4 reached, and alone at #1.
-  const star = () => member('a', [8, 9, 10, 11])
-  const other = () => member('b', [11])
+  const star = () => member('a', [12, 13, 14, 15])
+  const other = () => member('b', [15])
+  const now = '2026-10-16T03:30:00.000Z' // Friday
 
   it('picks the streak message when all three apply', () => {
-    const picks = select([star(), other()])
+    const picks = select([star(), other()], { now })
     expect(picks.map(p => [p.memberId, p.template])).toEqual([['a', 'gym_streak_at_risk']])
   })
 
   it('falls to the weekly goal when the streak template is not enabled', () => {
-    const picks = select([star(), other()], { isEnabled: only('gym_weekly_goal_reached', 'gym_leaderboard_rank_up') })
+    const picks = select([star(), other()], { now, isEnabled: only('gym_weekly_goal_reached', 'gym_leaderboard_rank_up') })
     expect(picks.map(p => p.template)).toEqual(['gym_weekly_goal_reached'])
   })
 
   it('falls to the rank message when only that one is enabled', () => {
-    const picks = select([star(), other()], { isEnabled: only('gym_leaderboard_rank_up') })
+    const picks = select([star(), other()], { now, isEnabled: only('gym_leaderboard_rank_up') })
     expect(picks.map(p => p.template)).toEqual(['gym_leaderboard_rank_up'])
   })
 
   it('selects nothing more for a member who already got any gamification message today', () => {
     for (const templateName of NUDGE_PRIORITY) {
-      const history: NudgeLogRow[] = [{ memberId: 'a', templateName, cycleKey: 'whatever', sentAt: '2026-10-12T03:31:00.000Z' }]
-      expect(select([star(), other()], { history })).toEqual([])
+      const history: NudgeLogRow[] = [{ memberId: 'a', templateName, cycleKey: 'whatever', sentAt: '2026-10-16T03:31:00.000Z' }]
+      expect(select([star(), other()], { now, history })).toEqual([])
     }
   })
 
   it('a reminder or birthday message today does not block a nudge', () => {
-    const history: NudgeLogRow[] = [{ memberId: 'a', templateName: 'payment_due_reminder', cycleKey: 'x', sentAt: '2026-10-12T03:31:00.000Z' }]
-    expect(select([star(), other()], { history })).toHaveLength(1)
+    const history: NudgeLogRow[] = [{ memberId: 'a', templateName: 'payment_due_reminder', cycleKey: 'x', sentAt: '2026-10-16T03:31:00.000Z' }]
+    expect(select([star(), other()], { now, history })).toHaveLength(1)
   })
 
   it('different members each get their own message', () => {
-    const picks = select([member('a', [9, 10, 11]), member('b', [5, 6, 8, 10, 11]), member('c', [11])], { goal: 4 })
+    const picks = select([member('a', [13, 14, 15]), member('b', [11, 12, 14, 15]), member('c', [15])], { now, goal: 4 })
     expect(picks.map(p => [p.memberId, p.template])).toEqual([
       ['a', 'gym_streak_at_risk'],
       ['b', 'gym_weekly_goal_reached'],
@@ -266,7 +267,7 @@ describe('one message per member per day', () => {
   })
 
   it('is deterministic: the same inputs give the same picks', () => {
-    const run = () => select([star(), other(), member('c', [6, 8, 10, 11])])
+    const run = () => select([star(), other(), member('c', [11, 12, 14, 15])], { now })
     expect(run()).toEqual(run())
   })
 })

@@ -17,7 +17,7 @@ export function NotificationBell({ latestAt }: { latestAt: string | null }) {
       className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
     >
       <Bell aria-hidden="true" className="h-[23px] w-[23px]" strokeWidth={1.75} />
-      {unread && <span aria-hidden="true" className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full border-2 border-hero bg-red-500" />}
+      {unread && <span aria-hidden="true" className="absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full border-2 border-hero bg-white" />}
     </Link>
   )
 }

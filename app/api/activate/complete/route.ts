@@ -153,16 +153,11 @@ export async function POST(req: NextRequest) {
       {
         success: true,
         data: {
-          authUserId: authUser.id,
           memberId,
-          // Surfaced so the waiting screen can start its resend cooldown
-          // correctly instead of letting the member tap into a 429.
-          emailSent: send.ok,
+          // Lets the waiting screen start its resend cooldown correctly instead
+          // of letting the member tap into a 429.
           retryAfterSeconds: send.ok ? 0 : send.retryAfterSeconds,
         },
-        message: send.ok
-          ? 'Verification email sent. Please check your inbox.'
-          : send.message,
       },
       { headers: NO_STORE },
     )

@@ -10,13 +10,13 @@ const months = (...totals: number[]) => ['May 2026', 'Jun 2026', 'Jul 2026', 'Au
 function report(overrides: Partial<ReportData> = {}): ReportData {
   return {
     months: months(0, 0, 0, 0, 0, 0),
-    members: { total: 0, active: 0, expired: 0, expiring7: 0, expiring30: 0, renewal7: 0, renewal30: 0 },
+    members: { total: 0, active: 0, expired: 0, expiring7: 0, expiring30: 0, renewal30: 0 },
     plans: [],
     expiring: [],
     lapsed: { count: 0, top: [] },
     dues: { total: 0, count: 0, top: [] },
     attendance: {
-      tracked: false, today: 0, total: 0, morning: 0, evening: 0,
+      tracked: false, today: 0, total: 0, morning: 0,
       byDay: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(name => ({ name, count: 0 })),
     },
     inactive: { count: 0, top: [] },
@@ -75,7 +75,7 @@ describe('weekdayInsight', () => {
 
   it('names the busiest and quietest day and the morning share', () => {
     const insight = weekdayInsight({
-      tracked: true, today: 4, total: 100, morning: 60, evening: 40,
+      tracked: true, today: 4, total: 100, morning: 60,
       byDay: [['Sun', 5], ['Mon', 30], ['Tue', 15], ['Wed', 15], ['Thu', 15], ['Fri', 10], ['Sat', 10]].map(([name, count]) => ({ name: name as string, count: count as number })),
     })
     expect(insight).toEqual({ busiest: { name: 'Monday', count: 30 }, quietest: { name: 'Sunday', count: 5 }, morningShare: 0.6 })

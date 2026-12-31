@@ -13,7 +13,6 @@ type NavItem = {
   label: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
-  comingSoon?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -31,14 +30,14 @@ const NAV_ITEMS: NavItem[] = [
 ]
 
 // ── Desktop sidebar nav ───────────────────────────────────────────────────────
-export function DesktopNav({ collapsed = false }: { collapsed?: boolean }) {
+export default function DesktopNav({ collapsed = false }: { collapsed?: boolean }) {
   const pathname = usePathname()
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + '/')
 
   return (
     <nav className="flex-1 px-2 py-4 space-y-0.5 overflow-y-auto">
-      {NAV_ITEMS.map(({ label, href, icon: Icon, comingSoon }) => {
-        const active = isActive(href) && !comingSoon
+      {NAV_ITEMS.map(({ label, href, icon: Icon }) => {
+        const active = isActive(href)
         return (
           <Link
             key={label}
@@ -48,12 +47,9 @@ export function DesktopNav({ collapsed = false }: { collapsed?: boolean }) {
             {...navTourAttr(label)}
             // Next.js only prefetches DYNAMIC routes when prefetch is explicitly
             // true, so the default was a no-op here and every click paid a full
-            // cold server round trip. Skipped for the coming-soon '#' entry.
-            prefetch={comingSoon ? false : true}
-            onClick={e => {
-              e.stopPropagation()
-              if (comingSoon) e.preventDefault()
-            }}
+            // cold server round trip.
+            prefetch
+            onClick={e => e.stopPropagation()}
             title={collapsed ? label : undefined}
             className={`
               flex items-center rounded-xl text-sm font-medium transition-all group
@@ -74,11 +70,6 @@ export function DesktopNav({ collapsed = false }: { collapsed?: boolean }) {
               ${collapsed ? 'w-0 opacity-0 group-hover/sidebar:w-auto group-hover/sidebar:opacity-100 group-hover/sidebar:flex-1' : 'flex-1 opacity-100'}
             `}>
               {label}
-              {comingSoon && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 uppercase tracking-wider border border-amber-200/50 ${collapsed ? 'hidden group-hover/sidebar:inline-block' : 'inline-block'}`}>
-                  Soon
-                </span>
-              )}
             </span>
 
             {/* Active dot — only when expanded */}
@@ -131,20 +122,14 @@ export function MobileNav() {
           </button>
         </div>
         <nav {...tourAttr('mobileNavPanel')} className="px-2 xs:px-3 py-2 xs:py-3 space-y-1">
-          {NAV_ITEMS.map(({ label, href, icon: Icon, comingSoon }) => {
-            const active = isActive(href) && !comingSoon
+          {NAV_ITEMS.map(({ label, href, icon: Icon }) => {
+            const active = isActive(href)
             return (
               <Link
                 key={label}
                 href={href}
                 {...navTourAttr(label)}
-                onClick={(e) => {
-                  if (comingSoon) {
-                    e.preventDefault()
-                  } else {
-                    setOpen(false)
-                  }
-                }}
+                onClick={() => setOpen(false)}
                 className={`flex items-center gap-3 xs:gap-4 px-3 xs:px-4 py-3 xs:py-3.5 rounded-2xl text-sm font-semibold transition-all ${
                   active ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'
                 }`}
@@ -155,12 +140,7 @@ export function MobileNav() {
                   <Icon className={`w-4 h-4 ${active ? 'text-brand-600' : 'text-slate-500'}`} />
                 </div>
                 <span>{label}</span>
-                {comingSoon && (
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 uppercase tracking-wider border border-amber-200/50">
-                    Soon
-                  </span>
-                )}
-                {active && !comingSoon && <span className="ml-auto w-2 h-2 rounded-full bg-brand-500" />}
+                {active && <span className="ml-auto w-2 h-2 rounded-full bg-brand-500" />}
               </Link>
             )
           })}
@@ -212,11 +192,6 @@ export function MobileNav() {
       {mounted && typeof document !== 'undefined' && createPortal(mobileNavContent, document.body)}
     </>
   )
-}
-
-// ── Default export ────────────────────────────────────────────────────────────
-export default function NavClient({ collapsed = false }: { collapsed?: boolean }) {
-  return <DesktopNav collapsed={collapsed} />
 }
 
 // ── Icons ─────────────────────────────────────────────────────────────────────

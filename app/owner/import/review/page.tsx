@@ -10,17 +10,7 @@ import {
   CheckSquare, Square, BookOpen, X, CheckCircle,
   Trash2,
 } from "lucide-react";
-import type { ImportedRow } from "../page";
-
-interface ReviewRow extends ImportedRow {
-  _idx: number;
-  _original_area: string;
-  _area_override?: string;
-  _save_alias?: boolean;
-  _review_done?: boolean;
-  suggestions?: Array<{ name: string; confidence: number; matched_by?: string }>;
-  ai_reasoning?: string;
-}
+import { mergeReviewRows, type ReviewRow } from "@/lib/import/reviewRows";
 
 type FilterMode = "pending" | "low" | "unresolved" | "done";
 
@@ -81,22 +71,10 @@ export default function ImportReviewPage() {
     const stored = sessionStorage.getItem("import_rows");
     if (!stored) { router.push("/owner/import"); return; }
 
-    // Restore previously reviewed state if coming back from edit page
+    // Restore review progress if coming back from the edit page. The rows themselves always come from
+    // import_rows, which holds the corrections and deletes made there.
     const reviewState = sessionStorage.getItem("import_review_state");
-    if (reviewState) {
-      setRows(JSON.parse(reviewState));
-    } else {
-      const parsed: ImportedRow[] = JSON.parse(stored);
-      setRows(
-        parsed.map((r, i) => ({
-          ...r,
-          _idx: i,
-          _original_area: r.area,
-          _save_alias: false,
-          _review_done: (r._area_confidence ?? 0) >= 0.90,
-        }))
-      );
-    }
+    setRows(mergeReviewRows(JSON.parse(stored), reviewState ? JSON.parse(reviewState) : null));
 
     const cluster = sessionStorage.getItem("import_cluster");
     if (cluster) setClusterInfo(JSON.parse(cluster));

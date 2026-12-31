@@ -7,7 +7,8 @@ import { EyeOff, Gift, RefreshCw, Trophy, type LucideIcon } from 'lucide-react'
 import { FadeIn } from '@/components/ui/motion'
 import { HeroTitle, MemberBody, MemberHero, heroChip } from '@/components/member/MemberHero'
 import { spring } from '@/lib/motion'
-import { MemberTopBar } from '@/components/member/MemberTopBar'
+import { MemberTopBar, initialsOf } from '@/components/member/MemberTopBar'
+import { NotificationBell } from '@/components/member/NotificationBell'
 import { SectionSwitch } from '@/components/member/SectionSwitch'
 import { StreakBadge } from '@/components/member/StreakBadge'
 import { useLeaderboard } from '@/lib/hooks/useLeaderboard'
@@ -29,7 +30,8 @@ import type { LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
  */
 
 interface Props {
-  memberName: string
+  /** Newest notification, for the dot on the bell. */
+  latestAt: string | null
   initialBoard: LeaderboardBoard
   initialRows: LeaderboardRow[]
   /** The gym's switch. Off means the RPC returns no rows to members at all. */
@@ -57,7 +59,7 @@ const BOARD_CHIPS: Record<LeaderboardBoard, string> = {
 }
 
 export default function LeaderboardClient({
-  memberName,
+  latestAt,
   initialBoard,
   initialRows,
   leaderboardsEnabled,
@@ -104,29 +106,16 @@ export default function LeaderboardClient({
 
   return (
     <>
-      <MemberTopBar
-        variant="sub"
-        title="Leaderboard"
-        backHref="/m/rewards"
-        backLabel="Back to rewards"
-        actions={
-          leaderboardsEnabled ? (
-            <span className="inline-flex shrink-0 items-center gap-[7px] text-[15px] font-semibold text-hero-muted">
-              <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-white motion-reduce:animate-none" />
-              Live
-            </span>
-          ) : undefined
-        }
-      />
+      <MemberTopBar variant="root" title="Leaderboard" actions={<NotificationBell latestAt={latestAt} />} />
 
       {/* With a podium the blocks stand on the panel's lower edge. */}
-      <MemberHero className={hasPodium ? 'pb-0' : undefined}>
+      <MemberHero className={hasPodium || (leaderboardsEnabled && loading) ? 'pb-0' : undefined}>
         <HeroTitle className="sr-only">Leaderboard</HeroTitle>
 
         {leaderboardsEnabled && (
           <>
             <SectionSwitch
-              className="mb-3"
+              className="mb-2.5"
               items={[
                 { href: '/m/rewards', label: 'Rewards' },
                 { href: '/m/leaderboard', label: 'Leaderboard' },
@@ -147,17 +136,19 @@ export default function LeaderboardClient({
                     aria-controls="board-panel"
                     aria-label={LEADERBOARD_BOARD_LABELS[id]}
                     onClick={() => setBoard(id)}
-                    className={cn(heroChip(active), 'flex-1 whitespace-nowrap px-1 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-white')}
+                    // Always the inactive chip: the sliding pill below supplies the silver.
+                    className={cn(heroChip(false), 'relative h-11 flex-1 whitespace-nowrap px-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white', active && 'font-bold text-ink-950')}
                   >
-                    {BOARD_CHIPS[id]}
+                    {active && <motion.span layoutId="board-tab" transition={spring} className="absolute inset-0 rounded-xl bg-hero-silver" />}
+                    <span className="relative">{BOARD_CHIPS[id]}</span>
                   </button>
                 )
               })}
             </div>
 
             {/* Holds the podium's height while another board loads. */}
-            {loading && <div aria-hidden="true" className="mt-4 h-28 animate-pulse rounded-3xl bg-hero-track" />}
-            {hasPodium && <Podium rows={view.podium} board={board} keys={view.keys} />}
+            {loading && <div aria-hidden="true" className="mt-3.5 h-[214px] animate-pulse rounded-t-2xl bg-hero-track [@media(max-height:500px)]:h-32" />}
+            {hasPodium && <Podium key={board} rows={view.podium} board={board} keys={view.keys} />}
           </>
         )}
       </MemberHero>
@@ -174,16 +165,12 @@ export default function LeaderboardClient({
           </Link>
         </EmptyState>
       ) : (
-          <div id="board-panel" role="tabpanel" aria-labelledby={`board-tab-${board}`} className="flex flex-col gap-3.5">
-            {line && (
-              <div className="tile-float p-[18px]">
-                {/* polite: a poll that changes the ranking is announced, without interrupting. */}
-                <p aria-live="polite" className="break-words text-[17px] font-semibold leading-6 text-slate-900">{line}</p>
-              </div>
-            )}
+          <div id="board-panel" role="tabpanel" aria-labelledby={`board-tab-${board}`} className="flex flex-col gap-[18px]">
+            {/* polite: a poll that changes the ranking is announced, without interrupting. */}
+            {line && <p aria-live="polite" className="break-words text-[17px] font-bold leading-6 text-slate-900">{line}</p>}
 
             {!showOnLeaderboard && (
-              <div className="tile flex items-start gap-3.5 p-[18px]">
+              <div className="flex items-start gap-3.5">
                 <EyeOff aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-slate-600" />
                 <p className="text-[15px] leading-[22px] text-slate-500">
                   You are hidden from this leaderboard. Other members cannot see you; only you can see your own row.{' '}
@@ -195,7 +182,7 @@ export default function LeaderboardClient({
             )}
 
             {error && rows.length > 0 && (
-              <div className="flex items-center justify-between gap-3 rounded-3xl bg-amber-50 px-4 py-1">
+              <div className="flex items-center justify-between gap-3 rounded-xl bg-amber-50 px-4 py-1">
                 <p className="text-[13px] font-semibold text-amber-700">Could not refresh. Showing the last result.</p>
                 <button
                   type="button"
@@ -224,7 +211,7 @@ export default function LeaderboardClient({
                   body="The first check-in takes the top spot. It could be yours."
                 />
                 {view.unrankedMe && (
-                  <ol className="tile p-2">
+                  <ol className="-mx-3">
                     <BoardRow row={view.unrankedMe} board={board} reduce={reduce} />
                   </ol>
                 )}
@@ -232,20 +219,23 @@ export default function LeaderboardClient({
             ) : (
               <>
                 {(view.list.length > 0 || view.unrankedMe) && (
-                  <ol className="tile p-2">
-                    <AnimatePresence initial={false}>
-                      {view.list.map((row) => (
-                        <BoardRow key={view.keys.get(row)} row={row} board={board} reduce={reduce} />
-                      ))}
-                    </AnimatePresence>
-                    {view.unrankedMe && <BoardRow row={view.unrankedMe} board={board} reduce={reduce} />}
-                  </ol>
+                  <div className="border-t border-surface-border pt-2.5">
+                    {/* Keyed by board only, so a new board eases in while a live poll still glides the rows. */}
+                    <ol key={board} className="-mx-3 animate-rise-in">
+                      <AnimatePresence initial={false}>
+                        {view.list.map((row) => (
+                          <BoardRow key={view.keys.get(row)} row={row} board={board} reduce={reduce} />
+                        ))}
+                      </AnimatePresence>
+                      {view.unrankedMe && <BoardRow row={view.unrankedMe} board={board} reduce={reduce} />}
+                    </ol>
+                  </div>
                 )}
 
                 {view.pinMe && view.me && (
                   // Sticks just above the fixed bottom nav while the list scrolls under it.
-                  <div className="sticky bottom-[calc(var(--bottom-nav-height)+var(--pwa-safe-bottom))] z-10">
-                    <ol aria-label="Your position" className="tile-float p-2">
+                  <div className="sticky bottom-[calc(var(--bottom-nav-height)+var(--pwa-safe-bottom))] z-10 -mx-3 border-t border-surface-border bg-surface-card py-1">
+                    <ol aria-label="Your position">
                       <BoardRow row={view.me} board={board} reduce={reduce} />
                     </ol>
                   </div>
@@ -254,7 +244,7 @@ export default function LeaderboardClient({
             )}
 
             {prize && (
-              <div className="tile flex items-center gap-3.5 p-[18px]">
+              <div className="flex items-center gap-3.5 border-t border-surface-border pt-4">
                 <Gift aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
                 <div className="min-w-0">
                   <p className="text-[15px] leading-5 text-slate-500">{board === 'week' ? 'Weekly prize' : 'Monthly prize'}</p>
@@ -288,7 +278,7 @@ function BoardRow({ row, board, reduce }: { row: LeaderboardRow; board: Leaderbo
       transition={spring}
       aria-current={row.isMe ? 'true' : undefined}
       className={cn(
-        'flex min-h-[56px] items-center gap-3.5 rounded-2xl px-3 py-1.5 text-[17px] text-slate-900',
+        'flex min-h-[54px] items-center gap-3.5 rounded-[14px] px-3 py-1.5 text-[17px] text-slate-900',
         row.isMe ? 'bg-slate-100 font-bold' : 'font-medium',
       )}
     >
@@ -297,10 +287,20 @@ function BoardRow({ row, board, reduce }: { row: LeaderboardRow; board: Leaderbo
         {ranked ? row.rank : <span aria-hidden="true">–</span>}
       </span>
 
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-sm font-bold',
+          row.isMe ? 'bg-emphasis text-emphasis-fg' : 'bg-slate-100 text-slate-900',
+        )}
+      >
+        {row.isMe ? initialsOf(row.displayName) : initialOf(row.displayName)}
+      </span>
+
       <span className="min-w-0 flex-1 truncate">{row.isMe ? 'You' : row.displayName || 'Member'}</span>
 
       {/* The streak board already shows the streak as its value. */}
-      {row.isMe && board !== 'streak' && (
+      {row.isMe && board !== 'streak' && row.streak > 0 && (
         <span className="shrink-0">
           <span className="sr-only">Day streak </span>
           <StreakBadge streak={row.streak} pending={row.streakPending} size="sm" />
@@ -316,19 +316,27 @@ function BoardRow({ row, board, reduce }: { row: LeaderboardRow; board: Leaderbo
             valueText={formatBoardValue('streak', row.value)}
           />
         ) : (
-          <span className={row.isMe ? undefined : 'text-slate-500'}>{formatBoardValue(board, row.value)}</span>
+          <span>{formatBoardValue(board, row.value)}</span>
         )}
       </span>
     </motion.li>
   )
 }
 
-// Silver, white, grey blocks, indexed by place (1st, 2nd, 3rd). Literal: the panel is dark in both themes.
+// Gold, silver and bronze, indexed by place (1st, 2nd, 3rd). Literal: the panel is dark in both themes.
 const STEPS = [
-  'h-28 bg-white text-ink-950 [@media(max-height:500px)]:h-12',
-  'h-[76px] bg-[#9A9FA7] text-ink-950 [@media(max-height:500px)]:h-9',
-  'h-[52px] bg-[#55595F] text-white [@media(max-height:500px)]:h-7',
+  'h-[102px] bg-[#F5C443] [@media(max-height:500px)]:h-[60px]',
+  'h-[78px] bg-[#C3CEDB] [@media(max-height:500px)]:h-[52px]',
+  'h-16 bg-[#DE9160] [@media(max-height:500px)]:h-11',
 ] as const
+// The sheet covers the lower 24px of a block, so the number is centred above that.
+const STEP = 'mt-1.5 flex w-full items-center justify-center rounded-t-[14px] pb-6 text-[28px] font-bold text-ink-950 animate-grow-up [@media(max-height:500px)]:text-base'
+const RINGS = ['border-[#F5C443]', 'border-[#C3CEDB]', 'border-[#DE9160]'] as const
+const VALUES = ['text-[#F5C443] [&_span]:text-[#F5C443]', 'text-[#C3CEDB] [&_span]:text-[#C3CEDB]', 'text-[#DE9160] [&_span]:text-[#DE9160]'] as const
+const AVATAR = 'mb-[5px] flex h-12 w-12 items-center justify-center rounded-full text-lg font-bold [@media(max-height:500px)]:h-9 [@media(max-height:500px)]:w-9'
+
+// Third place rises first and the winner last.
+const riseDelay = (place: number) => ({ animationDelay: `${100 + (PODIUM_SIZE - 1 - place) * 150}ms` })
 
 // Visual order 2-1-3, so first place stands in the middle.
 const PODIUM_ORDER = ['order-2', 'order-1', 'order-3'] as const
@@ -337,7 +345,7 @@ const PODIUM_ORDER = ['order-2', 'order-1', 'order-3'] as const
  * Top three on a stepped podium, drawn 2-1-3 so first place stands in the middle.
  * That is visual order only (`order-*`): the DOM stays 1-2-3 so a screen reader
  * hears the leader first. Colour and step height follow the RPC's rank, not the
- * slot, so two members sharing #1 both get the tall white block.
+ * slot, so two members sharing #1 both get the tall gold block.
  */
 function Podium({
   rows,
@@ -350,7 +358,7 @@ function Podium({
 }) {
   return (
     <FadeIn>
-      <ol aria-label="Top three" className="mt-6 grid grid-cols-3 items-end gap-2.5 [@media(max-height:500px)]:mt-3">
+      <ol aria-label="Top three" className="mt-3.5 grid grid-cols-3 items-end gap-2 [@media(max-height:500px)]:mt-3">
         {PODIUM_ORDER.map((order, i) => {
           const row = rows[i]
           const place = row ? Math.min(Math.max(row.rank, 1), PODIUM_SIZE) - 1 : i
@@ -358,11 +366,9 @@ function Podium({
           if (!row) {
             return (
               <li key={`open-${i}`} aria-hidden="true" className={`${order} flex min-w-0 flex-col items-center text-center`}>
-                <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-hero-line text-xl font-semibold text-hero-muted [@media(max-height:500px)]:h-9 [@media(max-height:500px)]:w-9">
-                  ?
-                </span>
-                <span className="mt-2 text-[15px] leading-[21px] text-hero-muted">Open spot</span>
-                <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold opacity-40 ${STEPS[place]}`}>
+                <span className={cn(AVATAR, 'border-2 border-dashed border-hero-line text-hero-muted')}>?</span>
+                <span className="text-[15px] leading-[19px] text-hero-muted">Open spot</span>
+                <span className={cn(STEP, STEPS[place], 'opacity-40')} style={riseDelay(place)}>
                   {place + 1}
                 </span>
               </li>
@@ -377,31 +383,28 @@ function Podium({
             >
               <span
                 aria-hidden="true"
-                className={cn(
-                  'flex h-14 w-14 items-center justify-center rounded-full border text-xl font-semibold [@media(max-height:500px)]:h-9 [@media(max-height:500px)]:w-9',
-                  row.isMe ? 'border-hero-silver bg-hero-silver text-ink-950' : 'border-hero-line bg-hero-raised text-white',
-                )}
+                className={cn(AVATAR, 'border-[3px]', RINGS[place], row.isMe ? 'bg-white text-ink-950' : 'bg-hero-raised text-white')}
               >
-                {initialOf(row.displayName)}
+                {row.isMe ? initialsOf(row.displayName) : initialOf(row.displayName)}
               </span>
-              <span className="mt-2 w-full truncate text-base font-semibold leading-[21px]">
+              <span className="w-full truncate text-[15px] font-bold leading-[19px]">
                 {row.isMe ? 'You' : row.displayName || 'Member'}
               </span>
-              <span className="text-[15px] leading-5 tabular-nums text-hero-muted">
+              <span className={cn('text-sm font-semibold leading-[19px] tabular-nums', VALUES[place])}>
                 {board === 'streak' ? (
-                  // StreakBadge draws slate text meant for light cards; recolour it for the dark panel.
+                  // StreakBadge draws slate text meant for light cards; VALUES recolours it for the dark panel.
                   <StreakBadge
                     streak={row.value}
                     pending={row.streakPending}
                     size="sm"
                     valueText={formatBoardValue('streak', row.value)}
-                    className="justify-center [&_span]:text-hero-muted max-[359px]:[&_svg.lucide-flame]:hidden"
+                    className={cn('justify-center max-[359px]:[&_svg.lucide-flame]:hidden', VALUES[place])}
                   />
                 ) : (
                   formatBoardValue(board, row.value)
                 )}
               </span>
-              <span className={`mt-2.5 flex w-full items-center justify-center rounded-t-[14px] text-[32px] font-semibold ${STEPS[place]}`}>
+              <span className={cn(STEP, STEPS[place])} style={riseDelay(place)}>
                 <span className="sr-only">Rank </span>
                 {row.rank}
               </span>
@@ -425,7 +428,7 @@ function EmptyState({
   children?: React.ReactNode
 }) {
   return (
-    <div className="tile flex flex-col items-center px-5 py-10 text-center">
+    <div className="flex flex-col items-center px-5 py-8 text-center">
       <Icon aria-hidden="true" className="mb-3 h-10 w-10 text-slate-600" />
       <p className="text-base font-bold text-slate-900">{title}</p>
       <p className="mt-1 text-[15px] leading-[22px] text-slate-500">{body}</p>
@@ -436,11 +439,11 @@ function EmptyState({
 
 function BoardSkeleton() {
   return (
-    <div aria-busy="true" className="tile p-2">
+    <div aria-busy="true">
       <span className="sr-only">Loading…</span>
       <div className="space-y-2">
         {[0, 1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-14 animate-pulse rounded-2xl bg-slate-100" />
+          <div key={i} className="h-[54px] animate-pulse rounded-[14px] bg-slate-100" />
         ))}
       </div>
     </div>

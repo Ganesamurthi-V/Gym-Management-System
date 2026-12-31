@@ -90,11 +90,11 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
   ]
 
   return (
-    <div className="tile mt-3 px-[18px] pb-[18px] pt-6">
+    <div className="mt-3">
       {/* Side by side from md: the QR and the app buttons then fit together on a phone held sideways. */}
       <div className="md:grid md:grid-cols-2 md:items-center md:gap-x-5">
         <div>
-          <div className="mx-auto flex h-[220px] w-[220px] items-center justify-center rounded-3xl bg-white p-3">
+          <div className="mx-auto flex h-[220px] w-[220px] items-center justify-center rounded-2xl border border-surface-border bg-white p-3">
             {qr ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={qr} alt={`UPI QR code to pay ${formatCurrency(amount)} to ${upi.merchantName}`} className="h-full w-full" />
@@ -107,7 +107,7 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
             <button
               type="button"
               onClick={copyUpi}
-              className={cn('inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-full px-3 text-base font-semibold text-slate-500', focusRing)}
+              className={cn('inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-xl px-3 text-base font-semibold text-slate-500', focusRing)}
             >
               <span className="min-w-0 break-all">{copied ? 'Copied' : upi.upiId}</span>
               <Copy aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -127,7 +127,7 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
                 // The official logos are drawn for a light background, so they sit on a literal white plate (like the
                 // QR plate above) and stay readable in dark mode.
                 className={cn(
-                  'flex min-h-[52px] items-center justify-center rounded-full border border-surface-border px-1.5 text-center text-base font-semibold leading-tight',
+                  'flex min-h-[52px] items-center justify-center rounded-[14px] border border-surface-border px-1.5 text-center text-base font-semibold leading-tight',
                   a.logo ? 'bg-white' : 'bg-surface-card text-slate-900 active:bg-slate-100',
                   focusRing,
                 )}
@@ -145,7 +145,7 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
             Tap your UPI app to pay on this phone. Use the QR to pay from another phone.
           </p>
           {returned && (
-            <div role="status" className="mt-3 rounded-[18px] border border-surface-border bg-surface-secondary p-3.5">
+            <div role="status" className="tint animate-soft-fade mt-3">
               <p className="text-base font-bold text-slate-900">Back from your UPI app?</p>
               <p className="mt-1 text-sm text-slate-600">
                 If your payment went through, add the screenshot below and submit it. If you cancelled, tap a UPI app above to try again.
@@ -153,7 +153,7 @@ export default function UpiPayPanel({ upi, amount, note }: { upi: RenewalUpi; am
               <button
                 type="button"
                 onClick={goToUpload}
-                className={cn('mt-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-emphasis px-5 text-[15px] font-bold text-emphasis-fg', focusRing)}
+                className={cn('mt-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-[14px] bg-emphasis px-5 text-[15px] font-bold text-emphasis-fg', focusRing)}
               >
                 <ArrowDown aria-hidden="true" className="h-4 w-4" />
                 Add my screenshot

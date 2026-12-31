@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
  * panel, so its colours are the literal `hero` ones in both themes.
  *
  * `segments` splits the arc into countable parts (days this week, sets); without it the arc is
- * continuous. No hooks, so it renders in Server Components; the arc eases through a CSS transition
+ * continuous. No hooks, so it renders in Server Components; the ring opens clockwise on mount (CSS) and the arc eases through a CSS transition
  * when a client parent changes `value` (the rest countdown).
  *
  * A big ring shrinks on a short screen (small phone, phone held sideways) so the cards under it are still in
@@ -53,7 +53,7 @@ export function DialRing({
 
   return (
     <div className={cn('relative shrink-0', className)} style={{ width: big ? `clamp(156px, 31dvh, ${size}px)` : size, aspectRatio: 1, containerType: 'inline-size' }}>
-      <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} fill="none" className="block h-full w-full">
+      <svg role="img" aria-label={label} viewBox={`0 0 ${size} ${size}`} fill="none" className={cn('animate-dial-sweep block h-full w-full', segments && total > 1 ? '[--dial-from:-2deg]' : '[--dial-from:-5.5deg]')}>
         <circle cx={c} cy={c} r={tickRadius} className="stroke-hero-tick" strokeWidth={tickWidth} strokeDasharray={`1.5 ${(step - 1.5).toFixed(3)}`} transform={`rotate(-90 ${c} ${c})`} />
         {lit > 0 && (
           <circle cx={c} cy={c} r={tickRadius} stroke="#fff" strokeWidth={tickWidth} strokeDasharray={litDashes} transform={`rotate(-90 ${c} ${c})`} />
@@ -65,7 +65,7 @@ export function DialRing({
               cx={c}
               cy={c}
               r={radius}
-              className={i < segments.done ? 'stroke-hero-silver' : 'stroke-hero-track'}
+              className={cn('transition-[stroke] duration-500', i < segments.done ? 'stroke-hero-silver' : 'stroke-hero-track')}
               strokeWidth={width}
               strokeLinecap="round"
               // Many short segments (a 10-set exercise) must not go negative.
@@ -91,7 +91,7 @@ export function DialRing({
           </>
         )}
       </svg>
-      {children && <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white">{children}</div>}
+      {children && <div className="animate-soft-fade absolute inset-0 flex flex-col items-center justify-center gap-1 text-white">{children}</div>}
     </div>
   )
 }

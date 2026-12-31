@@ -352,22 +352,3 @@ async function handleDeletedStatus(
     recipientId: status.recipientId,
   })
 }
-
-/**
- * Get status statistics for monitoring
- */
-export async function getStatusStatistics(
-  _timeRangeMinutes: number = 60
-): Promise<Record<string, number>> {
-  // TODO: Implement statistics gathering
-  // Query database for status counts in time range
-  // Return counts by status type
-  
-  return {
-    sent: 0,
-    delivered: 0,
-    read: 0,
-    failed: 0,
-    deleted: 0,
-  }
-}

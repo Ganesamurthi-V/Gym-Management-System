@@ -68,12 +68,15 @@ export function parseRupees(text: string): number | null {
   return /^\d{1,8}(\.0*)?$/.test(text.trim()) ? parseInt(text, 10) : null
 }
 
+// Built once: building costs far more than formatting, and lists call this for every row.
+const rupees = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+
 export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(amount)
+  return rupees.format(amount)
 }
 
 export function isValidPhone(phone: string): boolean {
@@ -92,17 +95,4 @@ export function buildCustomWhatsAppLink(phone: string, message: string): string 
   // (e.g. 9198765432), sending them without a country code.
   const withCountryCode = cleanPhone.length >= 10 ? `91${cleanPhone.slice(-10)}` : cleanPhone
   return `https://wa.me/${withCountryCode}?text=${encodeURIComponent(message)}`
-}
-
-export const PLAN_LABELS: Record<Plan, string> = {
-  monthly: 'Monthly (1 month)',
-  quarterly: 'Quarterly (3 months)',
-  annual: 'Annual (12 months)',
-  custom: 'Custom',
-}
-
-export const PAYMENT_MODE_LABELS: Record<string, string> = {
-  cash: 'Cash',
-  upi: 'UPI',
-  card: 'Card',
 }

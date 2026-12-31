@@ -30,7 +30,7 @@ export type Tape = Record<TapeKey, string>
 export const EMPTY_TAPE: Tape = { waist_cm: '', hips_cm: '', chest_cm: '', arm_cm: '', thigh_cm: '' }
 
 export const TONE_CLASS: Record<Tone, string> = {
-  good: 'text-emerald-600',
+  good: 'text-emerald-700',
   bad: 'text-amber-600',
   neutral: 'text-slate-500',
 }
@@ -58,7 +58,7 @@ export function DateRow({ date, today, onChange }: { date: string; today: string
   return (
     <button
       type="button" onClick={() => setEditing(true)}
-      className="flex min-h-[56px] w-full items-center gap-3 rounded-[18px] border border-surface-border bg-surface-secondary px-4 text-left text-[17px] font-semibold text-slate-900"
+      className="flex min-h-[50px] w-full items-center gap-3 rounded-[14px] border border-surface-border px-4 text-left text-base font-semibold text-slate-900"
     >
       <CalendarDays aria-hidden="true" className="h-[22px] w-[22px] shrink-0" strokeWidth={1.75} />
       <span className="min-w-0 flex-1">Today, {shortDate(today)}</span>
@@ -101,7 +101,7 @@ export function Unit({ unit, children }: { unit: string; children: React.ReactNo
 
 export const numberInput = 'pill-field pr-14'
 
-/** `large` is the first-time setup's full-width rows; the edit sheet keeps the compact pills. */
+/** `large` is the first-time setup's full-width rows; the edit sheet keeps the compact buttons. */
 export function GoalPicker({ value, onChange, large }: { value: BodyGoal | null; onChange: (g: BodyGoal) => void; large?: boolean }) {
   if (large) {
     return (
@@ -112,18 +112,11 @@ export function GoalPicker({ value, onChange, large }: { value: BodyGoal | null;
             <button
               key={goal} type="button" role="radio" aria-checked={selected} onClick={() => onChange(goal)}
               className={cn(
-                'flex min-h-[80px] w-full items-center gap-3.5 rounded-3xl border bg-surface-card py-3 pl-3.5 pr-[18px] text-left transition active:scale-[0.98]',
+                'flex min-h-[72px] w-full items-center gap-3.5 rounded-[14px] border-[1.5px] bg-surface-card px-4 py-3 text-left transition active:scale-[0.98]',
                 selected ? 'border-emphasis ring-1 ring-emphasis' : 'border-surface-border',
               )}
             >
-              <span
-                className={cn(
-                  'flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full transition-colors',
-                  selected ? 'bg-emphasis text-emphasis-fg' : 'bg-slate-100 text-slate-900',
-                )}
-              >
-                <Icon aria-hidden="true" className="h-6 w-6" />
-              </span>
+              <Icon aria-hidden="true" className="h-6 w-6 shrink-0 text-slate-900" />
               <span className="min-w-0 flex-1">
                 <span className="block text-lg font-bold leading-6 text-slate-900">{label}</span>
                 <span className="block text-[15px] leading-5 text-slate-500">{about}</span>
@@ -142,7 +135,7 @@ export function GoalPicker({ value, onChange, large }: { value: BodyGoal | null;
           key={g.value} type="button" role="radio" aria-checked={value === g.value}
           onClick={() => onChange(g.value)}
           className={cn(
-            'min-h-[48px] rounded-full border px-3 text-base',
+            'min-h-[48px] rounded-[14px] border px-3 text-base',
             value === g.value
               ? 'border-emphasis bg-emphasis font-bold text-emphasis-fg'
               : 'border-surface-border bg-surface-card font-semibold text-slate-900',
@@ -155,7 +148,7 @@ export function GoalPicker({ value, onChange, large }: { value: BodyGoal | null;
   )
 }
 
-const VERDICT_CLASS = { warn: 'text-amber-600', good: 'text-emerald-600', neutral: 'text-slate-500' } as const
+const VERDICT_CLASS = { warn: 'text-amber-600', good: 'text-emerald-700', neutral: 'text-slate-500' } as const
 
 export interface PlanBasis { heightCm: number; startWeightKg: number; startDate: string; currentWeightKg: number }
 
@@ -205,7 +198,7 @@ export function TargetFields(props: {
           <button
             key={d} type="button" onClick={() => onDays(String(d))}
             className={cn(
-              'min-h-[44px] rounded-full border px-4 text-[15px] font-semibold',
+              'min-h-[44px] rounded-xl border px-4 text-[15px] font-semibold',
               days === String(d) ? 'border-emphasis bg-emphasis text-emphasis-fg' : 'border-surface-border bg-surface-card text-slate-700',
             )}
           >

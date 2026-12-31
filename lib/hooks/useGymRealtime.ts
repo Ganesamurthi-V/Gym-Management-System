@@ -10,7 +10,8 @@ import { useRealtimeChannel, type ChannelSubscription } from './useRealtimeChann
  * ─── WHAT CHANGED (Phase 4) ─────────────────────────────────────────────────
  * Previously subscribed to Supabase Realtime `postgres_changes` and called
  * `router.refresh()` on every row event. Now it polls via `useRealtimeChannel`,
- * which calls `onResync` (= `router.refresh()`) on an interval + foreground.
+ * which calls `onResync` (= `router.refresh()`) on an interval while the tab is
+ * visible, and on return to it.
  *
  * The `tables` and `gymId` args are kept for call-site compatibility; they are
  * semantically inert because the refresh loads whatever the Server Component
@@ -22,7 +23,7 @@ import { useRealtimeChannel, type ChannelSubscription } from './useRealtimeChann
 export function useGymRealtime(
   gymId: string | null | undefined,
   tables: string[],
-  options?: { enabled?: boolean; debounceMs?: number },
+  options?: { enabled?: boolean; debounceMs?: number; pollIntervalMs?: number },
 ) {
   const router = useRouter()
   const enabled = (options?.enabled ?? true) && Boolean(gymId) && tables.length > 0
@@ -45,6 +46,7 @@ export function useGymRealtime(
     channelName: `gym-${gymId}-${tables.sort().join('-')}`,
     subscriptions,
     enabled,
+    pollIntervalMs: options?.pollIntervalMs,
     onResync: handleChange,
     // `handleChange` is `router.refresh()`, which re-runs the whole server tree.
     // On a fresh document load the server rendered that tree microseconds ago, so

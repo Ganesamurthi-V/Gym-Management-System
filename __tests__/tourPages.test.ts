@@ -28,7 +28,7 @@ describe('page guides', () => {
   it('drops the menu steps, since the owner is already on the page', () => {
     const [members] = chaptersFor('page', 'members')
     expect(members.steps.length).toBeGreaterThan(0)
-    expect(members.steps.some(s => s.navTarget || s.openNav)).toBe(false)
+    expect(members.steps.some(s => s.navTarget)).toBe(false)
   })
 })
 

@@ -15,8 +15,6 @@ export const memberRenewalSchema = z.object({
   notes: optionalText(500),
 })
 
-export type MemberRenewalInput = z.infer<typeof memberRenewalSchema>
-
 /** Whole rupees from a multipart field. The database re-checks it against the member's real pending amount. */
 export const memberDueSchema = z.object({
   amount: z.preprocess(
@@ -28,8 +26,6 @@ export const memberDueSchema = z.object({
 })
 
 export const paymentKindSchema = z.enum(['renewal', 'due']).default('renewal')
-
-export type MemberDueInput = z.infer<typeof memberDueSchema>
 
 export const approveRenewalSchema = z.object({
   start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

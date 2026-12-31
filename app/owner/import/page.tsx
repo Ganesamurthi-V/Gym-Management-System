@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import type { Worksheet } from "exceljs";
 import { useState, useRef, useEffect } from "react";
 import { Upload, ArrowLeft, Check, AlertTriangle, Shuffle, FileSpreadsheet, Zap, X, FolderOpen, Search, Hash, CheckCircle2 } from "lucide-react";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
@@ -29,6 +30,7 @@ import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
 import { PLAN_MEMBER_LIMIT } from "@/lib/subscription-utils";
 import { api } from "@/lib/api/client";
+import { oneEditDistance } from "@/lib/import/one-edit";
 
 export interface ImportedRow {
   name: string;
@@ -56,7 +58,7 @@ export interface ImportedRow {
   /** Original ID from the source file, preserved as legacy reference */
   legacy_member_id?: string;
   _rowId?: number;
-  _status?: "ok" | "duplicate" | "error";
+  _status?: "ok" | "error";
   _error?: string;
   _area_confidence?: number;
   _area_matched_by?: string;
@@ -368,17 +370,6 @@ const COLUMN_ALIASES: Record<string, string[]> = {
 
 function norm(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]/g, ""); }
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length, n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
-  );
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
-  return dp[m][n];
-}
-
 const ALIAS_MAP = new Map<string, string>();
 for (const [field, aliases] of Object.entries(COLUMN_ALIASES)) {
   for (const alias of aliases) ALIAS_MAP.set(norm(alias), field);
@@ -396,7 +387,6 @@ function detectField(header: string): string | null {
   if (n.length >= 5) {
     const substringMatches: string[] = [];
     for (const [alias, field] of ALIAS_MAP.entries()) {
-      if (alias.length >= 5 && n === alias) { substringMatches.push(field); break; }
       // alias is fully contained in header (e.g. "phone" in "primaryphone")
       if (alias.length >= 5 && n.includes(alias) && !substringMatches.includes(field)) {
         substringMatches.push(field);
@@ -410,7 +400,7 @@ function detectField(header: string): string | null {
   let bestField: string | null = null, bestDist = Infinity;
   for (const [alias, field] of ALIAS_MAP.entries()) {
     if (Math.abs(n.length - alias.length) > 2) continue; // tighter than before
-    const dist = levenshtein(n, alias);
+    const dist = oneEditDistance(n, alias);
     // Very tight: only 1 edit allowed, and only for aliases ≥ 6 chars
     const maxAllowed = alias.length >= 6 ? 1 : 0;
     if (dist <= maxAllowed && dist < bestDist) { bestDist = dist; bestField = field; }
@@ -449,6 +439,9 @@ const STAGES = [
 // module level keeps it for the whole visit, so coming back to step 2 through the
 // step icons can still re-read the sheet. Only a full page reload loses it.
 let heldFile: File | null = null;
+// The sheet parsed from that file, so confirming the columns does not load and unpack it a second time.
+// Set only once it has passed the size limits, and dropped as soon as the rows are built (memory).
+let heldSheet: { file: File; ws: Worksheet } | null = null;
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -530,8 +523,6 @@ export default function ImportPage() {
 
   // Restore wizard step state from sessionStorage so clicking step icons never loses data
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
     const storedFileName = sessionStorage.getItem("import_file_name");
     if (storedFileName) setFileName(storedFileName);
 
@@ -697,7 +688,6 @@ export default function ImportPage() {
   }
 
   async function readFile(file: File, userMapping?: Record<string, string>) {
-    if (!file) return;
     const fileCheck = checkImportFile(file);
     if (!fileCheck.ok) { alert(fileCheck.message); return; }
 
@@ -709,6 +699,7 @@ export default function ImportPage() {
     const previousMapping = sessionStorage.getItem("import_column_mapping");
     if (!userMapping) {
       // Starting a fresh file — drop any PII left over from a previous attempt.
+      heldSheet = null;
       clearImportStorage();
       setUnmappedPlans([]);
       setPlanMapping({});
@@ -720,45 +711,52 @@ export default function ImportPage() {
     setParsing(true);
     setParseStage(1);
 
-    const ExcelJSModule = await import("exceljs");
-    const ExcelJS = ExcelJSModule.default || ExcelJSModule;
-    setParseStage(2);
+    // Asked while the sheet is read, so the owner does not wait for one and then the other.
+    const plansRequest = userMapping ? api.get<{ data?: { plans?: GymPlanChoice[] } }>("/api/import/gym-plans") : null;
+    plansRequest?.catch(() => {}); // Handled where it is awaited; the read may stop before that.
 
-    const isCSV = /\.csv$/i.test(file.name);
-    const wb = new ExcelJS.Workbook();
-    try {
-      if (isCSV) {
-        const text = await file.text();
-        const lines = text.split(/\r?\n/).filter(Boolean);
-        if (lines.length - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
-        const ws = wb.addWorksheet("Sheet1");
-        lines.forEach(line => ws.addRow(
-          line.split(",").slice(0, MAX_SHEET_COLUMNS + 1).map(v => {
-            const val = v.trim().replace(/^"|"$/g, "");
-            return /^[=+\-@]/.test(val) ? "'" + val : val;
-          })
-        ));
-      } else {
-        const buf = await file.arrayBuffer();
-        // An .xlsx is a zip: refuse one that would inflate far beyond its size on disk
-        // before ExcelJS expands it into memory. Legacy .xls is not a zip and is
-        // rejected here too (ExcelJS cannot read it).
-        const inflated = declaredUncompressedSize(buf);
-        if (inflated === null) { alert("This file could not be read. Please save it as .xlsx or .csv and try again."); setParsing(false); return; }
-        if (inflated > MAX_XLSX_UNCOMPRESSED_BYTES) { alert("This spreadsheet is too large to import. Remove unused sheets or rows and try again."); setParsing(false); return; }
-        await wb.xlsx.load(buf);
+    let ws = heldSheet?.file === file ? heldSheet.ws : undefined;
+    if (!ws) {
+      const ExcelJSModule = await import("exceljs");
+      const ExcelJS = ExcelJSModule.default || ExcelJSModule;
+      setParseStage(2);
+
+      const isCSV = /\.csv$/i.test(file.name);
+      const wb = new ExcelJS.Workbook();
+      try {
+        if (isCSV) {
+          const text = await file.text();
+          const lines = text.split(/\r?\n/).filter(Boolean);
+          if (lines.length - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
+          const ws = wb.addWorksheet("Sheet1");
+          lines.forEach(line => ws.addRow(
+            line.split(",").slice(0, MAX_SHEET_COLUMNS + 1).map(v => {
+              const val = v.trim().replace(/^"|"$/g, "");
+              return /^[=+\-@]/.test(val) ? "'" + val : val;
+            })
+          ));
+        } else {
+          const buf = await file.arrayBuffer();
+          // An .xlsx is a zip: refuse one that would inflate far beyond its size on disk
+          // before ExcelJS expands it into memory. Legacy .xls is not a zip and is
+          // rejected here too (ExcelJS cannot read it).
+          const inflated = declaredUncompressedSize(buf);
+          if (inflated === null) { alert("This file could not be read. Please save it as .xlsx or .csv and try again."); setParsing(false); return; }
+          if (inflated > MAX_XLSX_UNCOMPRESSED_BYTES) { alert("This spreadsheet is too large to import. Remove unused sheets or rows and try again."); setParsing(false); return; }
+          await wb.xlsx.load(buf);
+        }
+      } catch {
+        alert("This file could not be read. Please save it as .xlsx or .csv and try again.");
+        setParsing(false);
+        return;
       }
-    } catch {
-      alert("This file could not be read. Please save it as .xlsx or .csv and try again.");
-      setParsing(false);
-      return;
-    }
 
-    if (wb.worksheets.length > 50) { alert("This workbook has too many sheets (max 50)."); setParsing(false); return; }
-    const ws = wb.worksheets[0];
-    if (!ws) { setParsing(false); return; }
-    if (ws.rowCount - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
-    if (ws.columnCount > MAX_SHEET_COLUMNS) { alert(`File has too many columns (max ${MAX_SHEET_COLUMNS}).`); setParsing(false); return; }
+      if (wb.worksheets.length > 50) { alert("This workbook has too many sheets (max 50)."); setParsing(false); return; }
+      ws = wb.worksheets[0];
+      if (!ws) { setParsing(false); return; }
+      if (ws.rowCount - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
+      if (ws.columnCount > MAX_SHEET_COLUMNS) { alert(`File has too many columns (max ${MAX_SHEET_COLUMNS}).`); setParsing(false); return; }
+    }
 
     let headerRowIndex = 1;
     let maxDetectedFields = 0;
@@ -833,6 +831,7 @@ export default function ImportPage() {
       setColumnMapping(initialMapping);
       setFileHeaders(headers);
       setTempFile(file);
+      heldSheet = { file, ws };
 
       sessionStorage.setItem("import_file_name", file.name);
       sessionStorage.setItem("import_file_headers", JSON.stringify(headers));
@@ -847,15 +846,13 @@ export default function ImportPage() {
 
     setParseStage(3);
 
+    // Lets the progress screen paint: with a held sheet nothing above has yielded to the browser.
+    await new Promise(resolve => setTimeout(resolve, 0));
+
     const parsed: ImportedRow[] = [];
-    const unrecognizedCounts: Record<string, number> = {};
-    // Loaded from the server (the Plans page's saved plans). A failure falls back to the built-in labels.
-    let ownPlans: GymPlanChoice[] = [];
-    try {
-      const res = await api.get<{ data?: { plans?: GymPlanChoice[] } }>("/api/import/gym-plans");
-      ownPlans = res?.data?.plans ?? [];
-      setPlansError(null);
-    } catch (e) { setPlansError(e instanceof Error ? e.message : "Could not load your plans"); /* built-in labels still work */ }
+    const planCounts: Record<string, number> = {};
+    // A sheet repeats a handful of plan names over thousands of rows: read each name once.
+    const planFacts = new Map<string, { plan: string; months: number | null }>();
     const today = todayIST();
     const hasStartCol = !!colMap.start_date;
     // A US-style sheet (02-27-2024) is read month first for the whole column, so 03-04-2024 in it is not misread.
@@ -873,7 +870,12 @@ export default function ImportPage() {
       const rawPhone = getCol(row, colMap, "phone");
       const phone = rawPhone.replace(/\D/g, "").slice(-10);
       const rawPlan = getCol(row, colMap, "plan");
-      const plan = normalizePlan(rawPlan || "monthly");
+      let facts = planFacts.get(rawPlan);
+      if (!facts) {
+        facts = { plan: normalizePlan(rawPlan || "monthly"), months: rawPlan ? recognizePlanMonths(rawPlan) : null };
+        planFacts.set(rawPlan, facts);
+      }
+      const { plan, months: statedMonths } = facts;
       const rawCategory = getCol(row, colMap, "category");
       let category = rawCategory.toLowerCase().trim();
       if (!['strength', 'cardio', 'both'].includes(category)) category = 'both';
@@ -892,7 +894,6 @@ export default function ImportPage() {
       // existing member a fresh full plan. The row is held back until the owner fixes it.
       const startResult = hasStartCol ? parseStartDate(rawDate, today, dateOrder) : null;
       const start_date = startResult ? (startResult.ok ? startResult.date : "") : today;
-      const statedMonths = rawPlan ? recognizePlanMonths(rawPlan) : null;
       const duration_months = statedMonths !== null && statedMonths !== monthsForPlan(plan) ? statedMonths : undefined;
 
       let _error = "";
@@ -900,9 +901,9 @@ export default function ImportPage() {
       else if (phone && phone.length !== 10) _error = "Invalid phone";
       else if (startResult && !startResult.ok) _error = startResult.message;
 
-      if (rawPlan && (ownPlans.length > 0 || !isRecognizedPlan(rawPlan))) {
+      if (rawPlan) {
         const key = rawPlan.trim();
-        unrecognizedCounts[key] = (unrecognizedCounts[key] ?? 0) + 1;
+        planCounts[key] = (planCounts[key] ?? 0) + 1;
       }
 
       parsed.push({
@@ -928,6 +929,20 @@ export default function ImportPage() {
         _error
       });
     });
+
+    heldSheet = null;
+
+    // Loaded from the server (the Plans page's saved plans). A failure falls back to the built-in labels.
+    let ownPlans: GymPlanChoice[] = [];
+    try {
+      const res = await plansRequest;
+      ownPlans = res?.data?.plans ?? [];
+      setPlansError(null);
+    } catch (e) { setPlansError(e instanceof Error ? e.message : "Could not load your plans"); /* built-in labels still work */ }
+    // With saved plans every name is confirmed by the owner; otherwise only those that state no duration.
+    const unrecognizedCounts = Object.fromEntries(
+      Object.entries(planCounts).filter(([name]) => ownPlans.length > 0 || !isRecognizedPlan(name)),
+    );
 
     const unrecognizedGroups = groupPlanNames(unrecognizedCounts);
     if (unrecognizedGroups.length > 0) {
@@ -993,6 +1008,7 @@ export default function ImportPage() {
     setFileSamples({});
     setColumnMapping({});
     setTempFile(null);
+    heldSheet = null;
     setNeedsFile(false);
     setHasRows(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -1033,11 +1049,6 @@ export default function ImportPage() {
                   <span className={`flex items-center gap-2 text-sm font-semibold ${active ? "text-brand-700" : done ? "text-slate-500" : "text-slate-400"}`}>
                     <stage.Icon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
                     {stage.label}
-                    {active && (stage as any).note && (
-                      <span className="ml-2 text-xs font-normal text-brand-500 opacity-80">
-                        ({(stage as any).note})
-                      </span>
-                    )}
                   </span>
                   {active && <div className="ml-auto flex gap-1">{[0, 1, 2].map(i => <div key={i} className="w-1.5 h-1.5 bg-brand-400 rounded-full animate-bounce-dot" style={{ animationDelay: `${i * 0.2}s` }} />)}</div>}
                 </div>
@@ -1243,10 +1254,10 @@ export default function ImportPage() {
               {unmappedPlans.map((group) => {
                 const others = group.variants.slice(1);
                 return (
-                  <div key={group.label} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-4 bg-surface border border-slate-200 rounded-2xl shadow-sm">
+                  <div key={group.label} className="flex flex-col justify-between gap-3 p-4 bg-surface border border-slate-200 rounded-2xl shadow-sm">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl truncate min-w-0 max-w-[200px]">
+                        <span className="text-sm font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl break-words min-w-0">
                           {group.label}
                         </span>
                         <span className="text-xs font-semibold text-slate-400 whitespace-nowrap flex-shrink-0">
@@ -1267,15 +1278,14 @@ export default function ImportPage() {
                               setUnmappedPlans(updated);
                               sessionStorage.setItem("import_unmapped_plans", JSON.stringify(updated));
                             }}
-                            className="font-bold text-brand-600 hover:text-brand-700"
+                            className="font-bold text-left text-brand-600 hover:text-brand-700"
                           >
                             Not the same? Separate
                           </button>
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="text-slate-400 font-bold hidden sm:inline">→</span>
+                    <div className="flex items-center gap-2">
                       <select
                         aria-label={`Duration for ${group.label}`}
                         value={planMapping[group.label] ?? (gymPlans.length > 0 ? "" : "monthly")}
@@ -1287,7 +1297,7 @@ export default function ImportPage() {
                           setPlanMapping(nextPlanMap);
                           sessionStorage.setItem("import_plan_mapping", JSON.stringify(nextPlanMap));
                         }}
-                        className="w-full sm:w-auto px-3 py-2.5 sm:py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 bg-surface text-slate-700 font-bold min-w-[180px]"
+                        className="flex-1 min-w-0 px-3 py-2.5 sm:py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 bg-surface text-slate-700 font-bold"
                       >
                         {gymPlans.length > 0 && <option value="" disabled>Choose a plan</option>}
                         {gymPlans.length > 0 && (
@@ -1306,7 +1316,7 @@ export default function ImportPage() {
                         </optgroup>
                       </select>
                       {gymPlans.length > 0 && !planMapping[group.label] && (
-                        <span className="text-xs font-bold text-amber-600">Not linked yet</span>
+                        <span className="text-xs font-bold text-amber-600 whitespace-nowrap">Not linked yet</span>
                       )}
                     </div>
                   </div>

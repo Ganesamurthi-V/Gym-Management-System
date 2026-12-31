@@ -200,22 +200,6 @@ export async function saveAdminNotes(
   }
 }
 
-export async function updateSubscriptionDates(
-  gymId: string,
-  dates: {
-    subscription_started_at?: string | null;
-    subscription_ends_at?: string | null;
-    trial_started_at?: string | null;
-    trial_ends_at?: string | null;
-  }
-): Promise<void> {
-  try {
-    await apiClient.post(`/api/admin/gyms/${gymId}/subscription/dates`, dates);
-  } catch (error) {
-    throw new Error(parseApiError(error));
-  }
-}
-
 export async function executeDangerAction(
   gymId: string,
   action: 'delete_gym' | 'disable_login' | 'enable_login' | 'clear_subscription' | 'ban' | 'unban',

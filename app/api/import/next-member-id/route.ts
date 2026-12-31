@@ -24,7 +24,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getGymForUser } from '@/lib/supabase/queries'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
 import { apiLogger } from '@/lib/logger'
-import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
+import { checkRateLimit } from '@/lib/rateLimit'
 import { MAX_IMPORT_ROWS } from '@/lib/import/schema'
 
 export const dynamic = 'force-dynamic'
@@ -38,8 +38,9 @@ export async function GET(req: NextRequest) {
     }
 
     // Not withAuth: the import client reads { next_id, conflicts } and { error } directly, so the
-    // response shape stays; the per-user limit is the same one withAuth applies.
-    const { allowed } = await checkRateLimit(user.id, 'IMPORT_NEXT_MEMBER_ID', ROUTE_LIMITS.DEFAULT)
+    // response shape stays. The limit is above withAuth's default because a big sheet asks once per
+    // 500 numbers, and does so again on the preview and on save.
+    const { allowed } = await checkRateLimit(user.id, 'IMPORT_NEXT_MEMBER_ID', 100)
     if (!allowed) {
       return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 })
     }

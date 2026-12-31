@@ -139,6 +139,11 @@ export function motivationLine(board: LeaderboardBoard, rows: readonly Leaderboa
   return stop(`${place}. ${capitalise(toPass)} to pass ${nameOf(target)}`)
 }
 
+/** The same line for a place that already shows the rank: "Tied with Ravi K. 1 more check-in puts you ahead." */
+export function motivationWithoutRank(board: LeaderboardBoard, rows: readonly LeaderboardRow[]): string | null {
+  return motivationLine(board, rows)?.replace(/^You share #1 with /, 'Tied with ').replace(/^You are (tied at )?#\d+\. /, '') ?? null
+}
+
 /**
  * Ends a sentence. Masked names already end in a full stop ("Ravi K."), so a
  * plain `${name}.` would print "Ravi K..".

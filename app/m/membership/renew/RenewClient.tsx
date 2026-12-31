@@ -6,8 +6,11 @@ import posthog from 'posthog-js'
 import { Check, Clock, AlertCircle } from 'lucide-react'
 import { DialRing } from '@/components/member/DialRing'
 import { HeroText, HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { MemberTopBar } from '@/components/member/MemberTopBar'
 import { DetailRows } from '@/components/member/Rows'
-import { formatCurrency } from '@/lib/utils'
+import { renewalEndDate, renewalStartDate } from '@/lib/renewal/dates'
+import { formatCurrency, todayIST } from '@/lib/utils'
+import type { Membership } from '@/types/member-db'
 import type { RenewalCategory, RenewalPageData, RenewalPlanOption } from '@/types/renewal'
 import UpiPayPanel from './UpiPayPanel'
 import ProofUpload from './ProofUpload'
@@ -30,7 +33,18 @@ const CATEGORIES: { key: RenewalCategory; label: string }[] = [
   { key: 'both', label: 'Strength and cardio' },
 ]
 
-export default function RenewClient({ data }: { data: RenewalPageData }) {
+const topBar = <MemberTopBar variant="sub" title="Renew membership" backHref="/m/membership" />
+
+export default function RenewClient({
+  data,
+  currentPlan,
+  paidUntil,
+}: {
+  data: RenewalPageData
+  /** The running membership, to mark "your plan now". */
+  currentPlan: { duration: Membership['plan']; category: Membership['category']; amount: number } | null
+  paidUntil?: string
+}) {
   const [, refreshPage] = useRefresh()
   const { options, latest } = data
 
@@ -59,6 +73,15 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   const plan = plans.find((p) => p.key === planKey) ?? null
   const upi = options.upi
 
+  // A membership stores only its length, category and price, not which saved plan it was. Mark one only
+  // when that points at exactly one (custom lengths differ, so those need the price to match too).
+  const sameKind = currentPlan
+    ? options.plans.filter((p) => p.duration === currentPlan.duration && (!currentPlan.category || p.category === currentPlan.category))
+    : []
+  const exact = sameKind.length === 1 && currentPlan?.duration !== 'custom' ? sameKind : sameKind.filter((p) => p.price === currentPlan?.amount)
+  const currentKey = exact.length === 1 ? exact[0].key : null
+  const newEndDate = plan && paidUntil ? fmtDate(renewalEndDate(renewalStartDate(paidUntil, todayIST()), plan.months)) : null
+
   // --- terminal / blocked states ---
   if (paid) {
     const { receipt, plan: p } = paid
@@ -68,8 +91,7 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
         amount={p.price}
         gymName={options.gymName}
         rows={[
-          { label: 'Plan', value: p.name },
-          { label: 'Duration', value: durationLabel(p.months) },
+          { label: 'Plan', value: `${p.name}, ${durationLabel(p.months)}` },
           ...(receipt.status === 'applied' && receipt.endDate ? [{ label: 'Valid until', value: fmtDate(receipt.endDate) }] : []),
         ]}
       />
@@ -79,7 +101,8 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   if (latest?.status === 'pending') {
     return (
       <>
-        <MemberHero overlap>
+        {topBar}
+        <MemberHero>
           <div className="flex flex-col items-center pb-1 pt-2.5 text-center" aria-live="polite">
             <DialRing size={148} value={0.5} label="Waiting">
               <Clock aria-hidden="true" className="h-11 w-11" strokeWidth={1.75} />
@@ -88,8 +111,8 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
             <HeroText className="mt-0.5">They will confirm your payment.</HeroText>
           </div>
         </MemberHero>
-        <MemberBody overlap>
-          <section aria-label="Your request" className="tile-float px-[18px] py-1">
+        <MemberBody>
+          <section aria-label="Your request">
             <DetailRows
               rows={[
                 { label: 'Plan', value: latest.planName },
@@ -114,7 +137,8 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   ) {
     return (
       <>
-        <MemberHero overlap={false}>
+        {topBar}
+        <MemberHero>
           <div className="flex flex-col items-center pt-2.5 text-center" aria-live="polite">
             <DialRing size={128} value={1} label="Approved">
               <Check aria-hidden="true" className="h-11 w-11" strokeWidth={2.5} />
@@ -133,16 +157,15 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   if (options.plans.length === 0 || (!upi && !options.online)) {
     return (
       <>
+        {topBar}
         <MemberHero>
           <HeroTitle>Online renewal isn&apos;t available</HeroTitle>
           <HeroText className="mt-0.5 break-words">{options.gymName}</HeroText>
         </MemberHero>
         <MemberBody>
-          <section className="tile p-[18px]">
-            <p className="text-base text-slate-500">
-              Your gym hasn&apos;t set up online renewal yet. Please renew at the front desk.
-            </p>
-          </section>
+          <p className="text-base text-slate-500">
+            Your gym hasn&apos;t set up online renewal yet. Please renew at the front desk.
+          </p>
           <Link href="/m/membership" className="pill-btn">Back to membership</Link>
         </MemberBody>
       </>
@@ -168,7 +191,7 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
   }
 
   const rejected = latest?.status === 'rejected' && (
-    <div className="rounded-3xl border border-amber-200 bg-amber-50 p-4" role="status">
+    <div className="rounded-2xl bg-amber-50 p-4" role="status">
       <p className="flex items-center gap-2 text-[15px] font-bold text-amber-700">
         <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
         Your last request was not approved
@@ -186,6 +209,8 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
       category={category}
       plans={plans}
       plan={plan}
+      currentKey={currentKey}
+      newEndDate={newEndDate}
       onCategory={(c) => { setCategoryPick(c); setPlanKey(null) }}
       onPlan={setPlanKey}
       onPaid={(receipt) => {
@@ -200,7 +225,7 @@ export default function RenewClient({ data }: { data: RenewalPageData }) {
       manualPay={!options.online && plan && upi ? (
         <>
           <UpiPayPanel upi={upi} amount={plan.price} note={`Renewal ${plan.name}`} />
-          <section aria-labelledby="proof-title" className="mt-6">
+          <section aria-labelledby="proof-title" className="mt-[18px] border-t border-surface-border pt-4">
             <h2 id="proof-title" className="text-[19px] font-bold leading-[25px] text-slate-900">Send your payment proof</h2>
             <ProofUpload onSubmit={submit} />
           </section>

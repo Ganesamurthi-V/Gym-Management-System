@@ -34,8 +34,8 @@ const bigInput = cn(numberInput, 'h-[84px] text-[42px]')
 const outside = (v: string, min: number, max: number) => v.trim() === '' || !(Number(v) >= min && Number(v) <= max)
 
 /** First-time setup: a Start button, then one question at a time, saved once as the baseline. */
-export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }: {
-  profile: BodyProfile | null; today: string; memberName: string; latestNoticeAt: string | null; onSaved: () => void
+export function Baseline({ profile, today, latestNoticeAt, onSaved }: {
+  profile: BodyProfile | null; today: string; latestNoticeAt: string | null; onSaved: () => void
 }) {
   const [height, setHeight] = useState(profile ? String(profile.heightCm) : '')
   const [goal, setGoal] = useState<BodyGoal | null>(profile?.goal ?? null)
@@ -50,7 +50,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
   if (index == null) {
     return (
       <>
-        <MemberTopBar variant="root" title="Progress" memberName={memberName} actions={<NotificationBell latestAt={latestNoticeAt} />} />
+        <MemberTopBar variant="root" title="Progress" actions={<NotificationBell latestAt={latestNoticeAt} />} />
         <MemberHero className="pb-14 [@media(min-width:768px)_and_(max-height:500px)]:pb-4">
           {/* A phone held sideways: ring beside the words, so Start is in the first view. */}
           <div className="flex flex-col items-center pt-6 text-center [@media(min-width:768px)_and_(max-height:500px)]:flex-row [@media(min-width:768px)_and_(max-height:500px)]:justify-center [@media(min-width:768px)_and_(max-height:500px)]:gap-8 [@media(min-width:768px)_and_(max-height:500px)]:pt-0">
@@ -152,7 +152,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
             aria-valuenow={index + 1} aria-valuetext={`Step ${index + 1} of ${steps.length}`}
             className="h-[5px] flex-1 overflow-hidden rounded-full bg-hero-track"
           >
-            <div className="h-full rounded-full bg-hero-silver transition-all" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+            <div className="animate-draw-right h-full rounded-full bg-hero-silver transition-all duration-500 ease-[var(--ease-soft)]" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
           </div>
           <p aria-hidden="true" className="shrink-0 pl-2.5 text-[15px] font-semibold text-hero-muted">{index + 1} of {steps.length}</p>
         </div>
@@ -173,7 +173,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
         {/* Keyed so each step mounts fresh and autoFocus opens the keyboard again. */}
         <FadeIn key={step}>
           {step === 'height' && (
-            <div className="tile-float p-5">
+            <div>
               <Field label="Height">
                 <Unit unit="cm">
                   <input
@@ -186,7 +186,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
           )}
           {step === 'goal' && <GoalPicker large value={goal} onChange={pickGoal} />}
           {step === 'weight' && (
-            <div className="tile-float p-5">
+            <div>
               <Field label="Weight">
                 <Unit unit="kg">
                   <input
@@ -198,7 +198,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
             </div>
           )}
           {step === 'target' && (
-            <div className="tile-float p-5">
+            <div>
               <TargetFields
                 goal={goal} today={today}
                 basis={{ heightCm: Number(height), startWeightKg: Number(weight), startDate: today, currentWeightKg: Number(weight) }}
@@ -207,7 +207,7 @@ export function Baseline({ profile, today, memberName, latestNoticeAt, onSaved }
             </div>
           )}
           {tapeStep && (
-            <div className="tile-float p-5">
+            <div>
               <Field label={tapeStep.label}>
                 <Unit unit="cm">
                   <input

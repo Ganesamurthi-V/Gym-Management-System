@@ -16,7 +16,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { isWhatsAppEnabledForGym } from '@/lib/whatsapp/gymGate'
 import { gymMayManageMemberApp, splitMemberAppEligible, MEMBER_APP_NOT_INCLUDED_MESSAGE } from '@/lib/member/memberAppAccess'
 import { selectInviteTargets, type InviteCandidate } from '@/lib/whatsapp/inviteAll'
-import { enqueueSend, kickDrain, BATCH_SIZE, DRAIN_INTERVAL_MINUTES } from '@/lib/whatsapp/queue'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { enqueueSends, kickDrain, BATCH_SIZE, DRAIN_INTERVAL_MINUTES } from '@/lib/whatsapp/queue'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -70,22 +71,35 @@ export const POST = withAuth('MEMBER_APP_INVITE_ALL', async (_req, { gym, supaba
     return apiError(500, 'FETCH_FAILED', 'Could not check your plan coverage. Please try again.')
   }
 
-  // Unique index (member_id, template_name, cycle_key) while pending/sending makes a repeat
-  // click a no-op: enqueued=false then means "already waiting in the queue".
-  let queued = 0
-  let alreadyQueued = 0
-  for (const m of targets) {
-    const res = await enqueueSend(admin, {
-      gymId: gym.id,
-      memberId: m.id,
-      templateName: 'member_app_invitation',
-      context: { phone: m.phone as string, gymName: gym.name, memberName: m.name, gymId: gym.id },
-      cycleKey: `member_app_invitation:${m.id}`,
-      logRowId: null,
-    })
-    if (res.enqueued) queued++
-    else alreadyQueued++
+  // Read once who is already waiting (a repeat click), so only the rest are inserted. The unique
+  // index on the queue still rejects a duplicate that slips in between.
+  let waiting: Set<string>
+  try {
+    const rows = await fetchAllRows<{ member_id: string }>((from, to) => admin
+      .from('whatsapp_send_queue')
+      .select('member_id')
+      .eq('gym_id', gym.id)
+      .eq('template_name', 'member_app_invitation')
+      .in('status', ['pending', 'sending'])
+      .order('id')
+      .range(from, to))
+    waiting = new Set(rows.map(row => row.member_id))
+  } catch (err) {
+    log.error('Failed to read the invitation queue for invite-all', err)
+    return apiError(500, 'FETCH_FAILED', 'Could not check the invitation queue. Please try again.')
   }
+
+  const fresh = targets.filter(m => !waiting.has(m.id))
+  const results = await enqueueSends(admin, fresh.map(m => ({
+    gymId: gym.id,
+    memberId: m.id,
+    templateName: 'member_app_invitation' as const,
+    context: { phone: m.phone as string, gymName: gym.name, memberName: m.name, gymId: gym.id },
+    cycleKey: `member_app_invitation:${m.id}`,
+    logRowId: null,
+  })))
+  const queued = results.filter(Boolean).length
+  const alreadyQueued = targets.length - queued
 
   if (queued > 0) await kickDrain().catch(() => {})
 

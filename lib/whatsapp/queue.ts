@@ -116,6 +116,22 @@ export interface DrainStats {
 
 // ─── Enqueue ────────────────────────────────────────────────────────────────
 
+function toQueueInsert(params: EnqueueParams) {
+  return {
+    gym_id: params.gymId,
+    member_id: params.memberId,
+    template_name: params.templateName,
+    context: params.context,
+    cycle_key: params.cycleKey,
+    trigger_date: params.triggerDate ?? null,
+    log_row_id: params.logRowId,
+    status: 'pending',
+  }
+}
+
+/** Rows per bulk insert. */
+const ENQUEUE_CHUNK = 100
+
 /**
  * Insert a pending queue row. The partial unique index
  * (member_id, template_name, cycle_key) WHERE status IN ('pending','sending')
@@ -125,16 +141,7 @@ export async function enqueueSend(
   supabase: SupabaseClient,
   params: EnqueueParams,
 ): Promise<{ enqueued: boolean }> {
-  const { error } = await supabase.from('whatsapp_send_queue').insert({
-    gym_id: params.gymId,
-    member_id: params.memberId,
-    template_name: params.templateName,
-    context: params.context,
-    cycle_key: params.cycleKey,
-    trigger_date: params.triggerDate ?? null,
-    log_row_id: params.logRowId,
-    status: 'pending',
-  })
+  const { error } = await supabase.from('whatsapp_send_queue').insert(toQueueInsert(params))
 
   if (error) {
     if (error.message?.includes('unique') || error.message?.includes('duplicate')) {
@@ -150,6 +157,21 @@ export async function enqueueSend(
     return { enqueued: false }
   }
   return { enqueued: true }
+}
+
+/**
+ * enqueueSend for many rows, one request per ENQUEUE_CHUNK. Returns one result per input, in
+ * order. A bulk insert is a single statement, so one duplicate rejects the whole chunk: that
+ * chunk is then redone row by row, which also keeps the alert for a real failure.
+ */
+export async function enqueueSends(supabase: SupabaseClient, params: EnqueueParams[]): Promise<boolean[]> {
+  const results: boolean[] = []
+  for (let i = 0; i < params.length; i += ENQUEUE_CHUNK) {
+    const group = params.slice(i, i + ENQUEUE_CHUNK)
+    const { error } = await supabase.from('whatsapp_send_queue').insert(group.map(toQueueInsert))
+    for (const p of group) results.push(error ? (await enqueueSend(supabase, p)).enqueued : true)
+  }
+  return results
 }
 
 // ─── Confirmation and lease recovery ─────────────────────────────────────────

@@ -6,6 +6,7 @@ import { todayIST } from '@/lib/utils'
 import { isValidUUID } from '@/lib/api/withAuth'
 import { boundedInt, boundedText } from '@/app/api/_guard'
 import { syncMembersToDevices } from '@/lib/devices/commands'
+import { settleInGroups } from '@/lib/settle-in-groups'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,11 +40,12 @@ export const PATCH = withAuth('MEMBERS_BULK_PATCH', async (req: NextRequest, { s
     )
   }
 
-  // Process each update
-  const errors: string[] = []
-  for (const update of updates) {
+  // Check each update first; errors are kept by row so they are reported in input order.
+  const rowErrors: string[] = []
+  const writes: { index: number; id: string; fields: Record<string, unknown> }[] = []
+  for (const [index, update] of updates.entries()) {
     if (!update || typeof update.id !== 'string' || !isValidUUID(update.id)) {
-      errors.push('Invalid member id')
+      rowErrors[index] = 'Invalid member id'
       continue
     }
 
@@ -83,23 +85,38 @@ export const PATCH = withAuth('MEMBERS_BULK_PATCH', async (req: NextRequest, { s
       if (v === null) invalid = true; else fields.pending_amount = v
     }
     if (invalid) {
-      errors.push(`Invalid field values for ${update.id}`)
+      rowErrors[index] = `Invalid field values for ${update.id}`
       continue
     }
 
-    if (Object.keys(fields).length === 0) continue
+    if (Object.keys(fields).length > 0) writes.push({ index, id: update.id, fields })
+  }
 
+  const write = async ({ index, id, fields }: (typeof writes)[number]) => {
     const { error } = await supabase
       .from('members')
       .update(fields)
-      .eq('id', update.id)
+      .eq('id', id)
       .eq('gym_id', gym.id)
 
     if (error) {
       log.error('Bulk member update failed', error)
-      errors.push(`Failed to update ${update.id}`)
+      rowErrors[index] = `Failed to update ${id}`
     }
   }
+
+  // Order matters for two kinds of row, so they run one by one in input order: a member number is unique
+  // per gym (A can only take B's old number after B has moved), and a repeated id must end on its last value.
+  const seen = new Map<string, number>()
+  for (const w of writes) seen.set(w.id, (seen.get(w.id) ?? 0) + 1)
+  const inOrder = writes.filter(w => w.fields.member_number !== undefined || seen.get(w.id)! > 1)
+  const anyOrder = writes.filter(w => !inOrder.includes(w))
+
+  const thrown = (await settleInGroups(anyOrder, 10, write)).find(r => r.status === 'rejected')
+  if (thrown) throw thrown.reason
+  for (const w of inOrder) await write(w)
+
+  const errors = rowErrors.filter(Boolean)
 
   await deleteCache(cacheKeys.dashboard(gym.id, todayIST()))
 

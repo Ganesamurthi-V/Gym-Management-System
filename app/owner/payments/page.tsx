@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { requireOwnerAccess } from '@/lib/owner/access'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { PaymentsClient } from './PaymentsClient'
 import { subMonths, format } from 'date-fns'
 import { startPageTimer, timed } from '@/lib/perf'
@@ -61,16 +62,18 @@ export default async function PaymentsPage() {
     // members whose first plan is older than that are looked up separately.
     const rows = paymentsRes.data ?? []
     const memberIds = Array.from(new Set(rows.map(r => r.member_id)))
-    const olderRes = memberIds.length === 0
-      ? { data: [] as { member_id: string }[], error: null }
-      : await supabase
-          .from('memberships')
-          .select('member_id')
-          .eq('gym_id', gym.id)
-          .in('member_id', memberIds)
-          .lt('created_at', twelveMonthsAgo)
-    if (olderRes.error) throw new Error(`Could not load earlier memberships: ${olderRes.error.message}`)
-    const hasOlder = new Set((olderRes.data ?? []).map(r => r.member_id))
+    // 100 ids per request: they travel in the URL, and 1,000 of them fail. At most 10 requests here.
+    const older = await Promise.all(Array.from({ length: Math.ceil(memberIds.length / 100) }, (_, i) =>
+      fetchAllRows<{ member_id: string }>((from, to) => supabase
+        .from('memberships')
+        .select('member_id')
+        .eq('gym_id', gym.id)
+        .in('member_id', memberIds.slice(i * 100, (i + 1) * 100))
+        .lt('created_at', twelveMonthsAgo)
+        .order('id')
+        .range(from, to)),
+    )).catch((e: Error) => { throw new Error(`Could not load earlier memberships: ${e.message}`) })
+    const hasOlder = new Set(older.flat().map(r => r.member_id))
     const firstSeen = new Map<string, string>()
     for (const r of rows) {
       const seen = firstSeen.get(r.member_id)

@@ -173,6 +173,10 @@ const nextConfig = {
   // Aggressive chunk splitting for better caching
   webpack(config, { isServer }) {
     if (!isServer) {
+      // The full posthog-js also carries surveys, feature flags, product tours, experiments and more, none of
+      // which this app uses. The parts it does use are listed in instrumentation-client.ts. An alias, so every
+      // import gets this one copy: two copies would mean events sent through one that was never started.
+      config.resolve.alias['posthog-js$'] = 'posthog-js/dist/module.slim.js'
       config.optimization.splitChunks = {
         ...config.optimization.splitChunks,
         cacheGroups: {

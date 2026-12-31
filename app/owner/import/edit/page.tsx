@@ -1,16 +1,20 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Check, AlertTriangle, Search, Loader2, Trash2, Users } from "lucide-react";
-import { format, parseISO } from "date-fns";
-import { monthsForPlan, parseStartDate, resolveImportedMembership } from "@/lib/import/membershipDates";
+import { parseStartDate, type ImportedMembership } from "@/lib/import/membershipDates";
 import { todayIST } from "@/lib/utils";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
 import { findExisting } from "@/lib/import/pipeline";
-import { personKey, repeatedRows } from "@/lib/import/existing";
+import {
+  PREVIEW_PAGE_SIZE, cachedMembership, cachedPersonKey, createDraftWriter, derivePreview, problemPage,
+  repeatSignature, repeatedRowIds, searchRows, tableRows,
+} from "@/lib/import/previewRows";
+import { Pager, clampPage } from "@/components/ui/Pager";
+import PreviewRow from "./PreviewRow";
 import { IMPORT_BATCH_SIZE, ImportStopped, fetchMemberNumbers, forgetSavedRows, importInBatches, keepNumbersFree } from "@/lib/import/batches";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
@@ -39,6 +43,7 @@ export default function ImportEditPage() {
   const [hasReviewState, setHasReviewState] = useState(false);
   const [step, setStep] = useState<Step>("edit");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   // Set only when the list goes up in more than one group.
   const [progress, setProgress] = useState<{ added: number; total: number } | null>(null);
@@ -118,7 +123,7 @@ export default function ImportEditPage() {
   // People this gym already has. Asked again when a name, phone or ID is edited; if it cannot be
   // asked nothing is marked here, and the server still leaves them out on save.
   const [existing, setExisting] = useState<Set<string>>(new Set());
-  const peopleKey = JSON.stringify(rows.map(r => personKey(r)));
+  const peopleKey = useMemo(() => JSON.stringify(rows.map(cachedPersonKey)), [rows]);
   useEffect(() => {
     // Not during an import: the list shrinks after each saved group.
     if (rows.length === 0 || step === "done" || loading) return;
@@ -130,19 +135,28 @@ export default function ImportEditPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- peopleKey is the part of rows that matters here
   }, [peopleKey, step, loading]);
 
-  // Sync rows to sessionStorage on every edit so navigating steps never loses data
+  // Sync rows to sessionStorage after edits so navigating steps never loses data. Delayed while typing,
+  // and written at once when the owner leaves or starts the import.
+  const [draft] = useState(() => createDraftWriter("import_rows", 300));
   useEffect(() => {
-    if (rows.length > 0 && step !== "done") {
-      sessionStorage.setItem("import_rows", JSON.stringify(rows));
-    }
-  }, [rows, step]);
+    if (step === "done") draft.cancel();
+    else if (rows.length > 0) draft.schedule(rows);
+  }, [rows, step, draft]);
+  useEffect(() => {
+    window.addEventListener("pagehide", draft.flush);
+    return () => { window.removeEventListener("pagehide", draft.flush); draft.flush(); };
+  }, [draft]);
 
-  // Sync mirror scrollbar width to table inner width
+  // Sync mirror scrollbar width to table inner width. Observed, so that a new page or search is
+  // followed too, and typing does not force a layout.
   useEffect(() => {
-    if (tableInnerRef.current && mirrorRef.current) {
-      mirrorRef.current.firstElementChild && ((mirrorRef.current.firstElementChild as HTMLElement).style.width = tableInnerRef.current.scrollWidth + 'px');
-    }
-  }, [rows]);
+    const inner = tableInnerRef.current;
+    const bar = mirrorRef.current?.firstElementChild as HTMLElement | null | undefined;
+    if (!inner || !bar) return;
+    const observer = new ResizeObserver(() => { bar.style.width = inner.scrollWidth + 'px'; });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
 
   // Keep mirror and table scroll in sync
   useEffect(() => {
@@ -170,7 +184,7 @@ export default function ImportEditPage() {
 
   function deleteSelected() {
     setRows(prev => {
-      const remaining = prev.filter((_, i) => !selected.has(i));
+      const remaining = prev.filter(r => !selected.has(r._rowId!));
       if (hasIdCol) return remaining; // file had IDs — don't touch them
       const usedNums = new Set(
         remaining.filter(r => !r._id_auto).map(r => parseInt(r.member_number)).filter(Boolean)
@@ -187,27 +201,26 @@ export default function ImportEditPage() {
         r._id_auto ? { ...r, member_number: nextAvail() } : r
       );
     });
-    setOriginalRows(prev => prev.filter((_, i) => !selected.has(i)));
+    setOriginalRows(prev => prev.filter(r => !selected.has(r._rowId!)));
     setSelected(new Set());
   }
 
-  function toggleSelect(idx: number) {
-    setSelected(prev => { const s = new Set(prev); s.has(idx) ? s.delete(idx) : s.add(idx); return s; });
-  }
+  // Stable between renders, so that the memoised rows are left alone.
+  const toggleSelect = useCallback((id: number) => {
+    setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
+  }, []);
 
   function toggleSelectAll() {
-    const visibleIdxs = filtered.map(r => r._idx);
-    const allSelected = visibleIdxs.every(i => selected.has(i));
     setSelected(prev => {
       const s = new Set(prev);
-      allSelected ? visibleIdxs.forEach(i => s.delete(i)) : visibleIdxs.forEach(i => s.add(i));
+      filtered.forEach(r => allSelected ? s.delete(r._rowId!) : s.add(r._rowId!));
       return s;
     });
   }
 
-  function updateRow(idx: number, field: keyof ImportedRow, value: string) {
-    setRows(prev => prev.map((r, i) => {
-      if (i !== idx) return r;
+  const updateRow = useCallback((id: number, field: keyof ImportedRow, value: string) => {
+    setRows(prev => prev.map(r => {
+      if (r._rowId !== id) return r;
       const next: ImportedRow = { ...r, [field]: value, _status: undefined, _error: undefined };
       // A new plan label means its standard length, not the length the sheet stated for the old one.
       if (field === "plan") { next.duration_months = undefined; next.plan_name = undefined; }
@@ -220,79 +233,68 @@ export default function ImportEditPage() {
       }
       return next;
     }));
-  }
+  }, [today]);
 
-  function membershipOf(row: ImportedRow) {
-    const parsed = parseStartDate(row.start_date, today);
-    if (!parsed.ok) return null;
-    return resolveImportedMembership({ startDate: parsed.date, durationMonths: monthsForPlan(row.plan, row.duration_months), today });
-  }
-
-  function validateId(idx: number, value: string) {
+  const validateId = useCallback((id: number, value: string) => {
     const num = parseInt(value);
     if (!value || isNaN(num)) {
-      setRows(prev => prev.map((r, i) => i === idx ? { ...r, _id_conflict: false, _id_missing: true } : r));
+      setRows(prev => prev.map(r => r._rowId === id ? { ...r, _id_conflict: false, _id_missing: true } : r));
       return;
     }
     const inDB = dbNums.has(num);
-    const inFile = rows.some((r, i) => i !== idx && r._status !== "error" && parseInt(r.member_number) === num);
-    setRows(prev => prev.map((r, i) => i === idx ? { ...r, _id_conflict: inDB || inFile, _id_missing: false } : r));
-  }
-
-  function isRowChanged(row: ImportedRow): boolean {
-    const orig = originalRows.find(r => r._rowId === row._rowId);
-    if (!orig) return false;
-    return EDIT_FIELDS.some(f => row[f] !== orig[f]);
-  }
-
-  const isExisting = (r: ImportedRow) => r._status !== "error" && existing.has(personKey(r) ?? "");
-  const repeatedIdx = repeatedRows(rows, r => r._status !== "error");
-  const isLeftOut = (r: ImportedRow, i: number) => (isExisting(r) || repeatedIdx.has(i)) && !r.add_anyway;
-  const leftOutCount = rows.filter(r => isExisting(r) && !r.add_anyway).length;
-  const repeatedCount = rows.filter(isLeftOut).length - leftOutCount;
-
-  const skippedRows = rows.filter(r => r._status === "error");
-  // Valid rows past the plan cap are hidden and never sent, so the preview shows exactly what will
-  // be imported. Derived from row order, so deleting a row pulls the next one back in.
-  const overCapIdx = new Set<number>();
-  if (importCap !== null) {
-    let seen = 0;
-    rows.forEach((r, i) => {
-      if (r._status === "error" || isLeftOut(r, i)) return;
-      if (seen >= importCap) overCapIdx.add(i);
-      seen++;
+    setRows(prev => {
+      const inFile = prev.some(r => r._rowId !== id && r._status !== "error" && parseInt(r.member_number) === num);
+      return prev.map(r => r._rowId === id ? { ...r, _id_conflict: inDB || inFile, _id_missing: false } : r);
     });
-  }
-  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r, i) && r._status !== "error");
-  const noStartCount = importRows.filter(r => r._start_defaulted).length;
-  const expiredCount = importRows.filter(r => membershipOf(r)?.status === "expired").length;
-  const editedCount = rows.reduce((count, row) => count + (isRowChanged(row) ? 1 : 0), 0);
+  }, [dbNums]);
 
-  const anyOriginallySkipped = originalRows.some(o => o._status === "error");
+  const addAnyway = useCallback((id: number, value: boolean) => {
+    setRows(prev => prev.map(r => r._rowId === id ? { ...r, add_anyway: value } : r));
+  }, []);
 
-  const filtered = rows.map((r, i) => ({ ...r, _idx: i })).filter(r => {
-    if (overCapIdx.has(r._idx)) return false;
-    if (anyOriginallySkipped) {
-      const orig = originalRows.find(o => o._rowId === r._rowId);
-      const originallySkipped = orig && orig._status === "error";
-      if (!originallySkipped && !isExisting(r) && !repeatedIdx.has(r._idx)) return false;
-    }
-    
-    return r.name.toLowerCase().includes(search.toLowerCase()) ||
-           r.phone.includes(search) ||
-           r.member_number.includes(search);
-  });
+  const originalById = useMemo(() => new Map(originalRows.map(r => [r._rowId, r])), [originalRows]);
+  const anyOriginallySkipped = useMemo(() => originalRows.some(o => o._status === "error"), [originalRows]);
+  const changedIds = useMemo(() => new Set(rows.filter(row => {
+    const orig = originalById.get(row._rowId);
+    return !!orig && EDIT_FIELDS.some(f => row[f] !== orig[f]);
+  }).map(r => r._rowId)), [rows, originalById]);
+  const editedCount = changedIds.size;
 
-  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i) && !isLeftOut(r, i)).length;
-  const missingIdCount = importRows.filter(r => !r.member_number || !parseInt(r.member_number)).length;
+  const repeatKey = useMemo(() => repeatSignature(rows), [rows]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- repeatKey is the part of rows that matters here
+  const repeated = useMemo(() => repeatedRowIds(rows), [repeatKey]);
+  const {
+    inGym, leftOut, overCap, skippedRows, importRows, leftOutCount, repeatedCount, conflictCount, noStartCount, missingIdCount,
+  } = useMemo(() => derivePreview(rows, existing, repeated, importCap), [rows, existing, repeated, importCap]);
+
+  const memberships = useRef(new Map<string, ImportedMembership | null>()).current;
+  const expiredCount = useMemo(
+    () => importRows.filter(r => cachedMembership(memberships, r, today)?.status === "expired").length,
+    [importRows, memberships, today],
+  );
+
+  // `table` and `filtered` cover every page; only `pageRows` is drawn.
+  const table = useMemo(
+    () => tableRows(rows, originalById, anyOriginallySkipped, inGym, repeated, overCap),
+    [rows, originalById, anyOriginallySkipped, inGym, repeated, overCap],
+  );
+  const filtered = useMemo(() => searchRows(table, search), [table, search]);
+  const shownPage = clampPage(page, filtered.length, PREVIEW_PAGE_SIZE);
+  const pageRows = filtered.slice((shownPage - 1) * PREVIEW_PAGE_SIZE, shownPage * PREVIEW_PAGE_SIZE);
+  const allSelected = useMemo(() => filtered.every(r => selected.has(r._rowId!)), [filtered, selected]);
+  const firstProblemPage = useMemo(() => problemPage(table, leftOut, PREVIEW_PAGE_SIZE), [table, leftOut]);
+  const pager = <Pager page={shownPage} pageSize={PREVIEW_PAGE_SIZE} total={filtered.length} onPage={setPage} />;
 
   function goBackToReview() {
     // Persist current edits so they survive the round-trip
+    draft.cancel();
     sessionStorage.setItem("import_rows", JSON.stringify(rows));
     router.push("/owner/import/review");
   }
 
   async function handleSave() {
+    // Saved rows are taken out of the stored list, so it has to be up to date first.
+    draft.flush();
     setLoading(true);
     setError("");
     setPlanLimit(false);
@@ -421,7 +423,7 @@ export default function ImportEditPage() {
       // router.refresh() discards the whole client cache, not just this route.
       router.refresh();
 
-      setDoneResult({ success: totals.imported, skipped, planSkipped: totals.planSkipped + overCapIdx.size, alreadyIn: leftOutCount + totals.alreadyIn, repeated: repeatedCount + totals.repeated });
+      setDoneResult({ success: totals.imported, skipped, planSkipped: totals.planSkipped + overCap.size, alreadyIn: leftOutCount + totals.alreadyIn, repeated: repeatedCount + totals.repeated });
       setStep("done");
     } catch (caught: any) {
       const saved = caught instanceof ImportStopped ? caught.saved : 0;
@@ -484,8 +486,6 @@ export default function ImportEditPage() {
   }
 
   // ── Edit ──────────────────────────────────────────────────────────────────
-  const cls = "px-2 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-400 bg-surface disabled:bg-slate-50 disabled:text-slate-400";
-
   return (
     <div className="space-y-4 pb-6 max-w-[1600px] mx-auto">
       <WizardHeader currentStep={5} />
@@ -566,10 +566,10 @@ export default function ImportEditPage() {
         </div>
       )}
 
-      {overCapIdx.size > 0 && (
+      {overCap.size > 0 && (
         <PlanNotice
           tone="warning"
-          message={`Your plan allows 50 members in total, so only the first ${importRows.length} rows are shown and will be imported. ${overCapIdx.size} more rows are left out.`}
+          message={`Your plan allows 50 members in total, so only the first ${importRows.length} rows are shown and will be imported. ${overCap.size} more rows are left out.`}
           action={{ href: "/owner/subscription", label: "Upgrade to a paid plan" }}
         />
       )}
@@ -587,6 +587,12 @@ export default function ImportEditPage() {
             {conflictCount > 0 && `${conflictCount} Member ID${conflictCount !== 1 ? 's are' : ' is'} already taken`}
             {(missingIdCount > 0 || conflictCount > 0) ? " — fix before importing" : error}
           </p>
+          {(missingIdCount > 0 || conflictCount > 0) && firstProblemPage !== null && (
+            <button type="button" onClick={() => { setSearch(""); setPage(firstProblemPage); }}
+              className="flex-shrink-0 min-h-[44px] md:min-h-0 px-2 text-sm font-semibold text-red-700 underline">
+              Show
+            </button>
+          )}
         </div>
       )}
 
@@ -594,9 +600,11 @@ export default function ImportEditPage() {
         <div className="relative flex-1 min-w-[200px] sm:max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" placeholder={anyOriginallySkipped ? "Search skipped members..." : "Search members..."} value={search}
-            onChange={e => setSearch(e.target.value)} className="input-field pl-9" />
+            onChange={e => { setSearch(e.target.value); setPage(1); }} className="input-field pl-9" />
         </div>
       </div>
+
+      {pager}
 
       <div
         ref={mirrorRef}
@@ -614,7 +622,7 @@ export default function ImportEditPage() {
               <tr className="border-b border-slate-100 bg-slate-50">
                 <th className="px-3 py-3 w-8">
                   <input type="checkbox"
-                    checked={filtered.length > 0 && filtered.every(r => selected.has(r._idx))}
+                    checked={filtered.length > 0 && allSelected}
                     onChange={toggleSelectAll}
                     className="w-3.5 h-3.5 rounded accent-red-500 cursor-pointer"
                   />
@@ -635,166 +643,14 @@ export default function ImportEditPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filtered.map(row => {
-                const idx = row._idx;
-                const isSkipped = row._status === "error";
-                const inGym = isExisting(row);
-                const known = inGym || repeatedIdx.has(idx);
-                const leftOut = isLeftOut(row, idx);
-                const changed = isRowChanged(row);
+              {pageRows.map(row => {
+                const id = row._rowId!;
+                const known = inGym.has(id) || repeated.has(id);
 
                 return (
-                  <tr key={idx} className={isSkipped ? "bg-red-50 opacity-60" : leftOut ? "bg-slate-50" : selected.has(idx) ? "bg-red-50/60" : changed ? "bg-brand-50/20" : "hover:bg-slate-50"}>
-                    <td className="px-3 py-2">
-                      <input type="checkbox"
-                        checked={selected.has(idx)}
-                        onChange={() => toggleSelect(idx)}
-                        className="w-3.5 h-3.5 rounded accent-red-500 cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-3 py-2">
-                      {isSkipped ? <AlertTriangle className="w-4 h-4 text-red-400" />
-                        : leftOut ? <Users className="w-4 h-4 text-slate-400" />
-                        : (row._id_conflict || row._id_missing) ? <AlertTriangle className="w-4 h-4 text-amber-400" />
-                        : <Check className="w-4 h-4 text-emerald-500" />}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-col gap-0.5">
-                        <input
-                          type="text"
-                          value={row.member_number ? `GF${row.member_number.padStart(4, '0')}` : ''}
-                          onChange={e => {
-                            // Accept "GF0001" or plain "1" — strip prefix and store integer string
-                            const raw = e.target.value.trim().toUpperCase();
-                            const digits = raw.startsWith('GF') ? raw.slice(2) : raw;
-                            const num = parseInt(digits, 10);
-                            updateRow(idx, "member_number", isNaN(num) ? '' : String(num));
-                          }}
-                          onBlur={e => {
-                            const raw = e.target.value.trim().toUpperCase();
-                            const digits = raw.startsWith('GF') ? raw.slice(2) : raw;
-                            validateId(idx, digits);
-                          }}
-                          placeholder="GF0001"
-                          className={`w-20 ${cls} ${
-                            (row._id_conflict || row._id_missing) ? 'border-red-400 bg-red-50 text-red-700' : ''
-                          }`}
-                        />
-                        {row._id_auto && !row._id_conflict && (
-                          <span className="text-[9px] text-amber-500 font-semibold leading-none" title="No ID in file — auto-assigned. You can change it.">auto</span>
-                        )}
-                        {row._id_conflict && (
-                          <span className="text-[9px] text-red-500 font-semibold leading-none">taken!</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="text" value={row.name}
-                        onChange={e => updateRow(idx, "name", e.target.value)}
-                        className={`w-36 ${cls}`} />
-                      {known && (
-                        <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold">
-                          <span className="text-slate-600">{!leftOut ? "Will be added again" : inGym ? "Already in your gym" : "Repeated in this file"}</span>
-                          <button type="button" className="py-1 text-brand-600 underline"
-                            onClick={() => setRows(prev => prev.map((r, i) => i === idx ? { ...r, add_anyway: leftOut } : r))}>
-                            {leftOut ? "Add anyway" : "Leave out"}
-                          </button>
-                        </div>
-                      )}
-                      {row._error && !leftOut && <p className="text-[10px] text-amber-600 mt-0.5">{row._error}</p>}
-                      {!isSkipped && row.phone && row.phone.length !== 10 && (
-                        <p className="text-[9px] text-amber-600 font-semibold mt-0.5 leading-tight">⚠ WhatsApp won't work</p>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="tel" value={row.phone} maxLength={10}
-                        onChange={e => updateRow(idx, "phone", e.target.value)}
-                        className={`w-28 ${cls}`} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.plan}
-                        onChange={e => updateRow(idx, "plan", e.target.value)}
-                        className={cls}>
-                        <option value="monthly">Monthly</option>
-                        <option value="quarterly">Quarterly</option>
-                        <option value="annual">Annual</option>
-                      </select>
-                      {row.plan_name && (
-                        <p className="text-[10px] font-bold text-brand-600 mt-0.5 truncate max-w-[9rem]" title={row.plan_name}>{row.plan_name}</p>
-                      )}
-                      {row.duration_months !== undefined && (
-                        <p className="text-[10px] text-slate-500 mt-0.5">{Number.isInteger(row.duration_months) ? `${row.duration_months} months` : `${Math.round(row.duration_months * 30)} days`}</p>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.category || 'both'} disabled={!!row.plan_name}
-                        onChange={e => updateRow(idx, "category", e.target.value)}
-                        className={cls}>
-                        <option value="both">Strength + Cardio</option>
-                        <option value="strength">Strength</option>
-                        <option value="cardio">Cardio</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="date" value={row.start_date}
-                        onChange={e => updateRow(idx, "start_date", e.target.value)}
-                        className={`w-36 ${cls} ${row._start_invalid ? 'border-red-400 bg-red-50' : ''}`} />
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap">
-                      {(() => {
-                        const m = membershipOf(row);
-                        if (!m) return <span className="text-xs font-semibold text-red-500">Fix start date</span>;
-                        return (
-                          <div className="text-xs leading-tight">
-                            <p className="text-slate-700 font-semibold">{format(parseISO(m.endDate), "dd MMM yyyy")}</p>
-                            <p className={m.status === "expired" ? "text-red-500 font-semibold" : m.status === "expiring" ? "text-amber-600 font-semibold" : "text-emerald-600 font-semibold"}>
-                              {m.status === "expired" ? "Expired" : m.daysLeft === 0 ? "Ends today" : `${m.daysLeft} days left`}
-                              {m.startsInFuture ? " (starts later)" : ""}
-                            </p>
-                          </div>
-                        );
-                      })()}
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="number" value={row.amount}
-                        onChange={e => updateRow(idx, "amount", e.target.value)}
-                        className={`w-20 ${cls}`} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.payment_mode}
-                        onChange={e => updateRow(idx, "payment_mode", e.target.value)}
-                        className={cls}>
-                        <option value="cash">Cash</option>
-                        <option value="upi">UPI</option>
-                        <option value="card">Card</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.gender}
-                        onChange={e => updateRow(idx, "gender", e.target.value)}
-                        className={cls}>
-                        <option value="">—</option>
-                        <option value="male">Male</option>
-                        <option value="female">Female</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="number" value={row.age} min="1" max="120"
-                        onChange={e => updateRow(idx, "age", e.target.value)}
-                        className={`w-14 ${cls}`} placeholder="—" />
-                    </td>
-                    <td className="px-3 py-2 relative" style={{ minWidth: '180px', maxWidth: '220px', width: '200px' }}>
-                      <div className="flex items-center gap-1.5 w-full overflow-hidden">
-                        {row.area && !isSkipped && (
-                          <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${((row._area_confidence ?? 1) * 100).toFixed(0)}% confidence (${row._area_matched_by ?? 'unknown'})`} />
-                        )}
-                        <input type="text" value={row.area}
-                          onChange={e => updateRow(idx, "area", e.target.value)}
-                          className={`flex-1 min-w-0 ${cls}`} placeholder="Area" autoComplete="off" />
-                      </div>
-                    </td>
-                  </tr>
+                  <PreviewRow key={id} row={row} m={cachedMembership(memberships, row, today)}
+                    inGym={inGym.has(id)} known={known} leftOut={leftOut.has(id)} changed={changedIds.has(id)} selected={selected.has(id)}
+                    onToggle={toggleSelect} onUpdate={updateRow} onValidate={validateId} onAddAnyway={addAnyway} />
                 );
               })}
               {filtered.length === 0 && (
@@ -831,6 +687,8 @@ export default function ImportEditPage() {
           </div>
         </div>
       </fieldset>
+
+      {pager}
     </div>
   );
 }

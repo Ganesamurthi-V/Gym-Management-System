@@ -48,11 +48,26 @@ export async function runImportPipeline(
   // route resolves the gym from the session, so a non-2xx response means there
   // is no usable gym context and ID assignment is skipped exactly as before.
   onStage?.("prices");
+
+  // Collect explicit numbers the file contains
+  const requestedNums = parsed
+    .map((r) => parseInt(r.member_number))
+    .filter((n) => !isNaN(n) && n > 0)
+
+  // The three questions do not depend on each other, so they go out together. The last two are only
+  // read when the prices call shows there is a gym.
+  const pricesRequest = fetch("/api/import/plan-prices");
+  // Best-effort: the preview asks again and the save checks for itself.
+  const existingRequest = findExisting(parsed).catch(() => new Set<string>());
+  const numbersRequest = fetchMemberNumbers(requestedNums);
+  // Marks a failure as handled while prices are awaited; it is still thrown where the answer is read.
+  numbersRequest.catch(() => {});
+
   let planPrices: Record<string, number> = {};
   let hasGym = false;
 
   try {
-    const res = await fetch("/api/import/plan-prices");
+    const res = await pricesRequest;
     if (res.ok) {
       hasGym = true;
       const json = await res.json();
@@ -80,20 +95,14 @@ export async function runImportPipeline(
   // ── Stage 2: ID assignment + phone dedup ──────────────────────────────────
   onStage?.("ids");
 
-  // Collect explicit numbers the file contains
-  const requestedNums = parsed
-    .map((r) => parseInt(r.member_number))
-    .filter((n) => !isNaN(n) && n > 0)
-
   let nextId = 1
   let conflictingNums = new Set<number>()
-  // Best-effort: the preview asks again and the save checks for itself.
-  const existing = hasGym ? await findExisting(parsed).catch(() => new Set<string>()) : new Set<string>()
+  const existing = hasGym ? await existingRequest : new Set<string>()
   const repeated = repeatedRows(parsed, r => r._status !== 'error')
   const leftOut = new Set(parsed.filter((r, i) => repeated.has(i) || existing.has(personKey(r) ?? '')))
 
   if (hasGym) {
-    const idRes = await fetchMemberNumbers(requestedNums)
+    const idRes = await numbersRequest
 
     if (idRes) {
       nextId           = idRes.next_id

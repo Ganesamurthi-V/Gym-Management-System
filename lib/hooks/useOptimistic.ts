@@ -102,8 +102,11 @@ const ACTION_TIMEOUT_MS = 30_000
  * Not for actions whose outcome only the server or a third party can decide (login, OTP,
  * online payments, sending WhatsApp messages). Those show a pending state instead of a
  * success that may be false.
+ *
+ * `refreshAfterMs` is for a screen that saves many small changes in a row (the kiosk): the refresh
+ * waits this long after the first save, so one covers them all. `confirm` must already show the result.
  */
-export function useOptimistic<T>(serverValue: T, scope?: string) {
+export function useOptimistic<T>(serverValue: T, scope?: string, { refreshAfterMs = 0 }: { refreshAfterMs?: number } = {}) {
   const [ownStore] = useState(createStore)
   const store = scope ? sharedStore(scope) : ownStore
   const [refreshing, refresh] = useRefresh()
@@ -125,6 +128,8 @@ export function useOptimistic<T>(serverValue: T, scope?: string) {
   // (the new props commit together with `refreshing` going false). A poll's refresh does not
   // count: it may have started before the save and still carry the old data.
   const covered = useRef<{ ids: number[]; started: boolean } | null>(null)
+  /** When the refresh waiting for `refreshAfterMs` is due. */
+  const dueAt = useRef<number | null>(null)
   useEffect(() => {
     if (covered.current) {
       if (refreshing) covered.current.started = true
@@ -137,9 +142,20 @@ export function useOptimistic<T>(serverValue: T, scope?: string) {
     }
     const ids = patches.filter((p) => p.status === 'settled').map((p) => p.id)
     if (ids.length === 0) return
-    covered.current = { ids, started: false }
-    refresh()
-  }, [patches, refreshing, refresh, store])
+    const start = () => {
+      dueAt.current = null
+      covered.current = { ids, started: false }
+      refresh()
+    }
+    if (refreshAfterMs === 0) { start(); return }
+    // Counted from the first save, not restarted by each one: a steady queue would put it off for ever.
+    dueAt.current ??= Date.now() + refreshAfterMs
+    const timer = setTimeout(start, dueAt.current - Date.now())
+    return () => clearTimeout(timer)
+  }, [patches, refreshing, refresh, store, refreshAfterMs])
+
+  // Left before that refresh was due: other pages are still in the Router Cache without these changes.
+  useEffect(() => () => { if (dueAt.current !== null) refresh() }, [refresh])
 
   const mutate = useMutate<T>(store)
   const isPending = useCallback((key: string) => isKeyPending(patches, key), [patches])

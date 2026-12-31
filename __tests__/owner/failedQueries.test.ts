@@ -15,7 +15,7 @@ vi.mock('@/lib/supabase/server', () => ({
             : { data: [], count: 0, error: null },
         ),
       }
-      for (const name of ['select', 'eq', 'gt', 'gte', 'lt', 'in', 'order', 'limit']) {
+      for (const name of ['select', 'eq', 'gt', 'gte', 'lt', 'in', 'order', 'limit', 'range']) {
         q[name] = (...args: unknown[]) => {
           if (name === 'select') columns = String(args[0])
           return q
@@ -31,6 +31,7 @@ import * as dateFns from 'date-fns'
 import * as periods from '@/lib/gamification/periods'
 import * as importMembership from '@/lib/payments/import-membership'
 import * as fetchAll from '@/lib/supabase/fetch-all'
+import * as paymentsRows from '@/lib/payments/rows'
 import { loadPage } from './loadPage'
 
 const modules = {
@@ -41,6 +42,7 @@ const modules = {
   'date-fns': dateFns,
   '@/lib/gamification/periods': periods,
   '@/lib/payments/import-membership': importMembership,
+  '@/lib/payments/rows': paymentsRows,
   './DuesClient': { DuesClient: 'DuesClient' },
   './PaymentsClient': { PaymentsClient: 'PaymentsClient' },
   './DashboardClient': { DashboardClient: 'DashboardClient' },

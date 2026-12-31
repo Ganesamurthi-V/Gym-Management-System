@@ -16,6 +16,7 @@ import { removeById } from '@/lib/optimistic/core'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import { postMoney, sumPending } from '@/lib/optimistic/money'
 import { useMemberCapped } from '@/components/layout/MemberCap'
+import { Pager, clampPage } from '@/components/ui/Pager'
 
 interface Payment {
   id: string
@@ -65,7 +66,16 @@ interface Props {
   productSales?: ProductSale[]
   duePayments?: DuePayment[]
   pendingMembers: PendingMember[]
+  /** Payments, and imported members' records, older than the loaded window. Only asked when the window has no payment. */
+  hasOlderPayments?: boolean
+  hasOlderImports?: boolean
   gymId: string
+}
+
+interface AllTime {
+  payments: Payment[]
+  sales: ProductSale[]
+  dues: DuePayment[]
 }
 
 type Period = 'today' | 'week' | 'month' | 'all' | 'custom'
@@ -135,6 +145,7 @@ function buildTransactions(mList: Payment[], sList: ProductSale[], dList: DuePay
 }
 
 const PAGE_SIZE = 20
+const PENDING_PAGE_SIZE = 50
 
 const TAB_EMPTY_LABEL = { membership: 'membership payments', inventory: 'inventory sales', due: 'due collections' } as const
 
@@ -192,7 +203,7 @@ function PaymentsEmptyState({ kind, tab, hasImported, onClearFilters }: {
   )
 }
 
-export function PaymentsClient({ payments, productSales = [], duePayments = [], pendingMembers, gymId }: Props) {
+export function PaymentsClient({ payments, productSales = [], duePayments = [], pendingMembers, hasOlderPayments = false, hasOlderImports = false, gymId }: Props) {
   const [period, setPeriod]   = useState<Period>('month')
   const [modeFilter, setMode] = useState<ModeFilter>('all')
 
@@ -203,14 +214,15 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo]     = useState('')
   const [showPending, setShowPending] = useState(false)
+  const [pendingPage, setPendingPage] = useState(1)
   // A marked row leaves at once, so a fast second tap would land on the next member's button.
   const lastMarkAt = useRef(0)
   // The new due transaction has no id, time or confirmed amount yet, so it arrives with the refresh.
   const { value: localPending, mutate, anyPending } = useOptimistic(pendingMembers, 'payments-pending')
   const [activeTab, setActiveTab]     = useState<'membership' | 'inventory' | 'due'>('membership')
-  const [fullPayments, setFullPayments] = useState<Payment[] | null>(null)
-  const [fullSales, setFullSales] = useState<ProductSale[] | null>(null)
-  const [fullDuePayments, setFullDuePayments] = useState<DuePayment[] | null>(null)
+  const [full, setFull] = useState<AllTime | null>(null)
+  const loadsStarted = useRef(0)
+  const loadShown = useRef(0)
   const [isLoadingAllTime, setIsLoadingAllTime] = useState(false)
   
   const [showExportModal, setShowExportModal] = useState(false)
@@ -224,13 +236,18 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     mode: 'all' as ModeFilter
   })
   
-  const activePayments = fullPayments ?? payments
-  const activeSales = fullSales ?? productSales
-  const activeDuePayments = fullDuePayments ?? duePayments
+  // The all-time copy serves only All Time and Custom: the 30s refresh updates the props, not the copy.
+  const needsFull = period === 'all' || period === 'custom'
+  // Until it arrives the props hold only recent weeks, so no figure made from them may show as this period's.
+  const awaitingFull = needsFull && !full
+  const activePayments = needsFull && full ? full.payments : payments
+  const activeSales = needsFull && full ? full.sales : productSales
+  const activeDuePayments = needsFull && full ? full.dues : duePayments
+  const money = (n: number) => awaitingFull ? '—' : formatCurrency(n)
 
   const allTransactions = useMemo(() => {
-    return buildTransactions(activePayments, activeSales, activeDuePayments)
-  }, [activePayments, activeSales, activeDuePayments])
+    return awaitingFull ? [] : buildTransactions(activePayments, activeSales, activeDuePayments)
+  }, [awaitingFull, activePayments, activeSales, activeDuePayments])
 
   const filtered = useMemo(() => {
     const range = period === 'custom' && customFrom && customTo
@@ -286,6 +303,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   }, [filtered])
 
   const totalPending = sumPending(localPending)
+  const shownPendingPage = clampPage(pendingPage, localPending.length, PENDING_PAGE_SIZE)
   const allDisplayTransactions = activeTab === 'membership' ? membershipTransactions : activeTab === 'inventory' ? inventoryTransactions : dueTransactions
 
   // Twenty rows at a time keeps the list short on a phone. The page number is
@@ -299,8 +317,9 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
   const goToPage = (next: number) => setPageState({ key: pageKey, page: next })
 
   const filtersNarrow = period !== 'all' || modeFilter !== 'all' || search !== '' || idSearch !== ''
-  const emptyKind: 'none' | 'filtered' | 'tab' = allTransactions.length === 0 ? 'none' : filtersNarrow ? 'filtered' : 'tab'
-  const hasImported = useMemo(() => activePayments.some(isImportedMembership), [activePayments])
+  const emptyKind: 'none' | 'filtered' | 'tab' = allTransactions.length === 0 && !hasOlderPayments ? 'none' : filtersNarrow ? 'filtered' : 'tab'
+  const importedHere = useMemo(() => activePayments.some(isImportedMembership), [activePayments])
+  const hasImported = importedHere || hasOlderImports
   function clearFilters() {
     setMode('all')
     setSearch('')
@@ -309,9 +328,9 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     setCustomTo('')
     void handlePeriodChange('all')
   }
-  const emptyState = (
-    <PaymentsEmptyState kind={emptyKind} tab={activeTab} hasImported={hasImported} onClearFilters={clearFilters} />
-  )
+  const emptyState = awaitingFull
+    ? <p className="text-sm text-slate-400" role="status">Loading payments...</p>
+    : <PaymentsEmptyState kind={emptyKind} tab={activeTab} hasImported={hasImported} onClearFilters={clearFilters} />
 
   const modeConfig = {
     cash: { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200', icon: <Banknote className="w-4 h-4 text-emerald-600" /> },
@@ -326,7 +345,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     // A fresh key every tap. Repeating Mark Paid is already safe (a cleared balance records nothing), while a key kept
     // after a lost response would refuse the member's next due as a duplicate and still report it as recorded.
     const slot = { current: null }
-    const hadAllTime = fullPayments !== null
+    const hadAllTime = full !== null
 
     void mutate({
       key: member.id,
@@ -336,11 +355,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
         toast.success(`Payment recorded for ${member.name}`)
         // The All Time data is a client copy that router.refresh() does not touch.
         if (hadAllTime) {
-          getAllTimePayments(gymId).then(data => {
-            setFullPayments(data.payments as any)
-            setFullSales(data.productSales as any)
-            setFullDuePayments(data.duePayments as any)
-          }).catch(() => {})
+          loadAllTime().catch(() => {})
         }
       },
       onRollback: err => {
@@ -350,42 +365,49 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
     })
   }
 
+  async function loadAllTime(): Promise<AllTime> {
+    const load = ++loadsStarted.current
+    const data = await getAllTimePayments(gymId)
+    const next: AllTime = { payments: data.payments as any, sales: data.productSales as any, dues: data.duePayments as any }
+    // A slow older answer must not replace a newer one.
+    if (load > loadShown.current) {
+      loadShown.current = load
+      setFull(next)
+    }
+    return next
+  }
+
   async function handlePeriodChange(p: Period) {
     const previous = period
     setPeriod(p)
-    if (p === 'all' && !fullPayments) {
-      setIsLoadingAllTime(true)
-      try {
-        const data = await getAllTimePayments(gymId)
-        setFullPayments(data.payments as any)
-        setFullSales(data.productSales as any)
-        setFullDuePayments(data.duePayments as any)
-      } catch {
-        // Back to the period whose figures are on screen: these are not the all-time ones.
-        setPeriod(previous)
-        toast.error('Could not load all payments. Check your internet and try again.')
-      } finally {
-        setIsLoadingAllTime(false)
-      }
+    if (p !== 'all' && p !== 'custom') return
+    // With a copy on screen this is a quiet refresh.
+    const first = !full
+    if (first) setIsLoadingAllTime(true)
+    try {
+      await loadAllTime()
+    } catch {
+      // Without a copy, back to the period whose figures are on screen.
+      if (first) setPeriod(previous)
+      toast.error('Could not load all payments. Check your internet and try again.')
+    } finally {
+      if (first) setIsLoadingAllTime(false)
     }
   }
 
   async function exportExcel() {
-    let rawPayments = fullPayments ?? payments
-    let rawSales = fullSales ?? productSales
-    let rawDues = fullDuePayments ?? duePayments
+    let rawPayments = payments
+    let rawSales = productSales
+    let rawDues = duePayments
 
-    if (!fullPayments) {
+    // Today / Week / Month are complete in the props. Anything else is fetched now, so nothing is left out.
+    if (exportOptions.period === 'all' || exportOptions.period === 'custom') {
       setIsLoadingAllTime(true)
       try {
-        const data = await getAllTimePayments(gymId)
-        setFullPayments(data.payments as any)
-        setFullSales(data.productSales as any)
-        setFullDuePayments(data.duePayments as any)
-        
-        rawPayments = data.payments as any
-        rawSales = data.productSales as any
-        rawDues = data.duePayments as any
+        const data = await loadAllTime()
+        rawPayments = data.payments
+        rawSales = data.sales
+        rawDues = data.dues
       } catch {
         toast.error('Could not load all payments, so nothing was exported. Check your internet and try again.')
         return
@@ -527,18 +549,18 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
         </p>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 xs:gap-4">
           <div>
-            <p className="text-2xl xs:text-3xl font-bold text-white">{formatCurrency(totalCollected)}</p>
+            <p className="text-2xl xs:text-3xl font-bold text-white">{awaitingFull ? 'Loading...' : formatCurrency(totalCollected)}</p>
             <div className="flex flex-wrap gap-3 xs:gap-4 mt-3">
-              <span className="text-white/70 text-xs">Cash <span className="text-white font-bold">{formatCurrency(cashTotal)}</span></span>
-              <span className="text-white/70 text-xs">UPI <span className="text-white font-bold">{formatCurrency(upiTotal)}</span></span>
-              <span className="text-white/70 text-xs">Card <span className="text-white font-bold">{formatCurrency(cardTotal)}</span></span>
-              <span className="text-white/70 text-xs">{filtered.length} transaction{filtered.length !== 1 ? 's' : ''}</span>
+              <span className="text-white/70 text-xs">Cash <span className="text-white font-bold">{money(cashTotal)}</span></span>
+              <span className="text-white/70 text-xs">UPI <span className="text-white font-bold">{money(upiTotal)}</span></span>
+              <span className="text-white/70 text-xs">Card <span className="text-white font-bold">{money(cardTotal)}</span></span>
+              {!awaitingFull && <span className="text-white/70 text-xs">{filtered.length} transaction{filtered.length !== 1 ? 's' : ''}</span>}
             </div>
           </div>
           <div className="flex sm:flex-col gap-3 sm:gap-1 text-xs xs:text-sm bg-black/10 px-3 xs:px-4 py-2 xs:py-2.5 rounded-lg border border-white/10">
-            <p className="text-white/90">Memberships: <span className="font-bold text-white">{formatCurrency(membershipTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
-            <p className="text-white/90">Inventory: <span className="font-bold text-white">{formatCurrency(inventoryTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
-            <p className="text-white/90">Dues Collected: <span className="font-bold text-white">{formatCurrency(dueTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
+            <p className="text-white/90">Memberships: <span className="font-bold text-white">{money(membershipTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
+            <p className="text-white/90">Inventory: <span className="font-bold text-white">{money(inventoryTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
+            <p className="text-white/90">Dues Collected: <span className="font-bold text-white">{money(dueTransactions.reduce((s, p) => s + p.amount, 0))}</span></p>
           </div>
         </div>
       </div>
@@ -562,7 +584,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
           </div>
           {showPending && (
             <div className="space-y-2">
-              {localPending.map(m => (
+              {localPending.slice((shownPendingPage - 1) * PENDING_PAGE_SIZE, shownPendingPage * PENDING_PAGE_SIZE).map(m => (
                 <div key={m.id} className="flex items-center justify-between bg-surface rounded-lg px-3 py-2.5 border border-amber-100">
                   <div>
                     <p className="text-sm font-semibold text-slate-900">
@@ -580,6 +602,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
                   </div>
                 </div>
               ))}
+              <Pager page={shownPendingPage} pageSize={PENDING_PAGE_SIZE} total={localPending.length} onPage={setPendingPage} />
             </div>
           )}
         </div>
@@ -620,7 +643,7 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
             <input type="date" value={customTo} onChange={e => setCustomTo(e.target.value)}
               className="input-field w-40" />
           </div>
-          {customFrom && customTo && (
+          {customFrom && customTo && !awaitingFull && (
             <span className="text-xs text-slate-400 font-medium">{allDisplayTransactions.length} result{allDisplayTransactions.length !== 1 ? 's' : ''}</span>
           )}
         </div>
@@ -631,19 +654,19 @@ export function PaymentsClient({ payments, productSales = [], duePayments = [], 
           className={`px-4 py-2.5 text-sm font-bold border-b-2 transition-colors ${
             activeTab === 'membership' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
           }`}>
-          Memberships ({membershipTransactions.length})
+          Memberships ({awaitingFull ? '...' : membershipTransactions.length})
         </button>
         <button onClick={() => setActiveTab('inventory')}
           className={`px-4 py-2.5 text-sm font-bold border-b-2 transition-colors ${
             activeTab === 'inventory' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
           }`}>
-          Inventory ({inventoryTransactions.length})
+          Inventory ({awaitingFull ? '...' : inventoryTransactions.length})
         </button>
         <button onClick={() => setActiveTab('due')}
           className={`px-4 py-2.5 text-sm font-bold border-b-2 transition-colors ${
             activeTab === 'due' ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
           }`}>
-          Dues ({dueTransactions.length})
+          Dues ({awaitingFull ? '...' : dueTransactions.length})
         </button>
       </div>
 

@@ -16,9 +16,11 @@ import { apiLogger } from '@/lib/logger'
 import { passesCsrf } from '@/app/api/_guard'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 const log = apiLogger('PROGRAM_ASSIGNMENTS')
-const MAX_MEMBER_IDS = 1000
+// "Select all" in the dialog sends every member of the gym, so this is only a bound on abuse.
+const MAX_MEMBER_IDS = 20_000
 
 /** Valid, de-duplicated, bounded member id list; null when malformed. */
 function parseMemberIds(raw: unknown): string[] | null {
@@ -28,6 +30,23 @@ function parseMemberIds(raw: unknown): string[] | null {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Ids in `.in()` travel in the URL, so they are sent 100 per request, 5 requests at a time.
+ * Stops after the first round with an error.
+ */
+async function byIdGroups<T>(ids: string[], query: (group: string[]) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const rows: T[] = []
+  for (let from = 0; from < ids.length; from += 500) {
+    const round = []
+    for (let i = from; i < Math.min(from + 500, ids.length); i += 100) round.push(query(ids.slice(i, i + 100)))
+    for (const { data, error } of await Promise.all(round)) {
+      if (error) return { rows, error }
+      rows.push(...(data ?? []))
+    }
+  }
+  return { rows, error: null }
+}
 
 // ─── GET: list current assignments ───────────────────────────────────────────
 
@@ -50,20 +69,24 @@ export async function GET(req: NextRequest) {
 
   const supabase = await createClient()
 
-  const { data, error } = await supabase
-    .from('program_assignments')
-    .select('member_id')
-    .eq('program_id', programId)
-    .eq('gym_id', gym.id)
-
-  if (error) {
+  let data: { member_id: string }[]
+  try {
+    data = await fetchAllRows((from, to) => supabase
+      .from('program_assignments')
+      .select('member_id')
+      .eq('program_id', programId)
+      .eq('gym_id', gym.id)
+      .order('assigned_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to))
+  } catch (error) {
     log.error('Assignment list failed', error)
     return NextResponse.json({ error: 'Could not load assignments' }, { status: 500 })
   }
 
   return NextResponse.json({
     programId,
-    memberIds: (data ?? []).map((r: { member_id: string }) => r.member_id),
+    memberIds: data.map((r) => r.member_id),
   })
 }
 
@@ -119,27 +142,31 @@ export async function POST(req: NextRequest) {
   let targetIds: string[]
 
   if (mode === 'all') {
-    const { data: allMembers, error: mErr } = await supabase
-      .from('members')
-      .select('id')
-      .eq('gym_id', gym.id)
-
-    if (mErr || !allMembers) {
+    let allMembers: { id: string }[]
+    try {
+      allMembers = await fetchAllRows((from, to) => supabase
+        .from('members')
+        .select('id')
+        .eq('gym_id', gym.id)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to))
+    } catch {
       return NextResponse.json({ error: 'Failed to fetch members' }, { status: 500 })
     }
-    targetIds = allMembers.map((m: { id: string }) => m.id)
+    targetIds = allMembers.map((m) => m.id)
   } else {
     // Verify all provided IDs belong to this gym
-    const { data: verified, error: vErr } = await supabase
+    const { rows: verified, error: vErr } = await byIdGroups<{ id: string }>(memberIds!, (group) => supabase
       .from('members')
       .select('id')
       .eq('gym_id', gym.id)
-      .in('id', memberIds!)
+      .in('id', group))
 
     if (vErr) {
       return NextResponse.json({ error: 'Failed to verify members' }, { status: 500 })
     }
-    targetIds = (verified ?? []).map((m: { id: string }) => m.id)
+    targetIds = verified.map((m) => m.id)
 
     if (targetIds.length === 0) {
       return NextResponse.json({ error: 'No valid members found' }, { status: 400 })
@@ -156,13 +183,17 @@ export async function POST(req: NextRequest) {
 
   // Supabase JS doesn't support ON CONFLICT DO NOTHING directly with insert,
   // so we use upsert with ignoreDuplicates.
-  const { error: insertErr } = await supabase
-    .from('program_assignments')
-    .upsert(rows, { onConflict: 'program_id,member_id', ignoreDuplicates: true })
+  // A failure part-way leaves earlier batches saved. Repeating is safe (duplicates are ignored) and the
+  // dialog reloads the true list after a failure.
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error: insertErr } = await supabase
+      .from('program_assignments')
+      .upsert(rows.slice(i, i + 500), { onConflict: 'program_id,member_id', ignoreDuplicates: true })
 
-  if (insertErr) {
-    log.error('Assignment insert failed', insertErr)
-    return NextResponse.json({ error: 'Could not assign the program' }, { status: 500 })
+    if (insertErr) {
+      log.error('Assignment insert failed', insertErr)
+      return NextResponse.json({ error: 'Could not assign the program' }, { status: 500 })
+    }
   }
 
   recordOwnerAction(supabase, req, 'PROGRAMS_ASSIGN')
@@ -211,12 +242,14 @@ export async function DELETE(req: NextRequest) {
 
   const supabase = await createClient()
 
-  const { error } = await supabase
+  // A failure part-way leaves some removed. Repeating is safe (delete is idempotent) and the dialog
+  // reloads the true list after a failure.
+  const { error } = await byIdGroups<never>(memberIds, (group) => supabase
     .from('program_assignments')
     .delete()
     .eq('program_id', programId)
     .eq('gym_id', gym.id)
-    .in('member_id', memberIds)
+    .in('member_id', group))
 
   if (error) {
     log.error('Assignment delete failed', error)

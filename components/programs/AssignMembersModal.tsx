@@ -8,6 +8,9 @@ import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage, whenReachable } from '@/lib/optimistic/errors'
 import { assignMembers, unassignMembers, type Assignments } from './assignments'
 import { loadAllMembers } from './loadAllMembers'
+import { Pager, clampPage } from '@/components/ui/Pager'
+
+const PAGE_SIZE = 50
 
 interface MemberRow {
   id: string
@@ -58,6 +61,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   const [stored, setStored] = useState<Assignments>({ assigned: [], saving: [] })
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -211,7 +215,15 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
   const unassignedFiltered = filtered.filter(m => !assignedIds.has(m.id))
   const assignedFiltered = filtered.filter(m => assignedIds.has(m.id))
 
-  function resetToIdle() { setMode('idle'); setSelectedIds(new Set()); setSearch('') }
+  // One page is drawn: ticking a box with thousands of members on screen froze the dialog. "Select all" still means all.
+  const before = mode === 'deassign' ? 0 : unassignedFiltered.length
+  const total = before + assignedFiltered.length
+  const shownPage = clampPage(page, total, PAGE_SIZE)
+  const from = (shownPage - 1) * PAGE_SIZE
+  const shownUnassigned = unassignedFiltered.slice(from, from + PAGE_SIZE)
+  const shownAssigned = assignedFiltered.slice(Math.max(0, from - before), Math.max(0, from + PAGE_SIZE - before))
+
+  function resetToIdle() { setMode('idle'); setSelectedIds(new Set()); setSearch(''); setPage(1) }
 
   return (
     <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
@@ -354,7 +366,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                   type="text"
                   placeholder="Search assigned members..."
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={e => { setSearch(e.target.value); setPage(1) }}
                   className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm placeholder:text-slate-400 focus:outline-none focus:border-red-400 focus:ring-2 focus:ring-red-500/20 transition-all"
                 />
               </div>
@@ -383,14 +395,14 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                 </div>
               </div>
 
-              <div className="space-y-1 max-h-[40dvh] overflow-y-auto -mx-1 px-1">
+              <div key={shownPage} className="space-y-1 max-h-[40dvh] overflow-y-auto -mx-1 px-1">
                 {assignedFiltered.length === 0 && (
                   <p className="text-sm text-slate-400 text-center py-6">
                     {search ? 'No matching assigned members' : 'No members assigned yet'}
                   </p>
                 )}
 
-                {assignedFiltered.map(m => (
+                {shownAssigned.map(m => (
                   <label
                     key={m.id}
                     className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${
@@ -421,6 +433,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                   </label>
                 ))}
               </div>
+              <Pager page={shownPage} pageSize={PAGE_SIZE} total={total} onPage={setPage} />
             </>
 
           ) : (
@@ -432,7 +445,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                   type="text"
                   placeholder="Search by name, phone, or ID..."
                   value={search}
-                  onChange={e => setSearch(e.target.value)}
+                  onChange={e => { setSearch(e.target.value); setPage(1) }}
                   className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm placeholder:text-slate-400 focus:outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-500/20 transition-all"
                 />
               </div>
@@ -462,12 +475,12 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                 </div>
               </div>
 
-              <div className="space-y-1 max-h-[40dvh] overflow-y-auto -mx-1 px-1">
+              <div key={shownPage} className="space-y-1 max-h-[40dvh] overflow-y-auto -mx-1 px-1">
                 {unassignedFiltered.length === 0 && assignedFiltered.length === 0 && (
                   <p className="text-sm text-slate-400 text-center py-6">No members found</p>
                 )}
 
-                {unassignedFiltered.map(m => (
+                {shownUnassigned.map(m => (
                   <label
                     key={m.id}
                     className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-colors ${savingIds.has(m.id) ? 'opacity-60' : ''} ${
@@ -498,12 +511,12 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                   </label>
                 ))}
 
-                {assignedFiltered.length > 0 && (
+                {shownAssigned.length > 0 && (
                   <>
                     <div className="pt-3 pb-1 px-1">
                       <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Already Assigned</p>
                     </div>
-                    {assignedFiltered.map(m => (
+                    {shownAssigned.map(m => (
                       <div
                         key={m.id}
                         className="flex items-center gap-3 p-3 rounded-xl opacity-50"
@@ -521,6 +534,7 @@ export default function AssignMembersModal({ programId, programName, onClose }: 
                   </>
                 )}
               </div>
+              <Pager page={shownPage} pageSize={PAGE_SIZE} total={total} onPage={setPage} />
             </>
           )}
         </div>

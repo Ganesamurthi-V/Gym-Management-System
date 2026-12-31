@@ -35,6 +35,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       .single()
     if (fetchError) throw fetchError
 
+    // Lifetime was paid for as permanent. To move such a gym to another plan on purpose, expire it first.
+    if (gym.plan_type === 'lifetime' && gym.subscription_status === 'active' && plan !== 'lifetime') {
+      return NextResponse.json({ error: 'This gym is already on the Lifetime plan' }, { status: 409 })
+    }
+
     const now = new Date()
     let endsAt: string | null = null
 

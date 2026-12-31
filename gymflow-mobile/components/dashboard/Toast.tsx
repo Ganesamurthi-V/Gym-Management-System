@@ -6,7 +6,7 @@ import { View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-type ToastKind = 'success' | 'error';
+type ToastKind = 'success' | 'error' | 'pending';
 type ToastState = { id: number; message: string; kind: ToastKind } | null;
 
 const DURATION_MS = 3000;
@@ -61,9 +61,9 @@ export function ToastHost() {
           'bg-popover border-border max-w-full flex-row items-center gap-2 rounded-full border px-4 py-2.5 shadow-md shadow-black/10',
         )}>
         <Icon
-          name={state.kind === 'success' ? 'check-circle' : 'alert-circle'}
+          name={state.kind === 'success' ? 'check-circle' : state.kind === 'pending' ? 'clock' : 'alert-circle'}
           size={16}
-          className={state.kind === 'success' ? 'text-success' : 'text-destructive'}
+          className={state.kind === 'success' ? 'text-success' : state.kind === 'pending' ? 'text-muted-foreground' : 'text-destructive'}
         />
         <Text className="text-popover-foreground shrink text-sm font-medium">{state.message}</Text>
       </Animated.View>

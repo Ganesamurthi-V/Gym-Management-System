@@ -9,7 +9,7 @@ import { Text } from '@/components/ui/text';
 import { ListRow } from '@/components/dashboard/ListRow';
 import { useConfirm } from '@/components/dashboard/ConfirmDialog';
 import { toast } from '@/components/dashboard/Toast';
-import { CacheKeys, peek, write } from '@/lib/cache';
+import { CacheKeys, optimistic, patch } from '@/lib/cache';
 import { useCachedQuery } from '@/lib/use-cached-query';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
 import {
@@ -53,6 +53,30 @@ function timeAgo(iso: string): string {
   return `${days}d ago`;
 }
 
+// Patches for the shared notifications cache. `unread` also counts rows beyond the ones
+// loaded, so it is only ever reduced by a row actually found unread, never recounted.
+const markRead = (d: NotificationsResponse, id: string): NotificationsResponse =>
+  d.notifications.some(x => x.id === id && !x.is_read)
+    ? {
+        notifications: d.notifications.map(x => (x.id === id ? { ...x, is_read: true } : x)),
+        unread: Math.max(0, d.unread - 1),
+      }
+    : d;
+
+const markAllRead = (d: NotificationsResponse): NotificationsResponse => ({
+  notifications: d.notifications.map(x => (x.is_read ? x : { ...x, is_read: true })),
+  unread: 0,
+});
+
+const removeOne = (d: NotificationsResponse, id: string): NotificationsResponse => {
+  const row = d.notifications.find(x => x.id === id);
+  if (!row) return d;
+  return {
+    notifications: d.notifications.filter(x => x.id !== id),
+    unread: Math.max(0, d.unread - (row.is_read ? 0 : 1)),
+  };
+};
+
 export default function NotificationsScreen({ navigation }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const { colors } = useAppTheme();
@@ -75,40 +99,38 @@ export default function NotificationsScreen({ navigation }: Props) {
     try { await refresh(); } finally { setRefreshing(false); }
   }, [refresh]);
 
-  const openItem = useCallback(async (n: AdminNotification) => {
-    // Mark read optimistically, then deep-link to the relevant gym.
+  const openItem = useCallback((n: AdminNotification) => {
+    // Mark read in the background, then deep-link to the relevant gym.
     if (!n.is_read) {
-      markNotificationRead(n.id).then(refresh).catch(() => {});
+      optimistic(
+        [patch<NotificationsResponse>(CacheKeys.notifications, d => markRead(d, n.id))],
+        () => markNotificationRead(n.id),
+      ).catch(() => toast.show('Could not mark as read', 'error'));
     }
     if (n.type === 'email' && n.entity_id) {
       navigation.navigate('EmailThread', { threadId: n.entity_id });
     } else if (n.gym_id) {
       navigation.navigate('GymDetail', { gymId: n.gym_id });
     }
-  }, [navigation, refresh]);
+  }, [navigation]);
 
   const onMarkAll = useCallback(() => {
-    markAllNotificationsRead().then(refresh).catch(() => {});
-  }, [refresh]);
+    optimistic(
+      [patch<NotificationsResponse>(CacheKeys.notifications, markAllRead)],
+      markAllNotificationsRead,
+    ).catch(e => toast.show(e?.message ?? 'Could not mark as read', 'error'));
+  }, []);
 
   const hasUnread = notifications.some(n => !n.is_read);
 
-  // The row has already slid away, so drop it from the shared cache straight away (the bell's
-  // unread badge reads the same cache) and tell the server. If the server refuses, the
-  // refresh puts the real list back.
+  // The row has already slid away, so drop it from the shared cache (the bell's unread
+  // badge reads the same one) and tell the server. A refusal puts the row back.
   const onDeleteOne = useCallback((n: AdminNotification) => {
-    const cur = peek<NotificationsResponse>(CacheKeys.notifications)?.data;
-    if (cur) {
-      write<NotificationsResponse>(CacheKeys.notifications, {
-        notifications: cur.notifications.filter(x => x.id !== n.id),
-        unread: Math.max(0, cur.unread - (n.is_read ? 0 : 1)),
-      });
-    }
-    deleteNotification(n.id).catch(e => {
-      toast.show(e?.message ?? 'Could not delete. Please try again.', 'error');
-      refresh();
-    });
-  }, [refresh]);
+    optimistic(
+      [patch<NotificationsResponse>(CacheKeys.notifications, d => removeOne(d, n.id))],
+      () => deleteNotification(n.id),
+    ).catch(e => toast.show(e?.message ?? 'Could not delete. Please try again.', 'error'));
+  }, []);
 
   const onDeleteAll = useCallback(async () => {
     const ok = await confirm({
@@ -118,12 +140,11 @@ export default function NotificationsScreen({ navigation }: Props) {
       destructive: true,
     });
     if (!ok) return;
-    write<NotificationsResponse>(CacheKeys.notifications, { notifications: [], unread: 0 });
-    deleteAllNotifications().catch(e => {
-      toast.show(e?.message ?? 'Could not delete. Please try again.', 'error');
-      refresh();
-    });
-  }, [confirm, refresh]);
+    optimistic(
+      [patch<NotificationsResponse>(CacheKeys.notifications, () => ({ notifications: [], unread: 0 }))],
+      deleteAllNotifications,
+    ).catch(e => toast.show(e?.message ?? 'Could not delete. Please try again.', 'error'));
+  }, [confirm]);
 
   return (
     <View className="bg-background flex-1">

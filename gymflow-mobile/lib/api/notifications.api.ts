@@ -53,11 +53,14 @@ export async function registerPushToken(token: string, platform: 'android' | 'io
 
 /**
  * Removes this device's token on sign-out, so a signed-out phone stops receiving
- * admin alerts. Must be called while the auth token is still present.
+ * admin alerts. Takes the auth token because sign-out has already removed the stored one.
  */
-export async function unregisterPushToken(token: string): Promise<void> {
+export async function unregisterPushToken(token: string, authToken: string): Promise<void> {
   try {
-    await apiClient.delete('/api/push/register-token', { data: { token } });
+    await apiClient.delete('/api/push/register-token', {
+      data: { token },
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
   } catch (error) {
     throw new Error(parseApiError(error));
   }

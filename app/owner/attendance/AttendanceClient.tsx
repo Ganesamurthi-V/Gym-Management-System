@@ -109,9 +109,10 @@ function resultCard({ data }: CheckResponse, retried: boolean): Card {
 }
 
 export function AttendanceClient({ gymId, gymName, today, present: serverPresent }: Props) {
-  // Auto-refresh when attendance records are added/modified.
-  useGymRealtime(gymId, ['attendance'])
-  const { value: present, mutate } = useOptimistic(serverPresent)
+  // Only the count can change from outside (a device, another desk), and this screen stays open all day.
+  useGymRealtime(gymId, ['attendance'], { pollIntervalMs: 120_000 })
+  // Each answer already updates the count, so a queue of members shares one refresh instead of one each.
+  const { value: present, mutate } = useOptimistic(serverPresent, undefined, { refreshAfterMs: 30_000 })
   const [memberId, setMemberId] = useState('')
   const [entries, setEntries] = useState<Entry<Card>[]>([])
   // Read synchronously by submit: two Enter presses can land before React re-renders.

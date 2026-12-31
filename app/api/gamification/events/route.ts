@@ -6,6 +6,7 @@ import { createEventSchema } from '@/lib/gamification/events'
 import { publishPushJob } from '@/lib/push/publish'
 import { PUSH_COPY } from '@/lib/push/payload'
 import { todayIST } from '@/lib/utils'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { GYM_EVENT_COLUMNS, mapGymEventRow, type GymEventRow } from '@/lib/gamification/mapEvents'
 
 export const dynamic = 'force-dynamic'
@@ -16,25 +17,37 @@ export const dynamic = 'force-dynamic'
  * `gym` comes from the session, never from the request.
  */
 export const GET = withAuth('GAMIFICATION_EVENTS_GET', async (_req, { gym, supabase }) => {
-  const [eventsRes, completionsRes] = await Promise.all([
+  // fetchAllRows throws only the message; the reply needs the query error itself.
+  const failure: { error?: Parameters<typeof handleSupabaseError>[0] } = {}
+  const [eventsRes, completions] = await Promise.all([
     supabase
       .from('gym_events')
       .select(GYM_EVENT_COLUMNS)
       .eq('gym_id', gym.id)
       .order('created_at', { ascending: false }),
-    supabase
-      .from('gym_event_completions')
-      .select('event_id, reward_text, reward_given_at')
-      .eq('gym_id', gym.id),
+    fetchAllRows<{ event_id: string; reward_text: string | null; reward_given_at: string | null }>(async (from, to) => {
+      const page = await supabase
+        .from('gym_event_completions')
+        .select('event_id, reward_text, reward_given_at')
+        .eq('gym_id', gym.id)
+        .order('completed_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+      if (page.error) failure.error = page.error
+      return page
+    }).catch((err) => {
+      if (!failure.error) throw err
+      return []
+    }),
   ])
 
   if (eventsRes.error) return handleSupabaseError(eventsRes.error)
-  if (completionsRes.error) return handleSupabaseError(completionsRes.error)
+  if (failure.error) return handleSupabaseError(failure.error)
 
-  // Counted here (not a SQL group-by) because a gym has at most a few hundred
-  // completions and PostgREST has no cheap grouped count.
+  // Counted here (not a SQL group-by) because PostgREST has no cheap grouped
+  // count; every completion is read, a page at a time.
   const counts = new Map<string, { completed: number; pendingRewards: number }>()
-  for (const c of completionsRes.data ?? []) {
+  for (const c of completions) {
     const entry = counts.get(c.event_id) ?? { completed: 0, pendingRewards: 0 }
     entry.completed++
     if (c.reward_text && !c.reward_given_at) entry.pendingRewards++

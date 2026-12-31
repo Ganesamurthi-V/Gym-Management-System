@@ -34,6 +34,17 @@ const h = vi.hoisted(() => {
     enabledGamification: null as string[] | null,
     /** PostgREST cuts every select at this many rows. */
     maxRows: Infinity,
+    /** Database requests made so far. */
+    requests: 0,
+    /** Make a select on this table fail when it matches. */
+    failRead: null as ((table: string, eqs: Record<string, unknown>) => boolean) | null,
+    /** Runs right before an insert, to plant a row another run got in first. */
+    beforeInsert: null as ((table: string) => void) | null,
+    /** Arguments of every kickDrain call, with the queue length at that moment. */
+    kicks: [] as { args: any[]; queued: number }[],
+    autoDrain: true,
+    /** Enforce the queue's one-active-row index too (off where a test relies on the clock standing still). */
+    queueUnique: false,
   }
 })
 
@@ -65,7 +76,9 @@ vi.mock('@/lib/whatsapp/queue', async (importOriginal) => {
   const actual = await importOriginal<any>()
   return {
     ...actual,
-    kickDrain: async () => {
+    kickDrain: async (...args: any[]) => {
+      h.kicks.push({ args, queued: h.store.whatsapp_send_queue.length })
+      if (!h.autoDrain) return true
       const supabase = makeFakeClient()
       // Drain the queue fully until empty.
       // drainSendQueue handles 5 at a time, so loop if needed.
@@ -96,9 +109,34 @@ function stamp(): string {
   return `${format(new Date(), 'yyyy-MM-dd')}T12:00:00.${ms}Z`
 }
 
+/** The two partial unique indexes the automation relies on. */
+function violatesUnique(table: string, row: any, others: any[]): boolean {
+  // One 'sent' row per member+template+day.
+  if (row.status === 'sent') {
+    const day = row.sent_at.slice(0, 10)
+    return others.some(
+      r => r.status === 'sent'
+        && r.member_id === row.member_id
+        && r.template_name === row.template_name
+        && String(r.sent_at).slice(0, 10) === day,
+    )
+  }
+  // One active queue row per member+template+cycle.
+  if (h.queueUnique && table === 'whatsapp_send_queue' && row.status === 'pending') {
+    return others.some(
+      r => (r.status === 'pending' || r.status === 'sending')
+        && r.member_id === row.member_id
+        && r.template_name === row.template_name
+        && r.cycle_key === row.cycle_key,
+    )
+  }
+  return false
+}
+
 class FakeQuery {
   private filters: Array<(r: any) => boolean> = []
-  private _order: { col: string; ascending: boolean } | null = null
+  private _orders: { col: string; ascending: boolean }[] = []
+  private _eqs: Record<string, unknown> = {}
   private _limit: number | null = null
   private _range: [number, number] | null = null
   private _mode: 'select' | 'insert' | 'update' = 'select'
@@ -112,7 +150,7 @@ class FakeQuery {
   single() { this._single = true; return this }
   maybeSingle() { this._single = true; return this }
   update(row: any) { this._mode = 'update'; this._updates = row; return this }
-  eq(col: string, val: unknown) { this.filters.push(r => r[col] === val); return this }
+  eq(col: string, val: unknown) { this._eqs[col] = val; this.filters.push(r => r[col] === val); return this }
   gte(col: string, val: string) { this.filters.push(r => r[col] >= val); return this }
   gt(col: string, val: string) { this.filters.push(r => r[col] > val); return this }
   lt(col: string, val: string) { this.filters.push(r => r[col] < val); return this }
@@ -123,7 +161,7 @@ class FakeQuery {
     return this
   }
   order(col: string, opts?: { ascending?: boolean }) {
-    this._order = { col, ascending: opts?.ascending !== false }
+    this._orders.push({ col, ascending: opts?.ascending !== false })
     return this
   }
   limit(n: number) { this._limit = n; return this }
@@ -131,12 +169,16 @@ class FakeQuery {
   insert(row: any) { this._mode = 'insert'; this._row = row; return this }
 
   private runSelect() {
+    if (h.failRead?.(this.table, this._eqs)) return { data: null, error: { message: 'connection reset' } }
     let rows = (this.store[this.table] ?? []).filter(r => this.filters.every(f => f(r)))
-    if (this._order) {
-      const { col, ascending } = this._order
-      rows = rows.slice().sort((a, b) =>
-        a[col] < b[col] ? (ascending ? -1 : 1) : a[col] > b[col] ? (ascending ? 1 : -1) : 0,
-      )
+    if (this._orders.length) {
+      rows = rows.slice().sort((a, b) => {
+        for (const { col, ascending } of this._orders) {
+          if (a[col] < b[col]) return ascending ? -1 : 1
+          if (a[col] > b[col]) return ascending ? 1 : -1
+        }
+        return 0
+      })
     }
     if (this._limit != null) rows = rows.slice(0, this._limit)
     if (this._range) rows = rows.slice(this._range[0], this._range[1] + 1)
@@ -145,33 +187,30 @@ class FakeQuery {
   }
 
   private runInsert() {
-    const row = { ...this._row }
-    if (!row.sent_at) row.sent_at = stamp()
-    if (!row.id) row.id = `log_${(this.store[this.table]?.length ?? 0) + 1}`
+    h.beforeInsert?.(this.table)
+    const table = this.store[this.table]
+    const added: any[] = []
+    // One statement: a conflict on any row rejects all of them.
+    for (const source of Array.isArray(this._row) ? this._row : [this._row]) {
+      const row = { ...source }
+      if (!row.sent_at) row.sent_at = stamp()
+      if (!row.id) row.id = `log_${table.length + added.length + 1}`
 
-    if (this.table === 'whatsapp_send_queue') {
-      // Postgres defaults
-      if (row.attempts === undefined) row.attempts = 0
-      if (row.max_attempts === undefined) row.max_attempts = 3
-      if (!row.scheduled_at) row.scheduled_at = new Date(Date.now() - 1000).toISOString()
-    }
+      if (this.table === 'whatsapp_send_queue') {
+        // Postgres defaults
+        if (row.attempts === undefined) row.attempts = 0
+        if (row.max_attempts === undefined) row.max_attempts = 3
+        if (!row.scheduled_at) row.scheduled_at = new Date(Date.now() - 1000).toISOString()
+      }
 
-    // Emulate the partial unique index: one 'sent' row per member+template+day.
-    if (row.status === 'sent') {
-      const day = row.sent_at.slice(0, 10)
-      const dup = (this.store[this.table] ?? []).some(
-        r => r.status === 'sent'
-          && r.member_id === row.member_id
-          && r.template_name === row.template_name
-          && String(r.sent_at).slice(0, 10) === day,
-      )
-      if (dup) {
+      if (violatesUnique(this.table, row, [...table, ...added])) {
         return { data: null, error: { message: 'duplicate key value violates unique constraint' } }
       }
+      added.push(row)
     }
 
-    this.store[this.table].push(row)
-    return { data: this._single ? row : [row], error: null }
+    table.push(...added)
+    return { data: this._single ? added[0] : added, error: null }
   }
 
   private runUpdate() {
@@ -188,6 +227,7 @@ class FakeQuery {
 
   // Thenable so `await query...` and `await query.insert(...)` both work.
   then(resolve: (v: any) => void, reject?: (e: unknown) => void) {
+    h.requests++
     try { resolve(this.run()) } catch (e) { reject ? reject(e) : Promise.reject(e) }
   }
 }
@@ -206,7 +246,20 @@ import {
   sendWelcomeMessage,
   sendPrizeAwardedMessage,
 } from '@/lib/whatsapp/automation'
-import { drainSendQueue } from '@/lib/whatsapp/queue'
+import { drainSendQueue, enqueueSend, enqueueSends } from '@/lib/whatsapp/queue'
+import { finalizeSendRow } from '@/lib/whatsapp/finalize'
+import {
+  MAX_REMINDER_SENDS,
+  REMINDER_WINDOW_DAYS,
+  daysUntil,
+  isExpiringInWindow,
+  isExpiredWithinWindow,
+  isBirthdayToday,
+  decideScheduledSend,
+} from '@/lib/whatsapp/scheduling'
+import { isExpiredBeyondReminderWindow } from '@/lib/whatsapp/reminderWindow'
+import { todayIST } from '@/lib/utils'
+import { formatMemberId } from '@/types'
 import type { TemplateId, TemplateContext, SendResult } from '@/types/whatsapp'
 
 const DAY = 86_400_000
@@ -234,6 +287,12 @@ beforeEach(() => {
   h.store.gym_gamification_settings = []
   h.enabledGamification = null
   h.maxRows = Infinity
+  h.requests = 0
+  h.failRead = null
+  h.beforeInsert = null
+  h.kicks = []
+  h.autoDrain = true
+  h.queueUnique = false
   h.sendMock.mockReset()
   h.sendMock.mockImplementation(async (template: string) => ({
     success: true,
@@ -446,6 +505,19 @@ describe('same-day dedup', () => {
     await runDailyWhatsAppAutomation()
     await runDailyWhatsAppAutomation()
     expect(sendCountFor('payment_due_reminder')).toBe(1)
+  })
+
+  // The unique index only covers 'sent' rows, so this one rests on the read of today's rows alone.
+  it('does not send again the day a message of an earlier cycle could not be delivered', async () => {
+    const m = addMember({ memberships: [{ plan: 'monthly', end_date: label(10), created_at: label(-30) }] })
+    h.store.whatsapp_automation_logs.push({
+      id: 'earlier', gym_id: 'gym-1', member_id: m.id, template_name: 'membership_expiry_reminder',
+      cycle_key: `membership_expiry_reminder:${m.id}:${label(1)}`, send_count: 1, status: 'delivery_failed',
+      sent_at: `${label(0)}T04:00:00.000Z`,
+    })
+    setDay(0)
+    await runDailyWhatsAppAutomation()
+    expect(sendCountFor('membership_expiry_reminder')).toBe(0)
   })
 })
 
@@ -1083,5 +1155,378 @@ describe('gyms with more members than one PostgREST page', () => {
     addMember({ id: 'mem-99999', pending_amount: 500 })
     await runDailyWhatsAppAutomation()
     expect(sendCountFor('payment_due_reminder')).toBe(1)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+// The daily run in batches: same messages as one member at a time, far fewer requests
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─── Reference: the old per-member algorithm, as it was before batching ───────
+// Kept here so the batched run can be compared with it row for row.
+
+type RefStats = { processed: number; queued: number; skipped: number; failed: number }
+
+async function refCycleState(db: any, memberId: string, template: string, cycleKey: string) {
+  const { data } = await db.from('whatsapp_automation_logs').select('send_count, status, sent_at')
+    .eq('member_id', memberId).eq('template_name', template).eq('cycle_key', cycleKey)
+    .in('status', ['sent', 'failed', 'cancelled', 'delivery_failed'])
+    .order('sent_at', { ascending: false }).limit(1)
+  if (!data || data.length === 0) return { sendCount: 0, lastSentAt: null, cancelled: false }
+  const row = data[0]
+  const cancelled = row.status === 'cancelled'
+  return { sendCount: cancelled ? MAX_REMINDER_SENDS : row.send_count, lastSentAt: row.sent_at, cancelled }
+}
+
+async function refSentToday(db: any, memberId: string, template: string, today: string) {
+  const { data } = await db.from('whatsapp_automation_logs').select('id')
+    .eq('member_id', memberId).eq('template_name', template).in('status', ['sent', 'delivery_failed'])
+    .gte('sent_at', `${today}T00:00:00.000Z`).lt('sent_at', `${today}T23:59:59.999Z`).limit(1)
+  return data.length > 0
+}
+
+async function refDueCycleKey(db: any, memberId: string, today: string) {
+  const { data } = await db.from('whatsapp_automation_logs').select('cycle_key, send_count, status')
+    .eq('member_id', memberId).eq('template_name', 'payment_due_reminder')
+    .in('status', ['sent', 'failed', 'cancelled', 'delivery_failed'])
+    .order('sent_at', { ascending: false }).limit(1)
+  const newKey = `payment_due_reminder:${memberId}:${today}`
+  if (!data || data.length === 0) return newKey
+  if (data[0].status === 'cancelled') return newKey
+  if (data[0].send_count >= MAX_REMINDER_SENDS) return null
+  return data[0].cycle_key as string
+}
+
+async function refClaimAndQueue(db: any, gym: any, member: any, stats: RefStats, c: {
+  template: TemplateId; cycleKey: string; sendCount: number; triggerDate: string; ctx: TemplateContext; metadata?: object
+}) {
+  const { data, error } = await db.from('whatsapp_automation_logs').insert({
+    gym_id: gym.id, member_id: member.id, phone_number: member.phone, template_name: c.template,
+    cycle_key: c.cycleKey, send_count: c.sendCount, message_id: null, status: 'sent',
+    error_message: null, trigger_date: c.triggerDate, metadata: c.metadata ?? {},
+  }).select('id').single()
+  if (error) { stats.skipped++; return }
+  const enq = await enqueueSend(db, {
+    gymId: gym.id, memberId: member.id, templateName: c.template, context: c.ctx,
+    cycleKey: c.cycleKey, triggerDate: c.triggerDate, logRowId: data.id,
+  })
+  if (enq.enqueued) stats.queued++
+  else {
+    await finalizeSendRow(db, data.id, { success: false, error: 'enqueue failed' })
+    stats.failed++
+  }
+}
+
+async function refScheduled(db: any, gym: any, member: any, today: string, stats: RefStats,
+  template: TemplateId, cycleKey: string, triggerDate: string, ctx: TemplateContext) {
+  const state = await refCycleState(db, member.id, template, cycleKey)
+  const alreadyToday = await refSentToday(db, member.id, template, today)
+  if (!decideScheduledSend(state, { alreadySentToday: alreadyToday, today }).send) { stats.skipped++; return }
+  await refClaimAndQueue(db, gym, member, stats, {
+    template, cycleKey, sendCount: state.sendCount + 1, triggerDate, ctx,
+    metadata: { daysRemaining: ctx.daysRemaining, dueAmount: ctx.dueAmount },
+  })
+}
+
+async function referenceRun(): Promise<RefStats> {
+  const db: any = makeFakeClient()
+  const today = todayIST()
+  const stats: RefStats = { processed: 0, queued: 0, skipped: 0, failed: 0 }
+  const gym = h.store.gyms[0]
+  for (const raw of [...h.store.members].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const phone: string = raw.phone ?? ''
+    if (!phone || phone.replace(/\D/g, '').length < 10) continue
+    const memberships: any[] = raw.memberships ?? []
+    const latest = memberships.slice().sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0] ?? null
+    const maxEnd = memberships.reduce((m: string | null, x) => (x.end_date && (!m || x.end_date > m) ? x.end_date : m), null)
+    const member = { ...raw, phone }
+    stats.processed++
+
+    if (latest) {
+      const endDate = latest.end_date
+      if (isExpiredBeyondReminderWindow(maxEnd ?? endDate, today)) stats.skipped++
+      else if (isExpiringInWindow(endDate, today)) {
+        await refScheduled(db, gym, member, today, stats, 'membership_expiry_reminder',
+          `membership_expiry_reminder:${member.id}:${endDate}`, endDate,
+          { phone, gymName: gym.name, memberName: member.name, plan: latest.plan, expiryDate: endDate, daysRemaining: daysUntil(endDate, today) })
+      } else if (isExpiredWithinWindow(endDate, today, REMINDER_WINDOW_DAYS)) {
+        await refScheduled(db, gym, member, today, stats, 'membership_expired',
+          `membership_expired:${member.id}:${endDate}`, endDate,
+          { phone, gymName: gym.name, memberName: member.name, plan: latest.plan, expiryDate: endDate, memberId: formatMemberId(member.member_number) })
+      }
+    }
+
+    if (member.pending_amount > 0) {
+      const key = await refDueCycleKey(db, member.id, today)
+      if (key) {
+        await refScheduled(db, gym, member, today, stats, 'payment_due_reminder', key, key.split(':').pop() ?? today,
+          { phone, gymName: gym.name, memberName: member.name, dueAmount: member.pending_amount })
+      } else stats.skipped++
+    }
+
+    if (member.date_of_birth && isBirthdayToday(member.date_of_birth, today)) {
+      const year = parseInt(today.slice(0, 4), 10)
+      const { data } = await db.from('whatsapp_automation_logs').select('id')
+        .eq('member_id', member.id).eq('template_name', '_birthday_wishes').in('status', ['sent', 'delivery_failed'])
+        .gte('sent_at', `${year}-01-01T00:00:00.000Z`).lte('sent_at', `${year}-12-31T23:59:59.999Z`).limit(1)
+      if (data.length > 0) stats.skipped++
+      else {
+        await refClaimAndQueue(db, gym, member, stats, {
+          template: '_birthday_wishes', cycleKey: `_birthday_wishes:${member.id}:${year}`, sendCount: 1,
+          triggerDate: today, ctx: { phone, gymName: gym.name, memberName: member.name },
+        })
+      }
+    }
+  }
+  return stats
+}
+
+async function drainAll() {
+  await drainSendQueue({
+    supabase: makeFakeClient() as any,
+    sender: (...args: any[]) => h.sendMock(...args),
+    takeToken: async () => ({ success: true, remaining: 100 }),
+    reschedule: async () => false,
+  })
+}
+
+/** Members covering every branch of the daily run, plus the log history some of them need. */
+function seedVariety() {
+  const ms = (end: number, created = -40) => ({ plan: 'monthly', end_date: label(end), created_at: label(created) })
+  const birthday = (day: number) => label(day).replace(/^\d{4}/, '1995')
+  let n = 0
+  const add = (id: string, extra: any = {}) => {
+    addMember({ id, name: id, ...extra })
+    h.store.members.at(-1).member_number = ++n
+  }
+  const log = (memberId: string, template: string, cycleKey: string, status: string, day: number, sendCount = 1) => {
+    h.store.whatsapp_automation_logs.push({
+      id: `seed_${h.store.whatsapp_automation_logs.length}`, gym_id: 'gym-1', member_id: memberId,
+      template_name: template, cycle_key: cycleKey, send_count: sendCount, status,
+      sent_at: `${label(day)}T09:00:00.000Z`,
+    })
+  }
+  const due = (id: string, day: number) => `payment_due_reminder:${id}:${label(day)}`
+
+  add('expiring', { memberships: [ms(18)] })
+  add('expiring-soon', { memberships: [ms(5)] })
+  add('expired', { memberships: [ms(-2)] })
+  add('long-gone', { memberships: [ms(-120, -150)] })
+  add('long-gone-due', { memberships: [ms(-120, -150)], pending_amount: 100 })
+  add('renewed', { memberships: [ms(3, -40)] })
+  add('several', { memberships: [ms(25, -60), ms(-4, -10)] })
+  add('due-new', { pending_amount: 500 })
+  add('due-active', { pending_amount: 500 })
+  log('due-active', 'payment_due_reminder', due('due-active', -4), 'sent', -4)
+  log('due-active', 'payment_due_reminder', due('due-active', -4), 'sent', -1, 2)
+  add('due-exhausted', { pending_amount: 500 })
+  log('due-exhausted', 'payment_due_reminder', due('due-exhausted', -90), 'sent', -70, 7)
+  add('due-cancelled', { pending_amount: 500 })
+  log('due-cancelled', 'payment_due_reminder', due('due-cancelled', -9), 'sent', -9)
+  log('due-cancelled', 'payment_due_reminder', due('due-cancelled', -9), 'cancelled', -8, 7)
+  add('due-cancelled-today', { pending_amount: 500 })
+  log('due-cancelled-today', 'payment_due_reminder', due('due-cancelled-today', 0), 'sent', 0)
+  log('due-cancelled-today', 'payment_due_reminder', due('due-cancelled-today', 0), 'cancelled', 0, 7)
+  add('due-error', { pending_amount: 500 })
+  log('due-error', 'payment_due_reminder', due('due-error', -5), 'sent', -5, 3)
+  log('due-error', 'payment_due_reminder', due('due-error', -1), 'error', -1, 1)
+  add('due-failed', { pending_amount: 500 })
+  log('due-failed', 'payment_due_reminder', due('due-failed', -1), 'failed', -1)
+  add('due-undelivered', { pending_amount: 500 })
+  log('due-undelivered', 'payment_due_reminder', due('due-undelivered', -2), 'delivery_failed', -2, 2)
+  add('due-other-cycle-today', { pending_amount: 500 })
+  log('due-other-cycle-today', 'payment_due_reminder', due('due-other-cycle-today', -30), 'sent', -30, 2)
+  log('due-other-cycle-today', 'payment_due_reminder', due('due-other-cycle-today', -30), 'cancelled', -20, 7)
+  log('due-other-cycle-today', 'payment_due_reminder', 'payment_due_reminder:elsewhere', 'delivery_failed', 0)
+  add('expired-other-cycle-today', { memberships: [ms(-6)] })
+  log('expired-other-cycle-today', 'membership_expired', 'membership_expired:older', 'sent', 0)
+  add('birthday', { date_of_birth: birthday(2), pending_amount: 50 })
+  add('birthday-wished', { date_of_birth: birthday(2) })
+  log('birthday-wished', '_birthday_wishes', '_birthday_wishes:x', 'sent', -100)
+  add('birthday-last-year', { date_of_birth: birthday(3) })
+  log('birthday-last-year', '_birthday_wishes', '_birthday_wishes:x', 'sent', -365)
+  add('bad-phone', { phone: '123', pending_amount: 500 })
+  add('rejected', { pending_amount: 500, memberships: [ms(10)] })
+  add('flaky', { pending_amount: 500 })
+}
+
+/** What happens at the gym between runs. Identical for both versions. */
+async function gymDay(day: number, run: () => Promise<any>) {
+  const member = (id: string) => h.store.members.find(m => m.id === id)
+  const cancel = (id: string, templates: TemplateId[]) =>
+    cancelReminderCycles({ gymId: 'gym-1', memberId: id, phone: '9876543210', templates })
+
+  const stats = [await run()]
+  if (day === 4) {
+    member('renewed').memberships.push({ plan: 'quarterly', end_date: label(93), created_at: label(4) })
+    await cancel('renewed', ['membership_expiry_reminder', 'membership_expired'])
+  }
+  if (day === 7) { member('due-new').pending_amount = 0; await cancel('due-new', ['payment_due_reminder']) }
+  if (day === 12) member('due-new').pending_amount = 900
+  if (day === 24) { member('due-exhausted').pending_amount = 0; await cancel('due-exhausted', ['payment_due_reminder']) }
+  if (day === 26) member('due-exhausted').pending_amount = 300
+  if (day === 9) {
+    // Paid and owing again on the same day, then the cron fires a second time.
+    await cancel('due-active', ['payment_due_reminder'])
+    stats.push(await run())
+  }
+  return stats
+}
+
+describe('the daily run in batches', () => {
+  function deterministicSender() {
+    let flaky = 0
+    h.sendMock.mockImplementation(async (template: string, ctx: any) => {
+      if (ctx.memberName === 'rejected') return { success: false, httpStatus: 400, error: 'invalid recipient' }
+      if (ctx.memberName === 'flaky' && flaky++ % 2 === 0) return { success: false, httpStatus: 429, error: 'HTTP 429' }
+      return { success: true, messageId: `wamid.${template}` }
+    })
+  }
+
+  const claims = () => h.store.whatsapp_automation_logs
+    .map(r => [r.member_id, r.template_name, r.cycle_key, r.send_count, r.trigger_date, r.status].join(' | '))
+    .sort()
+  const queue = () => h.store.whatsapp_send_queue
+    .map(r => {
+      const log = h.store.whatsapp_automation_logs.find(l => l.id === r.log_row_id)
+      return JSON.stringify([r.member_id, r.template_name, r.context, r.cycle_key, r.trigger_date,
+        log && [log.member_id, log.template_name, log.cycle_key, log.send_count]])
+    })
+    .sort()
+
+  async function simulate(run: () => Promise<any>) {
+    h.store.members = []
+    h.store.whatsapp_automation_logs = []
+    h.store.whatsapp_send_queue = []
+    seqCounter = 0
+    deterministicSender()
+    setDay(0)
+    seedVariety()
+    const days: any[] = []
+    for (let day = 0; day < 30; day++) {
+      setDay(day)
+      const stats = await gymDay(day, async () => {
+        const { processed, queued, skipped, failed, errors = [] } = await run()
+        await drainAll()
+        return { processed, queued, skipped, failed, errors }
+      })
+      days.push({ day, stats: stats.map(({ errors: _errors, ...s }) => s), errors: stats.flatMap(s => s.errors), claims: claims(), queue: queue() })
+    }
+    return days
+  }
+
+  it('claims and queues exactly what the old per-member run did, day by day', async () => {
+    h.autoDrain = false
+    const before = await simulate(referenceRun)
+    const after = await simulate(runDailyWhatsAppAutomation)
+    for (let day = 0; day < 30; day++) expect(after[day]).toEqual(before[day])
+    // Guard against comparing two runs that both did nothing.
+    expect(after[29].queue.length).toBeGreaterThan(60)
+  })
+
+  it('needs few database requests for a large gym', async () => {
+    h.autoDrain = false
+    for (let i = 0; i < 300; i++) addMember({ id: `mem-${1000 + i}`, pending_amount: i % 2 ? 500 : 0 })
+    const stats = await runDailyWhatsAppAutomation()
+    expect(stats.queued).toBe(150)
+    expect(h.requests).toBeLessThan(40)
+  })
+
+  it('two runs at the same moment send each message once', async () => {
+    h.queueUnique = true
+    for (let i = 0; i < 120; i++) addMember({ id: `mem-${1000 + i}`, pending_amount: 500 })
+    await Promise.all([runDailyWhatsAppAutomation(), runDailyWhatsAppAutomation()])
+    const sentTo = h.sendMock.mock.calls.map(c => c[1].memberRowId)
+    expect(sentTo).toHaveLength(120)
+    expect(new Set(sentTo).size).toBe(120)
+    expect(logsFor('payment_due_reminder').filter(r => r.status === 'sent')).toHaveLength(120)
+  })
+
+  it('a claim another run got first costs only that member', async () => {
+    for (const id of ['mem-1', 'mem-2', 'mem-3']) addMember({ id, pending_amount: 500 })
+    h.beforeInsert = table => {
+      if (table !== 'whatsapp_automation_logs') return
+      h.beforeInsert = null
+      h.store.whatsapp_automation_logs.push({
+        id: 'theirs', gym_id: 'gym-1', member_id: 'mem-2', template_name: 'payment_due_reminder',
+        cycle_key: 'theirs', send_count: 1, status: 'sent', sent_at: stamp(),
+      })
+    }
+    const stats = await runDailyWhatsAppAutomation()
+    expect(h.sendMock.mock.calls.map(c => c[1].memberRowId).sort()).toEqual(['mem-1', 'mem-3'])
+    expect(stats).toMatchObject({ queued: 2, skipped: 1, failed: 0 })
+  })
+
+  it('a queue row that already exists releases only that member slot', async () => {
+    h.queueUnique = true
+    for (const id of ['mem-1', 'mem-2', 'mem-3']) addMember({ id, pending_amount: 500 })
+    h.store.whatsapp_send_queue.push({
+      id: 'waiting', gym_id: 'gym-1', member_id: 'mem-2', template_name: 'payment_due_reminder',
+      cycle_key: `payment_due_reminder:mem-2:${label(0)}`, status: 'pending', context: {},
+      scheduled_at: new Date(Date.now() + DAY).toISOString(),
+    })
+    const stats = await runDailyWhatsAppAutomation()
+    expect(h.sendMock.mock.calls.map(c => c[1].memberRowId).sort()).toEqual(['mem-1', 'mem-3'])
+    expect(stats).toMatchObject({ queued: 2, failed: 1 })
+    expect(h.store.whatsapp_automation_logs.find(r => r.member_id === 'mem-2').status).toBe('error')
+  })
+
+  function addGymWithDue(gymId: string) {
+    h.store.gyms.push({ id: gymId, name: gymId, onboarding_completed: true, is_active: true, subscription_status: 'active', whatsapp_enabled: true })
+    h.store.members.push({ id: `mem-${gymId}`, gym_id: gymId, name: gymId, phone: '9876543210', date_of_birth: null, pending_amount: 500, memberships: [] })
+  }
+
+  it('a gym whose history cannot be read sends nothing, and the others still send', async () => {
+    h.store.gyms = []
+    for (const id of ['gym-a', 'gym-b', 'gym-c']) addGymWithDue(id)
+    h.failRead = (table, eqs) => table === 'whatsapp_automation_logs' && eqs.gym_id === 'gym-b'
+    const stats = await runDailyWhatsAppAutomation()
+    expect(h.sendMock.mock.calls.map(c => c[1].memberName).sort()).toEqual(['gym-a', 'gym-c'])
+    expect(h.store.whatsapp_automation_logs.map(r => r.gym_id).sort()).toEqual(['gym-a', 'gym-c'])
+    expect(stats.errors).toEqual(['Gym gym-b: connection reset'])
+  })
+
+  it('an import batch whose history cannot be read sends nothing and says so', async () => {
+    addMember({ memberships: [{ plan: 'monthly', end_date: label(-10), created_at: label(-40) }] })
+    h.failRead = table => table === 'whatsapp_automation_logs'
+    const stats = await runImportBatchAutomation({ gymId: 'gym-1', memberIds: ['mem-1'] })
+    expect(h.store.whatsapp_send_queue).toHaveLength(0)
+    expect(h.store.whatsapp_automation_logs).toHaveLength(0)
+    expect(stats.errors).toEqual(['Import batch: connection reset'])
+  })
+
+  it('starts the drain after the first gym with something queued, then once more at the end', async () => {
+    h.autoDrain = false
+    h.store.gyms = []
+    for (let i = 1; i <= 7; i++) addGymWithDue(`gym-${i}`)
+    await runDailyWhatsAppAutomation()
+    // The second kick needs its own deduplication id, or QStash drops it.
+    expect(h.kicks.map(k => k.args)).toEqual([[], [0, { continuation: true }]])
+    expect(h.kicks[0].queued).toBeLessThan(7)
+    expect(h.kicks[1].queued).toBe(7)
+  })
+
+  it('does not start the drain when nothing was queued', async () => {
+    addMember()
+    await runDailyWhatsAppAutomation()
+    expect(h.kicks).toEqual([])
+  })
+})
+
+describe('enqueueSends', () => {
+  const params = (i: number) => ({
+    gymId: 'gym-1', memberId: `mem-${i}`, templateName: 'payment_due_reminder' as const,
+    context: { phone: '9876543210', gymName: 'Iron Temple', memberName: 'Arjun' },
+    cycleKey: `payment_due_reminder:mem-${i}`, logRowId: null,
+  })
+
+  it('returns one result per input in order, re-doing only a rejected chunk row by row', async () => {
+    h.queueUnique = true
+    h.store.whatsapp_send_queue.push({ id: 'waiting', ...{ member_id: 'mem-150', template_name: 'payment_due_reminder', cycle_key: 'payment_due_reminder:mem-150' }, status: 'pending' })
+    const results = await enqueueSends(makeFakeClient() as any, Array.from({ length: 250 }, (_, i) => params(i)))
+    expect(results).toEqual(Array.from({ length: 250 }, (_, i) => i !== 150))
+    expect(h.store.whatsapp_send_queue).toHaveLength(250)
+    // Two clean chunks of one request each, plus one rejected chunk and its 100 rows.
+    expect(h.requests).toBe(103)
   })
 })

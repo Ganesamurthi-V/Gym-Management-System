@@ -162,7 +162,7 @@ and parameters must match the code exactly. See [lib/whatsapp/README.md](lib/wha
 | **QR Code** | `qrcode` (server-side generation) + `jsqr` (client-side decoding) |
 | **Dates** | date-fns 3 |
 | **Icons** | Lucide React + custom SVG icon components |
-| **Monitoring** | Sentry (error tracking), structured APM-style logging, Microsoft Clarity (session recording, production only, text masked) |
+| **Monitoring** | Sentry (error tracking), structured APM-style logging, PostHog (analytics and session recording, text masked) |
 | **Hosting** | Any host that runs Next.js, plus Supabase Cloud (see below) |
 
 ---

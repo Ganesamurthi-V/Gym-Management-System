@@ -99,6 +99,30 @@ function stamp(): string {
   return `${format(new Date(), 'yyyy-MM-dd')}T12:00:00.${ms}Z`
 }
 
+/** The two partial unique indexes the automation relies on. */
+function violatesUnique(table: string, row: any, others: any[]): boolean {
+  // One 'sent' row per member+template+day.
+  if (row.status === 'sent') {
+    const day = row.sent_at.slice(0, 10)
+    return others.some(
+      r => r.status === 'sent'
+        && r.member_id === row.member_id
+        && r.template_name === row.template_name
+        && String(r.sent_at).slice(0, 10) === day,
+    )
+  }
+  // One active queue row per member+template+cycle.
+  if (table === 'whatsapp_send_queue' && row.status === 'pending') {
+    return others.some(
+      r => (r.status === 'pending' || r.status === 'sending')
+        && r.member_id === row.member_id
+        && r.template_name === row.template_name
+        && r.cycle_key === row.cycle_key,
+    )
+  }
+  return false
+}
+
 class FakeQuery {
   private filters: Array<(r: any) => boolean> = []
   private _order: { col: string; ascending: boolean } | null = null
@@ -147,33 +171,29 @@ class FakeQuery {
   }
 
   private runInsert() {
-    const row = { ...this._row }
-    if (!row.sent_at) row.sent_at = stamp()
-    if (!row.id) row.id = `log_${(this.store[this.table]?.length ?? 0) + 1}`
+    const table = this.store[this.table]
+    const added: any[] = []
+    // One statement: a conflict on any row rejects all of them.
+    for (const source of Array.isArray(this._row) ? this._row : [this._row]) {
+      const row = { ...source }
+      if (!row.sent_at) row.sent_at = stamp()
+      if (!row.id) row.id = `log_${table.length + added.length + 1}`
 
-    if (this.table === 'whatsapp_send_queue') {
-      // Postgres defaults
-      if (row.attempts === undefined) row.attempts = 0
-      if (row.max_attempts === undefined) row.max_attempts = 3
-      if (!row.scheduled_at) row.scheduled_at = new Date(Date.now() - 1000).toISOString()
-    }
+      if (this.table === 'whatsapp_send_queue') {
+        // Postgres defaults
+        if (row.attempts === undefined) row.attempts = 0
+        if (row.max_attempts === undefined) row.max_attempts = 3
+        if (!row.scheduled_at) row.scheduled_at = new Date(Date.now() - 1000).toISOString()
+      }
 
-    // Emulate the partial unique index: one 'sent' row per member+template+day.
-    if (row.status === 'sent') {
-      const day = row.sent_at.slice(0, 10)
-      const dup = (this.store[this.table] ?? []).some(
-        r => r.status === 'sent'
-          && r.member_id === row.member_id
-          && r.template_name === row.template_name
-          && String(r.sent_at).slice(0, 10) === day,
-      )
-      if (dup) {
+      if (violatesUnique(this.table, row, [...table, ...added])) {
         return { data: null, error: { message: 'duplicate key value violates unique constraint' } }
       }
+      added.push(row)
     }
 
-    this.store[this.table].push(row)
-    return { data: this._single ? row : [row], error: null }
+    table.push(...added)
+    return { data: this._single ? added[0] : added, error: null }
   }
 
   private runUpdate() {

@@ -1,10 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { withAuth } from '@/lib/api/withAuth'
 import { reportAlertInBackground } from '@/lib/monitoring/alert'
 import { deleteCache } from '@/lib/cache'
 import { cacheKeys } from '@/lib/cache-keys'
 import { todayIST } from '@/lib/utils'
-import { toggleAttendance } from '@/lib/attendance/toggle'
+import { toggleAttendance, type AttendanceRow } from '@/lib/attendance/toggle'
 import { scheduleLeaderboardPush } from '@/lib/push/leaderboardEvents'
 
 export const dynamic = 'force-dynamic'
@@ -68,20 +68,34 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
     )
   }
 
-  // 1. Find member
+  // 1. Find member, with today's row for this session in the same request. The two attendance filters are what
+  // keep the embed from returning the member's whole history; no !inner, so a member without a row is still found.
   const { data: memberData, error: memberError } = await supabase
     .from('members')
     .select(`
       id, 
       name,
       member_number,
-      memberships!fk_memberships_member_same_gym(end_date)
+      memberships!fk_memberships_member_same_gym(end_date),
+      attendance!fk_attendance_member_same_gym(id, created_at, check_out_time)
     `)
     .eq('gym_id', gym.id)
     .eq('member_number', member_number)
+    .eq('attendance.date', date)
+    .eq('attendance.session', session)
     .order('created_at', { referencedTable: 'memberships', ascending: false })
     .limit(1, { referencedTable: 'memberships' })
     .single()
+
+  // PGRST116 = .single() matched no row; 22P02 / 22003 = not a possible ID (someone typed a phone number).
+  // Any other error is a failed query, not an unknown member ID.
+  if (memberError && !['PGRST116', '22P02', '22003'].includes(memberError.code)) {
+    log.error('attendance lookup failed', memberError)
+    return NextResponse.json(
+      { success: false, error: { code: 'DATABASE_ERROR', message: memberError.message } },
+      { status: 500 }
+    )
+  }
 
   if (memberError || !memberData) {
     return NextResponse.json(
@@ -93,20 +107,14 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
   const memberships = memberData.memberships as { end_date: string }[] ?? []
   const latestEndDate = memberships.reduce((max: string, ms: { end_date: string }) => ms.end_date > max ? ms.end_date : max, '')
 
-  // 2. Check today's attendance for this session and toggle (shared with biometric device punches)
+  // 2. Toggle today's attendance for this session (shared with biometric device punches)
   const now = new Date()
   const result = await toggleAttendance(supabase, {
     gymId: gym.id, memberId: memberData.id, date, session: session as 'morning' | 'evening', at: now, minStayMs: MIN_STAY_MS,
+    existing: (memberData.attendance as AttendanceRow[] | null)?.[0] ?? null,
   })
 
   if (!result.ok) {
-    if (result.step === 'select') {
-      log.error('attendance lookup failed', result.error)
-      return NextResponse.json(
-        { success: false, error: { code: 'DATABASE_ERROR', message: result.error.message } },
-        { status: 500 }
-      )
-    }
     if (result.step === 'insert') {
       log.error('attendance check-in insert failed', result.error)
       // Same key as withAuth's 5xx hook so the two alerts dedupe into one page.
@@ -124,8 +132,10 @@ export const POST = withAuth('ATTENDANCE_CHECK', async (req: NextRequest, { supa
   const memberInfo = { id: memberData.id, name: memberData.name, member_number: memberData.member_number }
 
   if (result.action === 'check_in') {
-    // Dashboard caches today's attendance count for 5 minutes; same key it writes.
-    await deleteCache(cacheKeys.dashboard(gym.id, todayIST()))
+    // Dashboard caches today's attendance count for 5 minutes; same key it writes. After the response so the
+    // kiosk does not wait for Redis; deleteCache never throws.
+    const dashboardKey = cacheKeys.dashboard(gym.id, todayIST())
+    after(() => deleteCache(dashboardKey))
 
     // Rank-change pushes run after the response; gym.id is the server-resolved gym.
     scheduleLeaderboardPush({ gymId: gym.id, memberId: memberData.id, attendanceId: result.attendanceId, date })

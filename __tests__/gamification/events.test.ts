@@ -3,7 +3,9 @@
  * progress functions. Mirrors the SQL in gym_event_progress().
  */
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { GET } from '@/app/api/gamification/events/route'
+import { fakeRest } from '../programs/fakeRest'
 import {
   checkinDays,
   createEventSchema,
@@ -17,6 +19,16 @@ import {
 import { mapMemberEvents } from '@/lib/gamification/mapEvents'
 import { computeXp } from '@/lib/gamification/xp'
 import { DEFAULT_GAMIFICATION_SETTINGS } from '@/lib/gamification/constants'
+
+const api = vi.hoisted(() => ({ supabase: null as unknown }))
+vi.mock('@/lib/api/withAuth', () => ({
+  withAuth: (_name: string, handler: (req: unknown, ctx: unknown) => unknown) =>
+    () => handler(null, { gym: { id: 'g' }, supabase: api.supabase }),
+  apiSuccess: (data: unknown) => ({ data }),
+  apiError: () => null,
+}))
+vi.mock('@/app/api/_guard', () => ({ handleSupabaseError: (error: unknown) => ({ error }) }))
+vi.mock('@/lib/push/publish', () => ({ publishPushJob: async () => {} }))
 
 // 2026-10-13 12:00 IST. Rows below are saved mid-day IST (06:30Z = 12:00 IST)
 // unless a test is about the 05:00 rollover.
@@ -354,5 +366,34 @@ describe('mapMemberEvents', () => {
       },
     ])
     expect(e).toMatchObject({ id: 'a', goalType: 'long_sessions', progress: 2, rewardText: 'Shaker' })
+  })
+})
+
+describe('GET /api/gamification/events', () => {
+  const setup = () => {
+    const db = fakeRest({
+      gym_events: [{ id: 'e1', gym_id: 'g', created_at: '2026-10-01' }],
+      gym_event_completions: Array.from({ length: 2500 }, (_, i) => ({
+        id: String(i), gym_id: 'g', event_id: 'e1', reward_text: 'Shaker',
+        reward_given_at: i < 100 ? '2026-10-02' : null, completed_at: '2026-10-02',
+      })),
+    })
+    api.supabase = db.client
+    return db
+  }
+  type Reply = { data?: { events: { completionCount: number; pendingRewardCount: number }[] }; error?: { code: string } }
+  const get = GET as unknown as () => Promise<Reply>
+
+  it('counts all 2,500 completions', async () => {
+    setup()
+    const [event] = (await get()).data!.events
+    expect(event).toMatchObject({ completionCount: 2500, pendingRewardCount: 2400 })
+  })
+
+  it('a failed second page is the query error, not a lower count', async () => {
+    setup().fail = c => c.from === 1000
+    const res = await get()
+    expect(res.data).toBeUndefined()
+    expect(res.error).toMatchObject({ code: 'XX000', message: 'boom gym_event_completions' })
   })
 })

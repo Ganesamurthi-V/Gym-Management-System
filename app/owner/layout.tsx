@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 import AppShell from '@/components/layout/AppShell'
-import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
 import { getAuthUser, getGymCore } from '@/lib/dal'
 import { isRecordingExcludedGym } from '@/lib/analytics-exclusions'
@@ -48,16 +47,13 @@ async function OwnerAnalytics() {
   const { gym } = await getGymCore(user.id)
   const testAccount = gym ? isRecordingExcludedGym(gym.id) : undefined
   return (
-    <>
-      {!testAccount && <ClarityScript app="owner" />}
-      <PostHogProvider
-        app="owner"
-        userId={user.id}
-        gymName={gym?.name}
-        label={gym ? `${gym.name} (Owner)` : undefined}
-        testAccount={testAccount}
-      />
-    </>
+    <PostHogProvider
+      app="owner"
+      userId={user.id}
+      gymName={gym?.name}
+      label={gym ? `${gym.name} (Owner)` : undefined}
+      testAccount={testAccount}
+    />
   )
 }
 

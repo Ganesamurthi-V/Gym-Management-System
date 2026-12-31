@@ -148,7 +148,18 @@ export function withAuth(
 
       alertUserId = user.id
       const rpm = options?.rateLimit ?? ROUTE_LIMITS.DEFAULT
-      const { allowed } = await checkRateLimit(user.id, routeName, rpm)
+      // Both are needed on nearly every call, so they run together. A failed gym lookup is held back until the
+      // limiter has answered, so a limited caller still gets 429.
+      log.start('GET_GYM')
+      const [{ allowed }, gymLookup] = await Promise.all([
+        checkRateLimit(user.id, routeName, rpm),
+        getGymForUser(supabase, user.id)
+          .then(
+            gym => ({ ok: true as const, gym }),
+            (error: unknown) => ({ ok: false as const, error }),
+          )
+          .finally(() => log.end('GET_GYM')),
+      ])
       if (!allowed) {
         log.summary(429)
         return NextResponse.json(
@@ -157,9 +168,8 @@ export function withAuth(
         )
       }
 
-      log.start('GET_GYM')
-      const gym = await getGymForUser(supabase, user.id)
-      log.end('GET_GYM')
+      if (!gymLookup.ok) throw gymLookup.error
+      const { gym } = gymLookup
 
       if (!gym) {
         log.summary(404)

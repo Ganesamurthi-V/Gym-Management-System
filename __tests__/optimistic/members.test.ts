@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { GymFlowAPIError } from '@/lib/api/client'
 import {
-  addRenewal, appendRows, failedIdsFrom, once, patchMembers, plainError, removeMembers, renewMemberRow,
-  type MembersData,
+  addRenewal, failedIdsFrom, once, patchMembers, plainError, removeMembers, renewMemberRow,
+  type MemberListRow, type MembersData,
 } from '@/lib/optimistic/members'
-import type { MemberWithStatus, Membership } from '@/types'
+import type { Membership } from '@/types'
 
-const row = (id: string, name = id): MemberWithStatus => ({
-  id, name, gym_id: 'g', member_number: 1, phone: '9876543210', pending_amount: 0, created_at: '2026-01-01',
+const row = (id: string, name = id): MemberListRow => ({
+  id, name, member_number: 1, phone: '9876543210', pending_amount: 0, created_at: '2026-01-01',
   latest_membership: null, status: 'expired', days_remaining: -999,
 })
 const data = (): MembersData => ({ rows: [row('a'), row('b'), row('c')], total: 500 })
@@ -73,10 +73,6 @@ describe('addRenewal', () => {
 })
 
 describe('helpers', () => {
-  it('appendRows skips rows already held', () => {
-    expect(appendRows([row('a')], [row('a'), row('b')]).map((r) => r.id)).toEqual(['a', 'b'])
-  })
-
   it('failedIdsFrom reads the ids out of a partial failure', () => {
     // The server's ids are UUIDs, so a plain substring match cannot hit by accident.
     const [a, b, c] = ['11111111-aaaa', '22222222-bbbb', '33333333-cccc']

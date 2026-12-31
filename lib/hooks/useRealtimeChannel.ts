@@ -72,7 +72,7 @@ const FRESH_LOAD_WINDOW_MS = 3_000
  * required CSP rules that weakened the overall security posture.
  *
  * This version replaces the socket with interval + visibilitychange polling.
- * On every tick (default 30 s) or when the tab returns to the foreground, we
+ * On every tick (default 30 s) while the tab is visible, or when it returns to the foreground, we
  * call `onResync` — the same callback the old hook fired on subscribe, reconnect,
  * and foreground. Consumers already re-fetch authoritative state there, so
  * behaviour is preserved. The 30 s ceiling is a worst-case latency floor; most
@@ -113,6 +113,9 @@ export function useRealtimeChannel({
     const doResync = () => {
       if (cancelled) return
 
+      // A hidden tab has nobody looking; returning to it fires `visibilitychange`, which resyncs at once.
+      if (document.visibilityState !== 'visible') return
+
       // Stand down while a guided tour is running. For owner pages `onResync` is
       // `router.refresh()`, which re-renders the Server Component subtree and
       // replaces the DOM node Driver.js has spotlighted, detaching the highlight
@@ -140,7 +143,7 @@ export function useRealtimeChannel({
       doResync()
     }
 
-    // Interval replaces the WebSocket nudge for foreground-visible tabs.
+    // Interval replaces the WebSocket nudge.
     const interval = setInterval(doResync, pollIntervalMs)
 
     // Foreground resync — same as before.

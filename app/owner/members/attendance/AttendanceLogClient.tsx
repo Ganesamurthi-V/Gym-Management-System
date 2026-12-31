@@ -9,6 +9,10 @@ import { addDaysIso } from '@/lib/progress/plan'
 import { formatMemberId } from '@/types'
 import { fetchAttendanceLogsAction } from './actions'
 import { toast } from 'react-hot-toast'
+import { clampPage, Pager } from '@/components/ui/Pager'
+import { ATTENDANCE_LOG_MAX } from '@/lib/attendance/log'
+
+const PAGE_SIZE = 100
 
 interface AttendanceLog {
   id: string
@@ -28,6 +32,7 @@ interface AttendanceLog {
 
 interface Props {
   initialLogs: any[]
+  initialCut: boolean
   gymId: string
 }
 
@@ -58,8 +63,10 @@ function formatTimeOnly(dateString: string | null) {
   }
 }
 
-export function AttendanceLogClient({ initialLogs, gymId }: Props) {
+export function AttendanceLogClient({ initialLogs, initialCut, gymId }: Props) {
   const [logs, setLogs] = useState<AttendanceLog[]>(initialLogs)
+  const [cut, setCut] = useState(initialCut)
+  const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -77,6 +84,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
     // Avoid fetching if it's the exact same as initial load
     if (dateRange === '7days') {
       setLogs(initialLogs)
+      setCut(initialCut)
       setLoading(false)
       return
     }
@@ -107,6 +115,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
         if (stale) return
         if (res.success && res.data) {
           setLogs(res.data as any)
+          setCut(Boolean(res.cut))
         } else {
           toast.error(res.error || 'Failed to load logs')
         }
@@ -119,7 +128,9 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
 
     loadFilteredData()
     return () => { stale = true }
-  }, [dateRange, gymId, initialLogs, customStart, customEnd])
+  }, [dateRange, gymId, initialLogs, initialCut, customStart, customEnd])
+
+  useEffect(() => { setPage(1) }, [search, dateRange, customStart, customEnd, timeFilterStart, timeFilterEnd])
 
   const filteredLogs = useMemo(() => {
     return logs.filter(log => {
@@ -155,10 +166,12 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
     })
   }, [logs, search, timeFilterStart, timeFilterEnd])
 
+  const currentPage = clampPage(page, filteredLogs.length, PAGE_SIZE)
+
   // Group logs by date for cleaner UI
   const groupedLogs = useMemo(() => {
     const groups: Record<string, AttendanceLog[]> = {}
-    filteredLogs.forEach(log => {
+    filteredLogs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).forEach(log => {
       if (!groups[log.date]) {
         groups[log.date] = []
       }
@@ -170,7 +183,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
       date,
       logs: groups[date]
     }))
-  }, [filteredLogs])
+  }, [filteredLogs, currentPage])
 
   const exportToExcel = async () => {
     try {
@@ -221,7 +234,7 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
       
-      toast.success('Exported to Excel')
+      toast.success(cut ? `Exported the latest ${ATTENDANCE_LOG_MAX.toLocaleString('en-IN')} visits` : 'Exported to Excel')
     } catch (err) {
       console.error(err)
       toast.error('Failed to export')
@@ -344,6 +357,12 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
 
       </div>
 
+      {cut && !loading && (
+        <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+          Showing the latest {ATTENDANCE_LOG_MAX.toLocaleString('en-IN')} visits. Choose dates to see older ones.
+        </p>
+      )}
+
       {/* Logs Table */}
       <div className="card overflow-hidden">
         <div className="overflow-x-auto min-h-[400px]">
@@ -448,6 +467,8 @@ export function AttendanceLogClient({ initialLogs, gymId }: Props) {
           </table>
         </div>
       </div>
+
+      {!loading && <Pager page={currentPage} pageSize={PAGE_SIZE} total={filteredLogs.length} onPage={setPage} />}
     </div>
   )
 }

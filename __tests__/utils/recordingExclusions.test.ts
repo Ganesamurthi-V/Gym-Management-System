@@ -1,4 +1,4 @@
-/** Which sessions PostHog and Clarity must not record: localhost, staging, and our own test gyms. */
+/** Which sessions PostHog must not record: localhost, staging, and our own test gyms. */
 
 import { afterEach, describe, it, expect, vi } from 'vitest'
 

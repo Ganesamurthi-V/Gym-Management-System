@@ -1,16 +1,21 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Check, AlertTriangle, Search, Loader2, Trash2, Users } from "lucide-react";
-import { format, parseISO } from "date-fns";
-import { monthsForPlan, parseStartDate, resolveImportedMembership } from "@/lib/import/membershipDates";
+import { parseStartDate, type ImportedMembership } from "@/lib/import/membershipDates";
 import { todayIST } from "@/lib/utils";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
 import { findExisting } from "@/lib/import/pipeline";
-import { personKey, repeatedRows } from "@/lib/import/existing";
+import {
+  PREVIEW_PAGE_SIZE, cachedMembership, cachedPersonKey, createDraftWriter, derivePreview, problemPage,
+  repeatSignature, repeatedRowIds, searchRows, tableRows,
+} from "@/lib/import/previewRows";
+import { Pager, clampPage } from "@/components/ui/Pager";
+import PreviewRow from "./PreviewRow";
+import { IMPORT_BATCH_SIZE, ImportStopped, fetchMemberNumbers, forgetSavedRows, importInBatches, keepNumbersFree } from "@/lib/import/batches";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
@@ -38,7 +43,16 @@ export default function ImportEditPage() {
   const [hasReviewState, setHasReviewState] = useState(false);
   const [step, setStep] = useState<Step>("edit");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  // Set only when the list goes up in more than one group.
+  const [progress, setProgress] = useState<{ added: number; total: number } | null>(null);
+  // A long import stops after the group in flight once the owner leaves this page: the rest stay stored.
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => { onPage.current = false; };
+  }, []);
   // Also kept in sessionStorage: the owner is told to check the Members page after a lost
   // answer, and the retry must still carry the same key when they come back.
   const confirmKey: IdempotencySlot = useRef(null);
@@ -96,12 +110,8 @@ export default function ImportEditPage() {
       if (fileNums.length === 0) return;
 
       try {
-        const res = await fetch(
-          `/api/import/next-member-id?${new URLSearchParams({ requested: fileNums.join(',') })}`
-        );
-        if (!res.ok) return;
-        const json = await res.json() as { conflicts?: number[] };
-        setDbNums(new Set(json.conflicts ?? []));
+        const answer = await fetchMemberNumbers(fileNums);
+        if (answer) setDbNums(new Set(answer.conflicts));
       } catch {
         // Best-effort: without this set the UI simply shows no duplicate
         // warnings; the server still re-assigns IDs safely on save.
@@ -113,30 +123,40 @@ export default function ImportEditPage() {
   // People this gym already has. Asked again when a name, phone or ID is edited; if it cannot be
   // asked nothing is marked here, and the server still leaves them out on save.
   const [existing, setExisting] = useState<Set<string>>(new Set());
-  const peopleKey = JSON.stringify(rows.map(r => personKey(r)));
+  const peopleKey = useMemo(() => JSON.stringify(rows.map(cachedPersonKey)), [rows]);
   useEffect(() => {
-    if (rows.length === 0 || step === "done") return;
+    // Not during an import: the list shrinks after each saved group.
+    if (rows.length === 0 || step === "done" || loading) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       findExisting(rows).then(found => { if (!cancelled) setExisting(found); }).catch(() => {});
     }, 400);
     return () => { cancelled = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- peopleKey is the part of rows that matters here
-  }, [peopleKey, step]);
+  }, [peopleKey, step, loading]);
 
-  // Sync rows to sessionStorage on every edit so navigating steps never loses data
+  // Sync rows to sessionStorage after edits so navigating steps never loses data. Delayed while typing,
+  // and written at once when the owner leaves or starts the import.
+  const [draft] = useState(() => createDraftWriter("import_rows", 300));
   useEffect(() => {
-    if (rows.length > 0 && step !== "done") {
-      sessionStorage.setItem("import_rows", JSON.stringify(rows));
-    }
-  }, [rows, step]);
+    if (step === "done") draft.cancel();
+    else if (rows.length > 0) draft.schedule(rows);
+  }, [rows, step, draft]);
+  useEffect(() => {
+    window.addEventListener("pagehide", draft.flush);
+    return () => { window.removeEventListener("pagehide", draft.flush); draft.flush(); };
+  }, [draft]);
 
-  // Sync mirror scrollbar width to table inner width
+  // Sync mirror scrollbar width to table inner width. Observed, so that a new page or search is
+  // followed too, and typing does not force a layout.
   useEffect(() => {
-    if (tableInnerRef.current && mirrorRef.current) {
-      mirrorRef.current.firstElementChild && ((mirrorRef.current.firstElementChild as HTMLElement).style.width = tableInnerRef.current.scrollWidth + 'px');
-    }
-  }, [rows]);
+    const inner = tableInnerRef.current;
+    const bar = mirrorRef.current?.firstElementChild as HTMLElement | null | undefined;
+    if (!inner || !bar) return;
+    const observer = new ResizeObserver(() => { bar.style.width = inner.scrollWidth + 'px'; });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
 
   // Keep mirror and table scroll in sync
   useEffect(() => {
@@ -164,7 +184,7 @@ export default function ImportEditPage() {
 
   function deleteSelected() {
     setRows(prev => {
-      const remaining = prev.filter((_, i) => !selected.has(i));
+      const remaining = prev.filter(r => !selected.has(r._rowId!));
       if (hasIdCol) return remaining; // file had IDs — don't touch them
       const usedNums = new Set(
         remaining.filter(r => !r._id_auto).map(r => parseInt(r.member_number)).filter(Boolean)
@@ -181,27 +201,26 @@ export default function ImportEditPage() {
         r._id_auto ? { ...r, member_number: nextAvail() } : r
       );
     });
-    setOriginalRows(prev => prev.filter((_, i) => !selected.has(i)));
+    setOriginalRows(prev => prev.filter(r => !selected.has(r._rowId!)));
     setSelected(new Set());
   }
 
-  function toggleSelect(idx: number) {
-    setSelected(prev => { const s = new Set(prev); s.has(idx) ? s.delete(idx) : s.add(idx); return s; });
-  }
+  // Stable between renders, so that the memoised rows are left alone.
+  const toggleSelect = useCallback((id: number) => {
+    setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s; });
+  }, []);
 
   function toggleSelectAll() {
-    const visibleIdxs = filtered.map(r => r._idx);
-    const allSelected = visibleIdxs.every(i => selected.has(i));
     setSelected(prev => {
       const s = new Set(prev);
-      allSelected ? visibleIdxs.forEach(i => s.delete(i)) : visibleIdxs.forEach(i => s.add(i));
+      filtered.forEach(r => allSelected ? s.delete(r._rowId!) : s.add(r._rowId!));
       return s;
     });
   }
 
-  function updateRow(idx: number, field: keyof ImportedRow, value: string) {
-    setRows(prev => prev.map((r, i) => {
-      if (i !== idx) return r;
+  const updateRow = useCallback((id: number, field: keyof ImportedRow, value: string) => {
+    setRows(prev => prev.map(r => {
+      if (r._rowId !== id) return r;
       const next: ImportedRow = { ...r, [field]: value, _status: undefined, _error: undefined };
       // A new plan label means its standard length, not the length the sheet stated for the old one.
       if (field === "plan") { next.duration_months = undefined; next.plan_name = undefined; }
@@ -214,149 +233,183 @@ export default function ImportEditPage() {
       }
       return next;
     }));
-  }
+  }, [today]);
 
-  function membershipOf(row: ImportedRow) {
-    const parsed = parseStartDate(row.start_date, today);
-    if (!parsed.ok) return null;
-    return resolveImportedMembership({ startDate: parsed.date, durationMonths: monthsForPlan(row.plan, row.duration_months), today });
-  }
-
-  function validateId(idx: number, value: string) {
+  const validateId = useCallback((id: number, value: string) => {
     const num = parseInt(value);
     if (!value || isNaN(num)) {
-      setRows(prev => prev.map((r, i) => i === idx ? { ...r, _id_conflict: false, _id_missing: true } : r));
+      setRows(prev => prev.map(r => r._rowId === id ? { ...r, _id_conflict: false, _id_missing: true } : r));
       return;
     }
     const inDB = dbNums.has(num);
-    const inFile = rows.some((r, i) => i !== idx && r._status !== "error" && parseInt(r.member_number) === num);
-    setRows(prev => prev.map((r, i) => i === idx ? { ...r, _id_conflict: inDB || inFile, _id_missing: false } : r));
-  }
-
-  function isRowChanged(row: ImportedRow): boolean {
-    const orig = originalRows.find(r => r._rowId === row._rowId);
-    if (!orig) return false;
-    return EDIT_FIELDS.some(f => row[f] !== orig[f]);
-  }
-
-  const isExisting = (r: ImportedRow) => r._status !== "error" && existing.has(personKey(r) ?? "");
-  const repeatedIdx = repeatedRows(rows, r => r._status !== "error");
-  const isLeftOut = (r: ImportedRow, i: number) => (isExisting(r) || repeatedIdx.has(i)) && !r.add_anyway;
-  const leftOutCount = rows.filter(r => isExisting(r) && !r.add_anyway).length;
-  const repeatedCount = rows.filter(isLeftOut).length - leftOutCount;
-
-  const skippedRows = rows.filter(r => r._status === "error");
-  // Valid rows past the plan cap are hidden and never sent, so the preview shows exactly what will
-  // be imported. Derived from row order, so deleting a row pulls the next one back in.
-  const overCapIdx = new Set<number>();
-  if (importCap !== null) {
-    let seen = 0;
-    rows.forEach((r, i) => {
-      if (r._status === "error" || isLeftOut(r, i)) return;
-      if (seen >= importCap) overCapIdx.add(i);
-      seen++;
+    setRows(prev => {
+      const inFile = prev.some(r => r._rowId !== id && r._status !== "error" && parseInt(r.member_number) === num);
+      return prev.map(r => r._rowId === id ? { ...r, _id_conflict: inDB || inFile, _id_missing: false } : r);
     });
-  }
-  const importRows = rows.filter((r, i) => !overCapIdx.has(i) && !isLeftOut(r, i) && r._status !== "error");
-  const noStartCount = importRows.filter(r => r._start_defaulted).length;
-  const expiredCount = importRows.filter(r => membershipOf(r)?.status === "expired").length;
-  const editedCount = rows.reduce((count, row) => count + (isRowChanged(row) ? 1 : 0), 0);
+  }, [dbNums]);
 
-  const anyOriginallySkipped = originalRows.some(o => o._status === "error");
+  const addAnyway = useCallback((id: number, value: boolean) => {
+    setRows(prev => prev.map(r => r._rowId === id ? { ...r, add_anyway: value } : r));
+  }, []);
 
-  const filtered = rows.map((r, i) => ({ ...r, _idx: i })).filter(r => {
-    if (overCapIdx.has(r._idx)) return false;
-    if (anyOriginallySkipped) {
-      const orig = originalRows.find(o => o._rowId === r._rowId);
-      const originallySkipped = orig && orig._status === "error";
-      if (!originallySkipped && !isExisting(r) && !repeatedIdx.has(r._idx)) return false;
-    }
-    
-    return r.name.toLowerCase().includes(search.toLowerCase()) ||
-           r.phone.includes(search) ||
-           r.member_number.includes(search);
-  });
+  const originalById = useMemo(() => new Map(originalRows.map(r => [r._rowId, r])), [originalRows]);
+  const anyOriginallySkipped = useMemo(() => originalRows.some(o => o._status === "error"), [originalRows]);
+  const changedIds = useMemo(() => new Set(rows.filter(row => {
+    const orig = originalById.get(row._rowId);
+    return !!orig && EDIT_FIELDS.some(f => row[f] !== orig[f]);
+  }).map(r => r._rowId)), [rows, originalById]);
+  const editedCount = changedIds.size;
 
-  const conflictCount = rows.filter((r, i) => r._id_conflict && !overCapIdx.has(i) && !isLeftOut(r, i)).length;
-  const missingIdCount = importRows.filter(r => !r.member_number || !parseInt(r.member_number)).length;
+  const repeatKey = useMemo(() => repeatSignature(rows), [rows]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- repeatKey is the part of rows that matters here
+  const repeated = useMemo(() => repeatedRowIds(rows), [repeatKey]);
+  const {
+    inGym, leftOut, overCap, skippedRows, importRows, leftOutCount, repeatedCount, conflictCount, noStartCount, missingIdCount,
+  } = useMemo(() => derivePreview(rows, existing, repeated, importCap), [rows, existing, repeated, importCap]);
+
+  const memberships = useRef(new Map<string, ImportedMembership | null>()).current;
+  const expiredCount = useMemo(
+    () => importRows.filter(r => cachedMembership(memberships, r, today)?.status === "expired").length,
+    [importRows, memberships, today],
+  );
+
+  // `table` and `filtered` cover every page; only `pageRows` is drawn.
+  const table = useMemo(
+    () => tableRows(rows, originalById, anyOriginallySkipped, inGym, repeated, overCap),
+    [rows, originalById, anyOriginallySkipped, inGym, repeated, overCap],
+  );
+  const filtered = useMemo(() => searchRows(table, search), [table, search]);
+  const shownPage = clampPage(page, filtered.length, PREVIEW_PAGE_SIZE);
+  const pageRows = filtered.slice((shownPage - 1) * PREVIEW_PAGE_SIZE, shownPage * PREVIEW_PAGE_SIZE);
+  const allSelected = useMemo(() => filtered.every(r => selected.has(r._rowId!)), [filtered, selected]);
+  const firstProblemPage = useMemo(() => problemPage(table, leftOut, PREVIEW_PAGE_SIZE), [table, leftOut]);
+  const pager = <Pager page={shownPage} pageSize={PREVIEW_PAGE_SIZE} total={filtered.length} onPage={setPage} />;
 
   function goBackToReview() {
     // Persist current edits so they survive the round-trip
+    draft.cancel();
     sessionStorage.setItem("import_rows", JSON.stringify(rows));
     router.push("/owner/import/review");
   }
 
   async function handleSave() {
+    // Saved rows are taken out of the stored list, so it has to be up to date first.
+    draft.flush();
     setLoading(true);
     setError("");
     setPlanLimit(false);
 
+    // What a failure may claim: whether the failed group is known not to be saved, or was saved in part.
+    let refused = false;
+    let halfSaved = false;
+
     try {
-      const toInsert = importRows;
+      let toInsert = importRows;
       const skipped = skippedRows.length;
+      if (toInsert.length > IMPORT_BATCH_SIZE) {
+        setProgress({ added: 0, total: toInsert.length });
+        // Best-effort: without an answer the server still keeps numbers unique.
+        const numbers = await fetchMemberNumbers(toInsert.map(r => parseInt(r.member_number)).filter(Boolean)).catch(() => null);
+        if (numbers) toInsert = keepNumbersFree(toInsert, new Set(numbers.conflicts), numbers.next_id);
+      }
+      let remaining = rows.filter(r => r._status !== "error");
 
       // ── Insert members AND their memberships via the server route ──────────
       // The route resolves the gym from the session, re-assigns member numbers
       // above the current MAX to guarantee no constraint violation, and creates
       // the matching memberships in the same request. The browser previously did
       // the membership insert itself with a client-supplied gym_id.
-      const stored = sessionStorage.getItem("import_confirm_key");
-      if (stored) confirmKey.current = JSON.parse(stored);
-      // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
-      const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error"));
-      sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
-
-      const res = await fetch("/api/import/confirm", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": key },
-        body: JSON.stringify({ rows: toInsert }),
-      });
-      // The key is kept here, so further taps stay refused too.
-      if (await isDuplicateResponse(res)) {
-        throw new Error("An earlier try already reached us, so nothing was added again. Check your Members page. If they are not there, wait 10 minutes and tap Import Now again.");
-      }
-
-      // Not res.json(): a timeout or size limit upstream of our route answers with an
-      // HTML page, and parsing that threw a raw JSON syntax error into the banner.
-      const result = await readImportResponse<{
-        success?: boolean;
-        error?: { code?: string; message?: string };
-        data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number; repeated_in_file?: number };
-      }>(res);
-      if (!res.ok || !result.success) {
-        // We know nothing was saved, so the next try is a new one. Members saved without
-        // memberships are the exception: sending the list again would add them twice. A 401 or 429
-        // is answered before the key is looked at, so it says nothing about the earlier try.
-        if (outcomeKnown(res.status) && res.status !== 401 && res.status !== 429 && result.error?.code !== "MEMBERSHIPS_FAILED") {
+      const sendGroup = async (group: ImportedRow[]) => {
+        const stored = sessionStorage.getItem("import_confirm_key");
+        if (stored) confirmKey.current = JSON.parse(stored);
+        // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
+        const key = idempotencyKeyFor(confirmKey, remaining);
+        try {
+          sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
+        } catch {
+          // A very long list can fill the storage. Keep the key in memory and drop the older stored one.
           removeImportKeys("import_confirm_key");
-          confirmKey.current = null;
         }
-        if (result.error?.code === "PLAN_MEMBER_LIMIT") setPlanLimit(true);
-        throw new Error(messageForApiError(result.error));
-      }
 
-      // The server returns the inserted member IDs in the same order as the rows
-      // we sent, so downstream steps can zip them back together. This is robust
-      // against normalized (E.164 / INVALID_NUMBER) and duplicate phone numbers,
-      // which the old "re-query members by phone" approach could not distinguish.
-      const memberIds: string[] = result.data?.member_ids ?? [];
-      // On a plan cap the server keeps only the first `imported` rows, so ids align with
-      // toInsert.slice(0, imported). Comparing to toInsert.length showed a false error.
-      const imported = typeof result.data?.imported === "number" ? result.data.imported : toInsert.length;
-      const planSkipped = (result.data?.skipped ?? 0) + overCapIdx.size;
-      if (memberIds.length !== imported) {
-        throw new Error("The import finished, but we could not confirm every member was added. Please check the Members page before trying again.");
-      }
+        const res = await fetch("/api/import/confirm", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": key },
+          body: JSON.stringify({ rows: group }),
+        });
+        // The key is kept here, so further taps stay refused too.
+        if (await isDuplicateResponse(res)) {
+          throw new Error("An earlier try already reached us, so nothing was added again. Check your Members page. If they are not there, wait 10 minutes and tap Import Now again.");
+        }
 
-      // ── Immediately fire expiry/expired reminders for the imported batch ───
-      // Fire-and-forget: the "Import Complete" screen must not wait on sends.
-      // The daily cron is the backstop. Welcome messages are never sent here.
-      if (memberIds.length > 0) void fetch("/api/whatsapp/automation/import-batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberIds }),
-      }).catch(() => {});
+        // Not res.json(): a timeout or size limit upstream of our route answers with an
+        // HTML page, and parsing that threw a raw JSON syntax error into the banner.
+        const result = await readImportResponse<{
+          success?: boolean;
+          error?: { code?: string; message?: string };
+          data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number; repeated_in_file?: number };
+        }>(res);
+        if (!res.ok || !result.success) {
+          halfSaved = result.error?.code === "MEMBERSHIPS_FAILED";
+          refused = outcomeKnown(res.status) && !halfSaved;
+          // We know nothing was saved, so the next try is a new one. Members saved without
+          // memberships are the exception: sending the list again would add them twice. A 401 or 429
+          // is answered before the key is looked at, so it says nothing about the earlier try.
+          if (refused && res.status !== 401 && res.status !== 429) {
+            removeImportKeys("import_confirm_key");
+            confirmKey.current = null;
+          }
+          if (result.error?.code === "PLAN_MEMBER_LIMIT") setPlanLimit(true);
+          throw new Error(messageForApiError(result.error));
+        }
+
+        // The server returns the inserted member IDs in the same order as the rows
+        // we sent, so downstream steps can zip them back together. This is robust
+        // against normalized (E.164 / INVALID_NUMBER) and duplicate phone numbers,
+        // which the old "re-query members by phone" approach could not distinguish.
+        const memberIds: string[] = result.data?.member_ids ?? [];
+        // On a plan cap the server keeps only the first `imported` rows, so ids align with
+        // group.slice(0, imported). Comparing to group.length showed a false error.
+        const imported = typeof result.data?.imported === "number" ? result.data.imported : group.length;
+        if (memberIds.length !== imported) {
+          throw new Error("The import finished, but we could not confirm every member was added. Please check the Members page before trying again.");
+        }
+
+        // ── Immediately fire expiry/expired reminders for the imported batch ───
+        // Fire-and-forget: the "Import Complete" screen must not wait on sends.
+        // The daily cron is the backstop. Welcome messages are never sent here.
+        if (memberIds.length > 0) void fetch("/api/whatsapp/automation/import-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberIds }),
+        }).catch(() => {});
+
+        return {
+          imported,
+          planSkipped: result.data?.skipped ?? 0,
+          alreadyIn: result.data?.already_in_gym ?? 0,
+          repeated: result.data?.repeated_in_file ?? 0,
+        };
+      };
+
+      const totals = await importInBatches(toInsert, sendGroup, (group, answer, added) => {
+        // Gone from the screen and from storage before the next send, so a saved member is never sent twice.
+        const ids = new Set(group.map(r => r._rowId));
+        const keep = (r: ImportedRow) => !ids.has(r._rowId);
+        remaining = remaining.filter(keep);
+        forgetSavedRows(group);
+        setRows(prev => prev.filter(keep));
+        setOriginalRows(prev => prev.filter(keep));
+        setSelected(new Set());
+        setDbNums(prev => new Set([...Array.from(prev), ...group.map(r => parseInt(r.member_number))]));
+        setImportCap(cap => cap === null ? null : Math.max(0, cap - answer.imported));
+        setProgress({ added, total: toInsert.length });
+        return onPage.current;
+      });
+      if (!totals.finished) {
+        router.refresh();
+        return;
+      }
 
       // Clear EVERY wizard key, not just the two row copies. The previous code
       // left `import_review_state` behind — a full third copy of every imported
@@ -370,15 +423,23 @@ export default function ImportEditPage() {
       // router.refresh() discards the whole client cache, not just this route.
       router.refresh();
 
-      setDoneResult({ success: imported, skipped, planSkipped, alreadyIn: leftOutCount + (result.data?.already_in_gym ?? 0), repeated: repeatedCount + (result.data?.repeated_in_file ?? 0) });
+      setDoneResult({ success: totals.imported, skipped, planSkipped: totals.planSkipped + overCap.size, alreadyIn: leftOutCount + totals.alreadyIn, repeated: repeatedCount + totals.repeated });
       setStep("done");
-    } catch (err: any) {
+    } catch (caught: any) {
+      const saved = caught instanceof ImportStopped ? caught.saved : 0;
+      const err: any = caught instanceof ImportStopped ? caught.reason : caught;
+      if (saved > 0 || halfSaved) router.refresh();
       // No answer at all: the server may still have imported, so a blind retry could double up.
-      setError(err instanceof TypeError
-        ? "Could not reach the server, so we do not know if the import went through. Check the Members page before trying again. Your file is still here."
-        : err instanceof Error ? err.message : importErrorMessage(err));
+      const reason: string = err instanceof TypeError
+        ? "Could not reach the server, so we do not know if the import went through. Check the Members page before trying again."
+        : err instanceof Error ? err.message : importErrorMessage(err);
+      const added = `${saved.toLocaleString("en-IN")} members were added.`;
+      if (saved === 0) setError(err instanceof TypeError ? `${reason} Your file is still here.` : reason);
+      else if (refused) setError(`${added} The rest were not: ${reason.replace(/\.$/, "")}. They are still on this page.`);
+      else setError(`${added} ${reason} The rest are still on this page.`);
     } finally {
       setLoading(false);
+      setProgress(null);
     }
   }
 
@@ -425,15 +486,13 @@ export default function ImportEditPage() {
   }
 
   // ── Edit ──────────────────────────────────────────────────────────────────
-  const cls = "px-2 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-400 bg-surface disabled:bg-slate-50 disabled:text-slate-400";
-
   return (
     <div className="space-y-4 pb-6 max-w-[1600px] mx-auto">
       <WizardHeader currentStep={5} />
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           {hasReviewState ? (
-            <button onClick={goBackToReview} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors">
+            <button onClick={goBackToReview} disabled={loading} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors disabled:opacity-40">
               <ArrowLeft className="w-4 h-4" />Review Areas
             </button>
           ) : (
@@ -446,8 +505,8 @@ export default function ImportEditPage() {
         </div>
         <div className="flex items-center gap-2">
           {selected.size > 0 && (
-            <button onClick={deleteSelected}
-              className="flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-600 text-sm font-semibold rounded-lg border border-red-200 hover:bg-red-100 transition-all"
+            <button onClick={deleteSelected} disabled={loading}
+              className="flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-600 text-sm font-semibold rounded-lg border border-red-200 hover:bg-red-100 transition-all disabled:opacity-40"
             >
               <Trash2 className="w-4 h-4" />
               Delete {selected.size}
@@ -462,7 +521,7 @@ export default function ImportEditPage() {
             className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-brand-500 to-brand-600 text-white text-sm font-semibold rounded-lg shadow-sm hover:from-brand-600 hover:to-brand-700 transition-all disabled:opacity-40"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            {loading ? 'Importing...' : 'Import Now'}
+            {progress ? `Added ${progress.added.toLocaleString("en-IN")} of ${progress.total.toLocaleString("en-IN")}...` : loading ? 'Importing...' : 'Import Now'}
           </button>
         </div>
       </div>
@@ -507,10 +566,10 @@ export default function ImportEditPage() {
         </div>
       )}
 
-      {overCapIdx.size > 0 && (
+      {overCap.size > 0 && (
         <PlanNotice
           tone="warning"
-          message={`Your plan allows 50 members in total, so only the first ${importRows.length} rows are shown and will be imported. ${overCapIdx.size} more rows are left out.`}
+          message={`Your plan allows 50 members in total, so only the first ${importRows.length} rows are shown and will be imported. ${overCap.size} more rows are left out.`}
           action={{ href: "/owner/subscription", label: "Upgrade to a paid plan" }}
         />
       )}
@@ -528,6 +587,12 @@ export default function ImportEditPage() {
             {conflictCount > 0 && `${conflictCount} Member ID${conflictCount !== 1 ? 's are' : ' is'} already taken`}
             {(missingIdCount > 0 || conflictCount > 0) ? " — fix before importing" : error}
           </p>
+          {(missingIdCount > 0 || conflictCount > 0) && firstProblemPage !== null && (
+            <button type="button" onClick={() => { setSearch(""); setPage(firstProblemPage); }}
+              className="flex-shrink-0 min-h-[44px] md:min-h-0 px-2 text-sm font-semibold text-red-700 underline">
+              Show
+            </button>
+          )}
         </div>
       )}
 
@@ -535,9 +600,11 @@ export default function ImportEditPage() {
         <div className="relative flex-1 min-w-[200px] sm:max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input type="search" placeholder={anyOriginallySkipped ? "Search skipped members..." : "Search members..."} value={search}
-            onChange={e => setSearch(e.target.value)} className="input-field pl-9" />
+            onChange={e => { setSearch(e.target.value); setPage(1); }} className="input-field pl-9" />
         </div>
       </div>
+
+      {pager}
 
       <div
         ref={mirrorRef}
@@ -546,7 +613,8 @@ export default function ImportEditPage() {
         <div style={{ height: 1 }} />
       </div>
 
-      <div className="card overflow-hidden w-full max-w-full">
+      {/* Locked while saving: a row edited now would be sent half-changed or lost. */}
+      <fieldset disabled={loading} className="card overflow-hidden w-full max-w-full min-w-0">
         <div ref={scrollRef} className="overflow-x-auto pb-48">
           <div ref={tableInnerRef} className="min-w-full w-max">
           <table className="w-full text-sm">
@@ -554,7 +622,7 @@ export default function ImportEditPage() {
               <tr className="border-b border-slate-100 bg-slate-50">
                 <th className="px-3 py-3 w-8">
                   <input type="checkbox"
-                    checked={filtered.length > 0 && filtered.every(r => selected.has(r._idx))}
+                    checked={filtered.length > 0 && allSelected}
                     onChange={toggleSelectAll}
                     className="w-3.5 h-3.5 rounded accent-red-500 cursor-pointer"
                   />
@@ -575,166 +643,14 @@ export default function ImportEditPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filtered.map(row => {
-                const idx = row._idx;
-                const isSkipped = row._status === "error";
-                const inGym = isExisting(row);
-                const known = inGym || repeatedIdx.has(idx);
-                const leftOut = isLeftOut(row, idx);
-                const changed = isRowChanged(row);
+              {pageRows.map(row => {
+                const id = row._rowId!;
+                const known = inGym.has(id) || repeated.has(id);
 
                 return (
-                  <tr key={idx} className={isSkipped ? "bg-red-50 opacity-60" : leftOut ? "bg-slate-50" : selected.has(idx) ? "bg-red-50/60" : changed ? "bg-brand-50/20" : "hover:bg-slate-50"}>
-                    <td className="px-3 py-2">
-                      <input type="checkbox"
-                        checked={selected.has(idx)}
-                        onChange={() => toggleSelect(idx)}
-                        className="w-3.5 h-3.5 rounded accent-red-500 cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-3 py-2">
-                      {isSkipped ? <AlertTriangle className="w-4 h-4 text-red-400" />
-                        : leftOut ? <Users className="w-4 h-4 text-slate-400" />
-                        : (row._id_conflict || row._id_missing) ? <AlertTriangle className="w-4 h-4 text-amber-400" />
-                        : <Check className="w-4 h-4 text-emerald-500" />}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-col gap-0.5">
-                        <input
-                          type="text"
-                          value={row.member_number ? `GF${row.member_number.padStart(4, '0')}` : ''}
-                          onChange={e => {
-                            // Accept "GF0001" or plain "1" — strip prefix and store integer string
-                            const raw = e.target.value.trim().toUpperCase();
-                            const digits = raw.startsWith('GF') ? raw.slice(2) : raw;
-                            const num = parseInt(digits, 10);
-                            updateRow(idx, "member_number", isNaN(num) ? '' : String(num));
-                          }}
-                          onBlur={e => {
-                            const raw = e.target.value.trim().toUpperCase();
-                            const digits = raw.startsWith('GF') ? raw.slice(2) : raw;
-                            validateId(idx, digits);
-                          }}
-                          placeholder="GF0001"
-                          className={`w-20 ${cls} ${
-                            (row._id_conflict || row._id_missing) ? 'border-red-400 bg-red-50 text-red-700' : ''
-                          }`}
-                        />
-                        {row._id_auto && !row._id_conflict && (
-                          <span className="text-[9px] text-amber-500 font-semibold leading-none" title="No ID in file — auto-assigned. You can change it.">auto</span>
-                        )}
-                        {row._id_conflict && (
-                          <span className="text-[9px] text-red-500 font-semibold leading-none">taken!</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="text" value={row.name}
-                        onChange={e => updateRow(idx, "name", e.target.value)}
-                        className={`w-36 ${cls}`} />
-                      {known && (
-                        <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold">
-                          <span className="text-slate-600">{!leftOut ? "Will be added again" : inGym ? "Already in your gym" : "Repeated in this file"}</span>
-                          <button type="button" className="py-1 text-brand-600 underline"
-                            onClick={() => setRows(prev => prev.map((r, i) => i === idx ? { ...r, add_anyway: leftOut } : r))}>
-                            {leftOut ? "Add anyway" : "Leave out"}
-                          </button>
-                        </div>
-                      )}
-                      {row._error && !leftOut && <p className="text-[10px] text-amber-600 mt-0.5">{row._error}</p>}
-                      {!isSkipped && row.phone && row.phone.length !== 10 && (
-                        <p className="text-[9px] text-amber-600 font-semibold mt-0.5 leading-tight">⚠ WhatsApp won't work</p>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="tel" value={row.phone} maxLength={10}
-                        onChange={e => updateRow(idx, "phone", e.target.value)}
-                        className={`w-28 ${cls}`} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.plan}
-                        onChange={e => updateRow(idx, "plan", e.target.value)}
-                        className={cls}>
-                        <option value="monthly">Monthly</option>
-                        <option value="quarterly">Quarterly</option>
-                        <option value="annual">Annual</option>
-                      </select>
-                      {row.plan_name && (
-                        <p className="text-[10px] font-bold text-brand-600 mt-0.5 truncate max-w-[9rem]" title={row.plan_name}>{row.plan_name}</p>
-                      )}
-                      {row.duration_months !== undefined && (
-                        <p className="text-[10px] text-slate-500 mt-0.5">{Number.isInteger(row.duration_months) ? `${row.duration_months} months` : `${Math.round(row.duration_months * 30)} days`}</p>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.category || 'both'} disabled={!!row.plan_name}
-                        onChange={e => updateRow(idx, "category", e.target.value)}
-                        className={cls}>
-                        <option value="both">Strength + Cardio</option>
-                        <option value="strength">Strength</option>
-                        <option value="cardio">Cardio</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="date" value={row.start_date}
-                        onChange={e => updateRow(idx, "start_date", e.target.value)}
-                        className={`w-36 ${cls} ${row._start_invalid ? 'border-red-400 bg-red-50' : ''}`} />
-                    </td>
-                    <td className="px-3 py-2 whitespace-nowrap">
-                      {(() => {
-                        const m = membershipOf(row);
-                        if (!m) return <span className="text-xs font-semibold text-red-500">Fix start date</span>;
-                        return (
-                          <div className="text-xs leading-tight">
-                            <p className="text-slate-700 font-semibold">{format(parseISO(m.endDate), "dd MMM yyyy")}</p>
-                            <p className={m.status === "expired" ? "text-red-500 font-semibold" : m.status === "expiring" ? "text-amber-600 font-semibold" : "text-emerald-600 font-semibold"}>
-                              {m.status === "expired" ? "Expired" : m.daysLeft === 0 ? "Ends today" : `${m.daysLeft} days left`}
-                              {m.startsInFuture ? " (starts later)" : ""}
-                            </p>
-                          </div>
-                        );
-                      })()}
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="number" value={row.amount}
-                        onChange={e => updateRow(idx, "amount", e.target.value)}
-                        className={`w-20 ${cls}`} />
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.payment_mode}
-                        onChange={e => updateRow(idx, "payment_mode", e.target.value)}
-                        className={cls}>
-                        <option value="cash">Cash</option>
-                        <option value="upi">UPI</option>
-                        <option value="card">Card</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <select value={row.gender}
-                        onChange={e => updateRow(idx, "gender", e.target.value)}
-                        className={cls}>
-                        <option value="">—</option>
-                        <option value="male">Male</option>
-                        <option value="female">Female</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </td>
-                    <td className="px-3 py-2">
-                      <input type="number" value={row.age} min="1" max="120"
-                        onChange={e => updateRow(idx, "age", e.target.value)}
-                        className={`w-14 ${cls}`} placeholder="—" />
-                    </td>
-                    <td className="px-3 py-2 relative" style={{ minWidth: '180px', maxWidth: '220px', width: '200px' }}>
-                      <div className="flex items-center gap-1.5 w-full overflow-hidden">
-                        {row.area && !isSkipped && (
-                          <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${((row._area_confidence ?? 1) * 100).toFixed(0)}% confidence (${row._area_matched_by ?? 'unknown'})`} />
-                        )}
-                        <input type="text" value={row.area}
-                          onChange={e => updateRow(idx, "area", e.target.value)}
-                          className={`flex-1 min-w-0 ${cls}`} placeholder="Area" autoComplete="off" />
-                      </div>
-                    </td>
-                  </tr>
+                  <PreviewRow key={id} row={row} m={cachedMembership(memberships, row, today)}
+                    inGym={inGym.has(id)} known={known} leftOut={leftOut.has(id)} changed={changedIds.has(id)} selected={selected.has(id)}
+                    onToggle={toggleSelect} onUpdate={updateRow} onValidate={validateId} onAddAnyway={addAnyway} />
                 );
               })}
               {filtered.length === 0 && (
@@ -770,7 +686,9 @@ export default function ImportEditPage() {
           </table>
           </div>
         </div>
-      </div>
+      </fieldset>
+
+      {pager}
     </div>
   );
 }

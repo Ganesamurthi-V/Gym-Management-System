@@ -4,6 +4,8 @@ import { toggleAttendance } from '@/lib/attendance/toggle'
 import { DEFAULT_DEVICE_TZ, DUPLICATE_WINDOW_MS, deviceLocalToInstant, isStale, isValidTimeZone, istDateOf, sessionOf } from '@/lib/devices/time'
 import { apiLogger } from '@/lib/logger'
 import { scheduleLeaderboardPush } from '@/lib/push/leaderboardEvents'
+import { settleInGroups } from '@/lib/settle-in-groups'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export type PunchInput = { pin: string; time: string; status?: number | null; verify?: number | null }
 export type DeviceRow = { id: string; gym_id: string; timezone: string }
@@ -166,23 +168,39 @@ async function release(db: SupabaseClient, rows: PunchRow[]): Promise<{ accepted
 export async function replayUnmappedPunches(
   db: SupabaseClient, args: { gymId: string; deviceId: string; pin: string; memberId: string },
 ): Promise<{ applied: number }> {
+  const { gymId, deviceId, pin, memberId } = args
+  return replayUnmappedPins(db, { gymId, deviceId, links: [{ pin, memberId }] })
+}
+
+/**
+ * The same for many pins at once. Each pin must belong to a different member: members are applied in
+ * parallel. One member's failure does not stop the others; the first error is thrown at the end.
+ */
+export async function replayUnmappedPins(
+  db: SupabaseClient, args: { gymId: string; deviceId: string; links: { pin: string; memberId: string }[] },
+): Promise<{ applied: number }> {
   const { data: device, error: deviceError } = await db
     .from('attendance_devices').select('id, gym_id, timezone').eq('id', args.deviceId).eq('gym_id', args.gymId).maybeSingle()
   if (deviceError) throw new Error(`replay device lookup failed: ${deviceError.message}`)
   if (!device) return { applied: 0 }
 
-  const { data: rows, error } = await db
+  const rows = await fetchAllRows<PunchRow>((from, to) => db
     .from('device_punches').select('id, pin, punched_at')
-    .eq('device_id', args.deviceId).eq('gym_id', args.gymId).eq('pin', args.pin).eq('state', 'unmapped')
-    .order('punched_at', { ascending: true })
-  if (error) throw new Error(`replay punch lookup failed: ${error.message}`)
+    .eq('device_id', args.deviceId).eq('gym_id', args.gymId).in('pin', args.links.map(l => l.pin)).eq('state', 'unmapped')
+    .order('punched_at', { ascending: true }).order('id').range(from, to),
+  ).catch((e: Error) => { throw new Error(`replay punch lookup failed: ${e.message}`) })
 
   let applied = 0
   const now = new Date()
-  for (const row of (rows ?? []) as PunchRow[]) {
-    const state = await processRow(db, device as DeviceRow, row, now, args.memberId)
-    if (state === 'error') throw new Error('replay stopped: a punch could not be applied')
-    if (state === 'applied') applied++
-  }
+  const results = await settleInGroups(args.links, 5, async ({ pin, memberId }) => {
+    // Sequential, in time order: each punch depends on the attendance row the previous one wrote.
+    for (const row of rows.filter(r => r.pin === pin)) {
+      const state = await processRow(db, device as DeviceRow, row, now, memberId)
+      if (state === 'error') throw new Error('replay stopped: a punch could not be applied')
+      if (state === 'applied') applied++
+    }
+  })
+  const failure = results.find(r => r.status === 'rejected')
+  if (failure) throw failure.reason
   return { applied }
 }

@@ -3,7 +3,6 @@
 import { useState, useCallback, useRef } from 'react'
 import { Bell, Info, AlertTriangle, ShieldCheck, Bug, Ticket as TicketIcon, X, Trash2, Wifi, WifiOff } from 'lucide-react'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
-import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { GymFlowAPIError } from '@/lib/api/client'
 import { isTempId } from '@/lib/optimistic/core'
@@ -53,18 +52,11 @@ export default function SupportTabsClient({
     }
   }, [])
 
-  const { isConnected: rowChangesConnected } = useRealtimeChannel({
+  const { isConnected } = useRealtimeChannel({
     channelName: `owner_support_${gymId}`,
     subscriptions: [],
     onResync: syncSupport,
   })
-
-  const { isConnected: deleteInvalidationConnected } = useRealtimeInvalidation({
-    channelName: `gym:${gymId}:support`,
-    privateChannel: true,
-    onInvalidate: syncSupport,
-  })
-  const isConnected = rowChangesConnected && deleteInvalidationConnected
 
   // ── Clear helpers ─────────────────────────────────────────────────────────
   const handleClear = (type: SupportTable, id?: string) => {

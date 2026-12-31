@@ -18,6 +18,7 @@ Files in this folder:
 | `set-secrets.sh` | Copies main-app secrets from `../.env.local` into SST |
 | `set-admin-secrets.sh` | Copies admin secrets from `../gymflow-admin/.env.local` into SST |
 | `set-qstash-schedules.sh` | Creates the daily cron schedules in QStash |
+| `wait-for-check.mjs` | Holds a CI deploy after the build until the `check` job passes |
 | `../.github/workflows/aws-deploy.yml` | GitHub Actions deploy workflow |
 
 ## What you need
@@ -80,7 +81,9 @@ Read from the shell at deploy time. A variable you do not export is simply not p
 `.github/workflows/aws-deploy.yml` (name `aws-deploy`):
 
 - Pull requests run the checks only (`npx tsc --noEmit` and `npm test`).
-- A push to `main` runs the checks, then deploys. A small `changes` job decides what to deploy. Docs, markdown,
+- A push to `main` runs the checks and the build side by side. The upload to AWS starts only when the checks pass
+  (`wait-for-check.mjs`); if they fail, the deploy fails and no new code goes live. A small `changes` job decides
+  what to deploy. Docs, markdown,
   `gymflow-mobile/` and `landing-page/` changes deploy nothing. `gymflow-admin/` changes deploy the admin app.
   Anything else deploys the main app. Changes to `infra/` or the workflow deploy both.
 - You can also run it by hand (Actions, aws-deploy, Run workflow, on `main`) and pick the target, `app` or `admin`.

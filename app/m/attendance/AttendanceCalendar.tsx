@@ -1,16 +1,19 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, CalendarCheck, CalendarDays, Clock } from 'lucide-react'
-import { HeroTitle, MemberBody, MemberHero } from '@/components/member/MemberHero'
-import { cn } from '@/lib/utils'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { MemberBody, MemberHero } from '@/components/member/MemberHero'
+import { CountUp } from '@/components/ui/motion'
+import { cn, todayIST } from '@/lib/utils'
 
-const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** The loaded data goes back six months; this month and the five before it are complete. */
+const MONTHS_BACK = 5
+const PAGE_SIZE = 5
 
 interface AttendanceRecord {
   id: string
   date: string
-  session?: string | null
   check_out_time?: string | null
   created_at?: string | null
 }
@@ -18,245 +21,196 @@ interface AttendanceRecord {
 interface Props {
   checkedInDates: string[]
   records: AttendanceRecord[]
-  /** Server-rendered card shown between the calendar and the day detail (the totals). */
-  statsSlot?: React.ReactNode
+  thisWeekCount: number
+  /** The card for the challenge the member is working on, if there is one. */
+  challenge: React.ReactNode
 }
 
-/**
- * Build weeks (Mon-Sun) for the given month.
- * Each week is an array of 7 cells.
- */
-function buildWeeks(year: number, month: number, checkedInSet: Set<string>, todayStr: string) {
-  const daysInMonth = new Date(year, month + 1, 0).getDate()
-  // Day of week for the 1st: 0=Sun, we want Mon=0
-  const firstDow = (new Date(year, month, 1).getDay() + 6) % 7
+// Calendar days are plain 'YYYY-MM-DD' text, so all the date maths runs in UTC to keep the phone's zone out of it.
+const utc = (dateStr: string) => new Date(`${dateStr}T00:00:00Z`)
+const monthName = (dateStr: string, withYear = false) =>
+  utc(dateStr).toLocaleDateString('en-IN', { month: 'long', year: withYear ? 'numeric' : undefined, timeZone: 'UTC' })
 
-  type Cell = { day: number | null; dateStr: string | null; checked: boolean; isToday: boolean; isPast: boolean }
-  const weeks: Cell[][] = []
-  let currentWeek: Cell[] = []
-
-  // Pad the first week
-  for (let i = 0; i < firstDow; i++) {
-    currentWeek.push({ day: null, dateStr: null, checked: false, isToday: false, isPast: false })
-  }
-
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
-    const isPast = dateStr < todayStr
-    currentWeek.push({ day: d, dateStr, checked: checkedInSet.has(dateStr), isToday: dateStr === todayStr, isPast })
-
-    if (currentWeek.length === 7) {
-      weeks.push(currentWeek)
-      currentWeek = []
-    }
-  }
-
-  // Pad the last week
-  if (currentWeek.length > 0) {
-    while (currentWeek.length < 7) {
-      currentWeek.push({ day: null, dateStr: null, checked: false, isToday: false, isPast: false })
-    }
-    weeks.push(currentWeek)
-  }
-
-  return weeks
-}
-
-function formatDateFull(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00')
-  return d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+function dayName(dateStr: string): string {
+  const d = utc(dateStr)
+  return `${d.toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'UTC' })}, ${d.getUTCDate()} ${monthName(dateStr)}`
 }
 
 function formatTime(isoStr: string): string {
-  return new Date(isoStr).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+  return new Date(isoStr).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+}
+
+function visitTimes(sessions: AttendanceRecord[]): string {
+  return [...sessions]
+    .sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+    .map((r) => {
+      const inAt = r.created_at ? formatTime(r.created_at) : null
+      const outAt = r.check_out_time ? formatTime(r.check_out_time) : null
+      if (inAt && outAt) return `${inAt} to ${outAt}`
+      return inAt ?? (outAt ? `Out at ${outAt}` : 'Checked in')
+    })
+    .join(' and ')
 }
 
 const monthButton =
-  'flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-40'
+  'flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white disabled:cursor-not-allowed disabled:opacity-35'
 
-const cardTitle = 'pt-3.5 text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900'
+const pageButton =
+  'min-h-[44px] px-2.5 font-semibold text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emphasis disabled:cursor-default disabled:text-slate-500 disabled:opacity-50'
 
-export default function AttendanceCalendar({ checkedInDates, records, statsSlot }: Props) {
-  const now = new Date()
-  const todayStr = now.toISOString().slice(0, 10)
-  const [year, setYear] = useState(now.getFullYear())
-  const [month, setMonth] = useState(now.getMonth())
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+export default function AttendanceCalendar({ checkedInDates, records, thisWeekCount, challenge }: Readonly<Props>) {
+  const today = todayIST()
+  const [monthsAgo, setMonthsAgo] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [page, setPage] = useState(0)
 
-  const checkedInSet = new Set(checkedInDates)
-  const weeks = buildWeeks(year, month, checkedInSet, todayStr)
+  const first = utc(`${today.slice(0, 7)}-01`)
+  first.setUTCMonth(first.getUTCMonth() - monthsAgo)
+  const firstStr = first.toISOString().slice(0, 10)
+  const month = firstStr.slice(0, 7)
+  const length = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+  const days = Array.from({ length }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)
+  const came = new Set(checkedInDates)
 
-  const monthName = new Date(year, month).toLocaleString('en-IN', { month: 'long', year: 'numeric' })
-  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth()
+  const visitDates = days.filter((d) => came.has(d)).reverse()
+  const pages = Math.max(1, Math.ceil(visitDates.length / PAGE_SIZE))
+  const current = Math.min(page, pages - 1)
+  const listed = selected ? [selected] : visitDates.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)
 
-  const selectedRecords = selectedDate ? records.filter(r => r.date === selectedDate) : []
+  const stats = [
+    { label: monthsAgo === 0 ? 'This month' : `In ${monthName(firstStr)}`, value: visitDates.length },
+    ...(monthsAgo === 0 ? [{ label: 'This week', value: thisWeekCount }] : []),
+    // Days, not all time: only six months are loaded.
+    { label: 'Last 6 months', value: came.size },
+  ]
 
-  function goBack() {
-    if (month === 0) { setMonth(11); setYear(year - 1) }
-    else setMonth(month - 1)
-    setSelectedDate(null)
-  }
-
-  function goForward() {
-    if (month === 11) { setMonth(0); setYear(year + 1) }
-    else setMonth(month + 1)
-    setSelectedDate(null)
-  }
-
-  function goToToday() {
-    setYear(now.getFullYear())
-    setMonth(now.getMonth())
-    setSelectedDate(null)
-  }
-
-  function handleDateTap(dateStr: string | null) {
-    if (!dateStr) return
-    setSelectedDate(selectedDate === dateStr ? null : dateStr)
+  function show(next: number) {
+    setMonthsAgo(next)
+    setSelected(null)
+    setPage(0)
   }
 
   return (
-    // From md the panel becomes a card beside the totals, so a wide or sideways screen shows both.
-    <div className="md:mx-auto md:grid md:max-w-[64rem] md:grid-cols-2 md:items-start md:gap-5 md:px-6">
-      {/* The calendar is the header panel of this screen. */}
-      <MemberHero overlap className="md:mt-4 md:rounded-[36px] md:pb-5 md:[&>.page-container]:px-4 [@media(max-height:500px)]:md:mt-2 [@media(max-height:500px)]:md:pb-3">
-        <HeroTitle className="sr-only">Attendance</HeroTitle>
-
+    <>
+      <MemberHero>
         {/* Month navigation */}
-        <div className="-mx-2.5 flex items-center justify-between">
-          <button type="button" onClick={goBack} className={monthButton} aria-label="Previous month">
-            <ChevronLeft aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
+        <div className="-mx-2 flex items-center justify-between">
+          <button type="button" onClick={() => show(monthsAgo + 1)} disabled={monthsAgo >= MONTHS_BACK} className={monthButton} aria-label="Previous month">
+            <ChevronLeft aria-hidden="true" className="h-[22px] w-[22px]" />
           </button>
-          <h2>
+          <h1>
             <button
               type="button"
-              onClick={goToToday}
-              className="min-h-[44px] rounded-full px-3 text-[22px] font-semibold leading-7 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+              onClick={() => show(0)}
+              className="min-h-[44px] rounded-xl px-3 text-[22px] font-bold leading-7 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
             >
-              {monthName}
+              {monthName(firstStr, true)}
             </button>
-          </h2>
-          <button type="button" onClick={goForward} disabled={isCurrentMonth} className={monthButton} aria-label="Next month">
-            <ChevronRight aria-hidden="true" className="h-6 w-6" strokeWidth={1.75} />
+          </h1>
+          <button type="button" onClick={() => show(monthsAgo - 1)} disabled={monthsAgo === 0} className={monthButton} aria-label="Next month">
+            <ChevronRight aria-hidden="true" className="h-[22px] w-[22px]" />
           </button>
         </div>
 
-        {/* Day headers */}
-        <div aria-hidden="true" className="mt-2.5 grid grid-cols-7 text-center text-sm font-semibold text-hero-muted">
+        <div aria-hidden="true" className="-mx-2 mt-1 grid grid-cols-7 text-center text-sm font-semibold text-hero-muted">
           {DOW.map((d) => (
             <span key={d}>{d}</span>
           ))}
         </div>
 
-        {/* Weeks grid: a silver circle is a day attended, a white ring is today. */}
-        <div key={`${year}-${month}`} className="mt-2.5 animate-rise-in space-y-2 [@media(max-height:500px)]:mt-1 [@media(max-height:500px)]:space-y-0">
-          {weeks.map((week, wi) => (
-            <div key={wi} className="grid grid-cols-7">
-              {week.map((cell, ci) => {
-                if (!cell.day) return <div key={ci} />
-                const isSelected = cell.dateStr === selectedDate
-
-                return (
-                  <button
-                    key={ci}
-                    type="button"
-                    onClick={() => handleDateTap(cell.dateStr)}
-                    className="group flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center px-px focus-visible:outline-none"
-                    aria-label={`${cell.dateStr}${cell.checked ? ' - Present' : cell.isPast ? ' - Absent' : ''}`}
-                    aria-pressed={isSelected}
-                  >
-                    <span
-                      className={cn(
-                        'flex aspect-square w-full max-w-[42px] items-center justify-center rounded-full text-base font-semibold tabular-nums group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-white',
-                        cell.checked ? 'bg-hero-silver text-ink-950' : cell.isToday ? 'text-white' : 'text-hero-muted',
-                        !cell.checked && !cell.isPast && !cell.isToday && 'opacity-70',
-                        cell.isToday && (cell.checked ? 'border-[3px] border-hero ring-2 ring-white' : 'border-2 border-white'),
-                        isSelected && 'outline outline-2 outline-offset-[3px] outline-white',
-                      )}
-                    >
-                      {cell.day}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+        {/* A silver circle is a day attended, a white ring is today. */}
+        <div key={month} className="-mx-2 mt-1 grid animate-rise-in grid-cols-7 gap-y-0.5">
+          {Array.from({ length: first.getUTCDay() }, (_, i) => <span key={`pad-${i}`} />)}
+          {days.map((date, i) => {
+            const attended = came.has(date)
+            const isToday = date === today
+            const future = date > today
+            return (
+              <button
+                key={date}
+                type="button"
+                onClick={() => setSelected(selected === date ? null : date)}
+                disabled={future}
+                aria-label={`${i + 1} ${monthName(date)}${isToday ? ', today' : ''}${attended ? ', you came' : ''}`}
+                aria-pressed={selected === date}
+                className="group flex h-[46px] min-w-0 items-center justify-center focus-visible:outline-none"
+              >
+                <span
+                  className={cn(
+                    'flex aspect-square w-full max-w-[38px] items-center justify-center rounded-full text-base tabular-nums group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-white',
+                    attended ? 'bg-hero-silver font-bold text-ink-950' : isToday ? 'font-medium text-white' : future ? 'font-medium text-[#7C828B]' : 'font-medium text-hero-muted',
+                    isToday && (attended ? 'border-[3px] border-hero ring-2 ring-white' : 'border-2 border-white'),
+                    selected === date && 'ring-2 ring-white ring-offset-[3px] ring-offset-hero',
+                  )}
+                >
+                  {i + 1}
+                </span>
+              </button>
+            )
+          })}
         </div>
 
-        {/* Legend */}
-        <div className="mt-3 flex items-center justify-center gap-5 text-[13px] text-hero-muted">
-          <span className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full bg-hero-silver" />
-            Present
+        <div className="mt-2 flex items-center justify-center gap-[18px] text-sm text-hero-muted">
+          <span className="flex items-center gap-[7px]">
+            <span aria-hidden="true" className="h-[13px] w-[13px] rounded-full bg-hero-silver" />
+            You came
           </span>
-          <span className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full border border-hero-line" />
-            Absent
+          <span className="flex items-center gap-[7px]">
+            <span aria-hidden="true" className="h-[13px] w-[13px] rounded-full border-2 border-white" />
+            Today
           </span>
         </div>
       </MemberHero>
 
-      <MemberBody overlap className="md:mt-0 md:px-0 md:pt-4 [@media(max-height:500px)]:md:pt-2">
-        {statsSlot}
-
-        {/* Details section below */}
-        {selectedDate ? (
-          <section className="tile px-[18px] pb-1.5">
-            <h2 className={cardTitle}>{formatDateFull(selectedDate)}</h2>
-            {selectedRecords.length > 0 ? (
-              <div className="divide-y divide-surface-border">
-                {selectedRecords.map((r) => {
-                  const times = [
-                    r.created_at && `In ${formatTime(r.created_at)}`,
-                    r.check_out_time && `${r.created_at ? 'out' : 'Out'} ${formatTime(r.check_out_time)}`,
-                  ].filter(Boolean).join(', ')
-                  return (
-                    <div key={r.id} className="flex min-h-[64px] items-center gap-3.5 py-2">
-                      <Clock aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
-                      <div className="min-w-0">
-                        <p className="text-base font-semibold leading-[22px] text-slate-900 first-letter:uppercase">{r.session ?? 'Check-in'} session</p>
-                        {times && <p className="text-sm leading-[19px] text-slate-500">{times}</p>}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="flex min-h-[64px] items-center gap-3.5 py-2">
-                <CalendarCheck aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
-                <p className="text-[15px] text-slate-500">No check-in recorded on this day</p>
-              </div>
-            )}
-          </section>
-        ) : records.length > 0 ? (
-          <section className="tile px-[18px] pb-1.5">
-            <h2 className={cardTitle}>Recent check-ins</h2>
-            <div className="divide-y divide-surface-border">
-              {records.slice(0, 20).map((r) => {
-                const detail = [
-                  r.session ?? 'Check-in',
-                  r.created_at && formatTime(r.created_at),
-                  r.check_out_time && `out ${formatTime(r.check_out_time)}`,
-                ].filter(Boolean).join(', ')
-                return (
-                  <div key={r.id} className="flex min-h-[64px] items-center gap-3.5 py-2">
-                    <CalendarDays aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
-                    <div className="min-w-0">
-                      <p className="text-base font-semibold leading-[22px] text-slate-900">{formatDateFull(r.date).split(',').slice(0, 2).join(',')}</p>
-                      <p className="text-sm leading-[19px] text-slate-500 first-letter:uppercase">{detail}</p>
-                    </div>
-                  </div>
-                )
-              })}
+      <MemberBody>
+        {challenge}
+        <section aria-label="Attendance totals" className="flex divide-x divide-surface-border">
+          {stats.map(({ label, value }) => (
+            <div key={label} className="min-w-0 flex-1 pl-4 first:pl-0 max-[359px]:pl-3">
+              <p className="text-[30px] font-bold leading-[34px] tracking-[-0.02em] tabular-nums text-slate-900"><CountUp value={value} /></p>
+              <p className="text-[15px] leading-[22px] text-slate-500">{label}</p>
             </div>
-          </section>
-        ) : (
-          <section className="tile flex flex-col items-center px-5 py-10 text-center">
-            <CalendarCheck aria-hidden="true" className="mb-3 h-10 w-10 text-slate-600" />
-            <h2 className="text-base font-bold text-slate-900">No check-ins recorded yet</h2>
-            <p className="mt-1 text-[15px] text-slate-500">Your attendance history will appear here.</p>
-          </section>
-        )}
+          ))}
+        </section>
+
+        <section className="border-t border-surface-border pt-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">
+              {selected ? 'Selected day' : 'Your visits'}
+            </h2>
+            {selected && (
+              <button type="button" onClick={() => setSelected(null)} className="-my-2 min-h-[44px] text-[15px] font-bold text-slate-900">
+                Show all
+              </button>
+            )}
+          </div>
+
+          {listed.length > 0 ? (
+            <ul className="divide-y divide-surface-border">
+              {listed.map((date) => (
+                <li key={date} className="py-2.5">
+                  <p className="text-base font-bold leading-[22px] text-slate-900">{dayName(date)}</p>
+                  <p className="text-[15px] leading-5 text-slate-500">
+                    {came.has(date) ? visitTimes(records.filter((r) => r.date === date)) : 'No check-in on this day'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="py-2.5 text-[15px] leading-[22px] text-slate-500">
+              {came.size === 0 ? 'No check-ins recorded yet. Your visits will appear here.' : `No visits in ${monthName(firstStr)}.`}
+            </p>
+          )}
+
+          {!selected && pages > 1 && (
+            <nav aria-label="Pages" className="mt-1.5 flex items-center justify-center gap-1.5 border-t border-surface-border text-sm">
+              <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} className={pageButton}>Previous</button>
+              <span className="whitespace-nowrap text-slate-500">{current + 1} of {pages}</span>
+              <button type="button" onClick={() => setPage(current + 1)} disabled={current === pages - 1} className={pageButton}>Next</button>
+            </nav>
+          )}
+        </section>
       </MemberBody>
-    </div>
+    </>
   )
 }

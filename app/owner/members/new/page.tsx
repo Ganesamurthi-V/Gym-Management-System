@@ -18,6 +18,7 @@ import { hasUnsavedMemberInput, UNSAVED_MEMBER_MESSAGE } from '@/lib/owner/leave
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { plainError } from '@/lib/optimistic/members'
+import { loadNewMemberDefaults } from './load-defaults'
 
 type Step = 'personal' | 'membership' | 'preview'
 
@@ -81,8 +82,6 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   const [numError, setNumError] = useState('')
   const [checkingNum, setCheckingNum] = useState(false)
   const [gymId, setGymId] = useState<string | null>(null)
-  // Issue C fix: cache onboarding_data in state so handleSaveNewPlan never needs a gyms re-fetch.
-  const [gymOnboardingData, setGymOnboardingData] = useState<Record<string, any>>({})
   const [gymPlans, setGymPlans] = useState<MembershipPlan[]>([])
   const [showPlanModal, setShowPlanModal] = useState(false)
   const [newPlan, setNewPlan] = useState<MembershipPlan>({
@@ -130,45 +129,33 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   }, [])
 
   useEffect(() => {
-    async function fetchInitialData() {
-      // Fetch gym data via API
-      const gymRes = await fetch('/api/account/gym')
-      const gymJson = await gymRes.json()
-      if (!gymRes.ok || !gymJson.data) return
-      const gym = gymJson.data
-      setGymId(gym.id)
-      setGymOnboardingData((gym.onboarding_data as Record<string, any>) ?? {})
+    loadNewMemberDefaults({
+      gym: (gym) => {
+        setGymId(gym.id)
 
-      // Fetch next member number via API
-      const numRes = await fetch('/api/members/next-number')
-      const numJson = await numRes.json()
-      if (numRes.ok && numJson.data) {
-        const next = numJson.data.next_number
+        // Fetch plans from onboarding_data
+        const plans = (gym.onboarding_data as any)?.plans || []
+        setGymPlans(plans)
+
+        const defaultPlan = plans.find((p: MembershipPlan) => p.duration === 'monthly' && p.category === 'both') 
+                         || plans.find((p: MembershipPlan) => p.duration === 'monthly')
+        if (defaultPlan) {
+          setForm(prev => ({
+            ...prev,
+            amount: String(defaultPlan.price),
+            admission_fee: defaultPlan.joiningFee ? String(defaultPlan.joiningFee) : '',
+            category: defaultPlan.category || 'both',
+          }))
+        }
+      },
+      nextNumber: (next) => {
         setNextMemberNumber(next)
-        setForm(prev => ({ ...prev, member_number: String(next) }))
-      }
-
-      // Fetch plans from onboarding_data
-      const plans = (gym.onboarding_data as any)?.plans || []
-      setGymPlans(plans)
-
-      // Fetch UPI config for the payment modal
-      const upiRes = await fetch('/api/account/upi-config')
-      const upiJson = await upiRes.json()
-      if (upiRes.ok && upiJson.data) setUpiConfig(upiJson.data)
-
-      const defaultPlan = plans.find((p: MembershipPlan) => p.duration === 'monthly' && p.category === 'both') 
-                       || plans.find((p: MembershipPlan) => p.duration === 'monthly')
-      if (defaultPlan) {
-        setForm(prev => ({
-          ...prev,
-          amount: String(defaultPlan.price),
-          admission_fee: defaultPlan.joiningFee ? String(defaultPlan.joiningFee) : '',
-          category: defaultPlan.category || 'both',
-        }))
-      }
-    }
-    fetchInitialData().catch(() => setError('Could not load your gym details. Check your internet and reload this page.'))
+        // The owner may have typed an ID while this was loading.
+        setForm(prev => (prev.member_number ? prev : { ...prev, member_number: String(next) }))
+      },
+      // UPI config for the payment modal
+      upi: setUpiConfig,
+    }).catch(() => setError('Could not load your gym details. Check your internet and reload this page.'))
   }, [])
 
   // Biometric status drives the "send to device" row on the confirm step. null = not loaded (or failed), so the
@@ -392,8 +379,6 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
         const updatedPlans = [...gymPlans, added]
         await api.patch('/api/account/gym', { onboarding_data: { plans: updatedPlans } })
         setGymPlans(updatedPlans)
-        // Keep the local copy in step so a second plan save does not use the stale original.
-        setGymOnboardingData({ ...gymOnboardingData, plans: updatedPlans })
       },
       onSuccess: () => toast.success('Plan added successfully!'),
       onRollback: (err) => {

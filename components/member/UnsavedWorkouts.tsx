@@ -23,7 +23,7 @@ export function UnsavedWorkouts({ memberId }: { memberId: string }) {
   return (
     <div className="page-container space-y-2 py-3">
       {failed.map(({ payload, sending, error }) => (
-        <div key={payload.client_id} role="alert" className="rounded-[24px] border border-amber-200 bg-amber-50 p-4">
+        <div key={payload.client_id} role="alert" className="rounded-2xl bg-amber-50 p-4">
           <p className="flex items-center gap-2 text-[17px] font-bold leading-[23px] text-amber-700">
             <AlertCircle aria-hidden="true" className="h-5 w-5 shrink-0" />
             Workout not saved yet
@@ -37,7 +37,7 @@ export function UnsavedWorkouts({ memberId }: { memberId: string }) {
               disabled={sending}
               aria-busy={sending}
               onClick={() => void saveWorkout(payload)}
-              className="min-h-[44px] rounded-full bg-emphasis px-5 text-base font-bold text-emphasis-fg disabled:opacity-60"
+              className="pill-btn min-h-[44px] w-auto px-5 text-base"
             >
               {sending ? 'Saving…' : 'Retry'}
             </button>
@@ -45,7 +45,7 @@ export function UnsavedWorkouts({ memberId }: { memberId: string }) {
               type="button"
               disabled={sending}
               onClick={() => { if (window.confirm('Delete this unsaved workout from your phone?')) discardWorkout(payload.client_id) }}
-              className="min-h-[44px] rounded-full px-4 text-base font-semibold text-slate-600 disabled:opacity-60"
+              className="min-h-[44px] rounded-[14px] px-4 text-base font-semibold text-slate-600 disabled:opacity-60"
             >
               Discard
             </button>

@@ -107,7 +107,6 @@ export const gamificationSettingsSchema = z.object({
 /** For editors that save one card at a time. */
 export const gamificationSettingsPatchSchema = gamificationSettingsSchema.partial()
 
-export type GamificationSettingsInput = z.input<typeof gamificationSettingsSchema>
 export type GamificationSettingsPatch = z.infer<typeof gamificationSettingsPatchSchema>
 
 // ─── Mappers ─────────────────────────────────────────────────────────────────

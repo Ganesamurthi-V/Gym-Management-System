@@ -2,6 +2,7 @@ import 'server-only'
 import { cache } from 'react'
 import { getServerClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logger'
+import { addDays } from '@/lib/gamification/periods'
 import { todayIST } from '@/lib/utils'
 import { buildLastWeights } from '@/lib/progress/lastWeights'
 import { mapBodyLogRow, mapExercises, mapSessionRow } from '@/lib/progress/validate'
@@ -46,17 +47,40 @@ export const getBodyProfile = cache(async (): Promise<BodyProfile | null> => {
   }
 })
 
-/** Newest first. Throws on a query error. */
-export const getRecentSessions = cache(async (limit = 20): Promise<WorkoutSessionSummary[]> => {
+export const SESSIONS_PER_PAGE = 5
+
+export interface SessionFilter {
+  /** Only the last this many days, today included. */
+  days?: number
+  program?: string
+  /** 1 is the newest page. */
+  page: number
+}
+
+/** One page of the workout history, newest first, with how many match. Throws on a query error. */
+export async function getSessionsPage({ days, program, page }: SessionFilter): Promise<{ sessions: WorkoutSessionSummary[]; total: number }> {
+  const supabase = await getServerClient()
+  let query = supabase.from('member_workout_sessions').select(SESSION_COLUMNS, { count: 'exact' })
+  if (days) query = query.gte('started_at', `${addDays(todayIST(), 1 - days)}T00:00:00+05:30`)
+  if (program) query = query.eq('program_name', program)
+  const from = (page - 1) * SESSIONS_PER_PAGE
+  const { data, error, count } = await query.order('started_at', { ascending: false }).range(from, from + SESSIONS_PER_PAGE - 1)
+  // PGRST103: a page past the end (an old link after a filter change). Not a failure.
+  if (error && error.code !== 'PGRST103') throw new Error(`getSessionsPage failed: ${error.message}`)
+  return { sessions: (data ?? []).map((r) => mapSessionRow(r as Record<string, unknown>)), total: count ?? 0 }
+}
+
+/** Names of the programs in the newest 1,000 workouts, for the history filter; '' for one saved without a name. Throws on a query error. */
+export async function getLoggedPrograms(): Promise<string[]> {
   const supabase = await getServerClient()
   const { data, error } = await supabase
     .from('member_workout_sessions')
-    .select(SESSION_COLUMNS)
+    .select('program_name')
     .order('started_at', { ascending: false })
-    .limit(limit)
-  if (error) throw new Error(`getRecentSessions failed: ${error.message}`)
-  return (data ?? []).map((r) => mapSessionRow(r as Record<string, unknown>))
-})
+    .limit(1000)
+  if (error) throw new Error(`getLoggedPrograms failed: ${error.message}`)
+  return [...new Set((data ?? []).map((r) => String((r as { program_name: unknown }).program_name)))]
+}
 
 /** Never throws: the workout screen must work without pre-filled weights. */
 export const getLastWeights = cache(async (): Promise<LastWeights> => {

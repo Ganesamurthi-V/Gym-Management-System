@@ -10,7 +10,7 @@ export default async function AccountPage() {
 
   const { requireOwnerAccess } = await import('@/lib/owner/access')
   // ONE merged gyms query gives identity AND subscription fields. Previously
-  // this page awaited getGym() and then getGymSubscription() as two separate
+  // this page read identity and subscription fields as two separate
   // ~200ms round trips. Both are now served by the same query the root layout
   // already ran, so they cost nothing here.
   const { user, gym } = await requireOwnerAccess()

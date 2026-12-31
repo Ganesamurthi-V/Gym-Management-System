@@ -408,27 +408,6 @@
         }
       }
 
-      /* Example Clarity replay: same card treatment as the contents panel so it reads as part of the page. */
-      .replay {
-        margin: var(--space-lg) 0;
-      }
-      .replay video {
-        display: block;
-        width: 100%;
-        height: auto;
-        aspect-ratio: 932 / 444;
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        background: var(--subtle);
-        box-shadow: var(--shadow-card);
-      }
-      .replay figcaption {
-        margin-top: var(--space-xs);
-        font-size: 14px;
-        line-height: 1.5;
-        color: var(--muted-foreground);
-      }
-
       footer.foot {
         margin-top: var(--space-2xl);
         padding-top: var(--space-lg);
@@ -536,7 +515,7 @@
 
       <main>
         <h1>Privacy Policy</h1>
-        <p class="updated slip">Last updated: 6 December 2026</p>
+        <p class="updated slip">Last updated: 31 December 2026</p>
 
         <nav class="toc" aria-label="Contents">
           <p>Contents</p>
@@ -600,7 +579,7 @@
         <p><strong>Collected automatically</strong></p>
         <ul>
           <li>Technical and usage data such as device and browser type, pages used, and error and performance logs. For gym owners, we also record when you open the app, which pages you visit and which actions you perform (for example adding a member or collecting a payment). We use this for support, security and understanding how the product is used.</li>
-          <li>Session replays inside the owner console and member app (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
+          <li>Session recordings of the owner console and member app, with text hidden (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
         </ul>
 
         <h2 id="how-we-use">3. How We Use Your Information</h2>
@@ -696,13 +675,14 @@
           <li><strong>Meta (WhatsApp Business Cloud API)</strong> — delivering WhatsApp messages.</li>
           <li><strong>Upstash</strong> — Redis for rate limiting and short-lived caching, and QStash for queuing outgoing WhatsApp messages.</li>
           <li><strong>Resend</strong> — sending transactional email such as verification and security notices.</li>
-          <li><strong>Sentry</strong> — error tracking, performance data, logs and session replays (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
+          <li><strong>Sentry</strong> — error tracking, performance data and logs (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
+          <li><strong>PostHog</strong> — usage analytics, error reports and session recordings in the owner console and member app (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
           <li><strong>Groq</strong> — drafting replies to emails sent to our support inbox. It receives the sender's name, the gym name on their account and the text of their message. Nothing is sent automatically, and member records are not sent.</li>
           <li><strong>Google Maps Platform</strong> — address and city suggestions when you type your gym's address.</li>
           <li><strong>Anthropic (Claude) and OpenAI (ChatGPT)</strong> — only if a gym owner switches on the AI connector and connects it. They receive the gym data the owner asks for, as described in <a href="#ai-connector">AI assistant connector</a>, and handle it under their own privacy terms.</li>
           <li><strong>Firebase Cloud Messaging (Google)</strong> — push notifications to the GymFlow admin mobile app.</li>
           <li><strong>Telegram and Better Stack</strong> — internal failure alerts and uptime checks for the GymFlow team. Alert text has phone numbers, email addresses and access tokens removed before it is sent, and may mention a gym's internal ID and counts, but never member contact details.</li>
-          <li><strong>Microsoft Clarity</strong> — session recordings and heatmaps in the owner console and member app, and on the marketing website if you allow it. <strong>Google Analytics</strong> — on the marketing website only, and only if you allow it (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
+          <li><strong>Microsoft Clarity and Google Analytics</strong> — on the marketing website only, and only if you allow them (see <a href="#analytics">Analytics, cookies &amp; error tracking</a>).</li>
         </ul>
         <p>These providers act on our instructions and under their own security and privacy terms.</p>
         <p>We may also disclose information:</p>
@@ -721,19 +701,9 @@
 
         <h2 id="analytics">10. Analytics, Cookies &amp; Error Tracking</h2>
         <p>
-          <strong>Owner console and member app.</strong> We use Sentry to capture errors,
-          performance traces, logs and session replays (a recording of how a page looked and what
-          was tapped or typed, used to reproduce a fault). Replays are
-          <strong>not masked</strong>: they can show names, phone numbers, membership and payment
-          details and text typed into the app. Password fields and one-time-code fields are masked
-          and never recorded. Error reports have IP addresses, cookies and request bodies removed.
-          A replay is kept every time an error happens, and for about 5% of ordinary sessions.
-        </p>
-        <p>
-          Only GymFlow staff use these recordings, to fix faults. They are not sold or used for
-          advertising, and Sentry keeps them for a limited period under its own settings. If you
-          do not want your sessions recorded, contact us and we will exclude you where we
-          reasonably can.
+          <strong>Error tracking.</strong> In the owner console and member app we use Sentry to
+          capture errors, performance traces and logs, so that we can find and fix faults. Error
+          reports have IP addresses, cookies and request bodies removed.
         </p>
         <p>
           <strong>Cookies.</strong> The owner console and member app use first-party cookies that
@@ -741,26 +711,27 @@
           to work. A theme choice is remembered only for your current visit.
         </p>
         <p>
-          <strong>Session recording (essential).</strong> The owner console and member app also use
-          Microsoft Clarity, which sets its own cookies (<code>_clck</code>, <code>_clsk</code>) to
-          record how pages are used: taps, scrolls, page changes and the layout of the screen. All
-          text on the screen and everything you type is masked before it leaves your device, so
-          recordings do not show names, phone numbers or payment details. We treat these as
-          essential cookies: they are part of running and fixing the service and are always on in
-          the app. Only GymFlow staff use the recordings, they are not used for advertising, and
-          Microsoft keeps them for a limited period. See
-          <a href="https://privacy.microsoft.com/privacystatement" rel="noopener">Microsoft's privacy statement</a>.
+          <strong>Usage analytics and session recording.</strong> The owner console and member app
+          use PostHog to show us how the app is used and where it fails. PostHog receives the pages
+          you open, where you tap and scroll, some of the actions you complete, error reports, your
+          device and browser type and your IP address. These are linked to your GymFlow account ID,
+          your gym's name and, for members, your member number. We do not send PostHog your name,
+          phone number or email address as part of this profile.
         </p>
-        <figure class="replay">
-          <video src="/video/Clarity-Recording.mp4" controls muted playsinline preload="none"
-            aria-describedby="replay-caption"></video>
-          <figcaption id="replay-caption">
-            A real Clarity recording from the owner console, exactly as our staff see it. Every
-            name, number, amount and word on the screen is replaced with dots before it leaves
-            your device, so we see only where you tapped and scrolled, never what the screen said
-            or what you typed.
-          </figcaption>
-        </figure>
+        <p>
+          PostHog also records sessions: the layout of the screen, taps, scrolls and page changes.
+          All text on the screen and everything you type is hidden before it leaves your device, so
+          recordings do not show names, phone numbers or payment details written on the page.
+          Payment proofs are hidden too. Other pictures, such as logos and payment QR codes, can
+          appear in a recording.
+        </p>
+        <p>
+          PostHog stores an identifier in a first-party cookie and in your browser's storage. It is
+          always on in the app, because we rely on it to run and fix the service. Only GymFlow staff
+          use this information. It is not sold or used for advertising. If you do not want your
+          sessions recorded, contact us and we will exclude you where we reasonably can. See
+          <a href="https://posthog.com/privacy" rel="noopener">PostHog's privacy policy</a>.
+        </p>
         <p>
           <strong>Marketing website.</strong> www.thegymflow.in shows a cookie choice on your first
           visit. Nothing below is switched on unless you accept it, and you can change your choice
@@ -768,7 +739,7 @@
         </p>
         <ul>
           <li><strong>Google Analytics</strong> counts visits and traffic sources. It sets no cookies until you allow visit counting. See <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how Google uses data from sites that use its services</a>, and Google's <a href="https://tools.google.com/dlpage/gaoptout" rel="noopener">opt-out add-on</a>.</li>
-          <li><strong>Microsoft Clarity</strong> records heatmaps and anonymised sessions to show how visitors use the page. On the marketing website it is loaded only if you allow it (in the owner console and member app it is always on, as described above). See <a href="https://privacy.microsoft.com/privacystatement" rel="noopener">Microsoft's privacy statement</a>.</li>
+          <li><strong>Microsoft Clarity</strong> records heatmaps and anonymised sessions to show how visitors use the page. It is loaded only if you allow it. See <a href="https://privacy.microsoft.com/privacystatement" rel="noopener">Microsoft's privacy statement</a>.</li>
         </ul>
         <p>We do not use advertising cookies or sell your data.</p>
 

@@ -46,11 +46,6 @@ export const POST = settlesIdempotencyKey(async (req: NextRequest) => {
         return NextResponse.json({ error: 'Please choose a rating from 1 to 5' }, { status: 400 })
       }
       rating = raw
-      // A comment is optional on feedback, but we must store something non-empty in
-      // the NOT NULL message column, so fall back to the rating summary.
-      if (!message && rating === null) {
-        return NextResponse.json({ error: 'Missing feedback' }, { status: 400 })
-      }
     }
 
     const subject: string = isFeedback

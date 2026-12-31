@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Gift } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { Stagger, StaggerItem } from '@/components/ui/motion'
-import { spring } from '@/lib/motion'
+import { barFill } from '@/lib/motion'
 import { api } from '@/lib/api/client'
 import type { MemberEvent } from '@/lib/gamification/events'
 import { daysLeftText, goalSentence, rewardSentence } from '@/lib/gamification/eventCopy'
 import { istToday } from '@/lib/gamification/periods'
+import { cn } from '@/lib/utils'
 
 /**
  * Challenges set by the gym owner, with the member's own progress.
@@ -51,55 +52,65 @@ export default function MemberEvents() {
 
   if (!events || events.length === 0 || !today) return null
 
+  // The RPC sorts by end date and keeps recently ended challenges, so the tint goes to the first one still to finish.
+  const soonest = events.find(ev => ev.endDate >= today && !ev.completed) ?? events.find(ev => ev.endDate >= today) ?? events[0]
+
   return (
     <section aria-labelledby="events-heading">
       <h2 id="events-heading" className="sr-only">
         Challenges
       </h2>
-      <Stagger className="flex flex-col gap-3.5">
-        {events.map(ev => {
+      <Stagger className="flex flex-col divide-y divide-surface-border">
+        {[soonest, ...events.filter(ev => ev !== soonest)].map(ev => {
+          const tinted = ev === soonest
           const upcoming = today < ev.startDate
+          const ended = ev.endDate < today
           const pct = ev.goalTarget > 0 ? Math.min(1, ev.progress / ev.goalTarget) : 0
+          const done = Math.min(ev.progress, ev.goalTarget)
+          const toGo = ev.goalTarget - done
+          const unit = ev.goalTarget === 1 ? 'day' : 'days'
           const reward = rewardSentence(ev)
           return (
-            <StaggerItem key={ev.id} className="tile p-[18px]">
-              <div className="flex items-start justify-between gap-3">
+            <StaggerItem key={ev.id} className={tinted ? 'tint' : 'py-4 last:pb-0'}>
+              <div className="flex items-baseline justify-between gap-3">
                 <h3 className="min-w-0 break-words text-[19px] font-bold leading-[26px] tracking-[-0.01em] text-slate-900">{ev.title}</h3>
-                <span className="shrink-0 text-[15px] leading-[26px] tabular-nums text-slate-500">
+                <span className={cn('shrink-0 text-[15px] font-bold tabular-nums', ev.completed || ended ? 'text-slate-500' : 'text-amber-700')}>
                   {daysLeftText(ev, today)}
                 </span>
               </div>
-              <p className="mt-1 text-base leading-[22px] text-slate-500">{goalSentence(ev)}</p>
+              <p className="text-base leading-[22px] text-slate-500">{goalSentence(ev)}</p>
               {ev.description && <p className="mt-0.5 break-words text-sm text-slate-500">{ev.description}</p>}
 
               {!upcoming && (
-                <div className="mt-3.5">
+                <>
                   <div
                     role="progressbar"
                     aria-label={`${ev.title} progress`}
                     aria-valuemin={0}
                     aria-valuemax={ev.goalTarget}
-                    aria-valuenow={Math.min(ev.progress, ev.goalTarget)}
-                    className="h-2.5 overflow-hidden rounded-full bg-slate-100"
+                    aria-valuenow={done}
+                    className={cn('mb-1.5 mt-2.5 h-2.5 overflow-hidden rounded-full', tinted ? 'bg-surface-card' : 'bg-slate-100')}
                   >
                     <motion.div
                       className={`h-full origin-left rounded-full ${ev.completed ? 'bg-emerald-500' : 'bg-emphasis'}`}
                       initial={{ scaleX: reduce ? pct : 0 }}
-                      animate={{ scaleX: pct }}
-                      transition={reduce ? { duration: 0 } : spring}
+                      whileInView={{ scaleX: pct }}
+                      viewport={{ once: true }}
+                      transition={reduce ? { duration: 0 } : barFill}
                     />
                   </div>
-                  <p className="mt-2 text-[15px] font-semibold leading-[21px] tabular-nums text-slate-900">
-                    {Math.min(ev.progress, ev.goalTarget)} of {ev.goalTarget} {ev.goalTarget === 1 ? 'day' : 'days'}
+                  <p className="text-base font-bold leading-[22px] tabular-nums text-slate-900">
+                    {done} of {ev.goalTarget} {unit}
+                    {!ev.completed && !ended && toGo > 0 && `, ${toGo} to go`}
                   </p>
-                </div>
+                </>
               )}
 
               {ev.completed ? (
-                <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-emerald-700">
+                <div className="mt-3 rounded-xl bg-emerald-50 p-3 text-emerald-700">
                   <p className="flex items-center gap-1.5 text-[15px] font-bold">
                     <CheckCircle2 aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-                    {ev.rewardXp > 0 ? `Completed - ${ev.rewardXp.toLocaleString('en-IN')} XP added` : 'Completed'}
+                    {ev.rewardXp > 0 ? `Completed, ${ev.rewardXp.toLocaleString('en-IN')} XP added` : 'Completed'}
                   </p>
                   {ev.rewardText && (
                     <p className="mt-1 break-words text-sm font-medium">
@@ -109,7 +120,13 @@ export default function MemberEvents() {
                 </div>
               ) : (
                 reward && (
-                  <p className="mt-3 flex items-center gap-2.5 border-t border-surface-border pt-3.5 text-base font-semibold text-slate-900">
+                  <p
+                    className={cn(
+                      'mt-2.5 flex items-center gap-2.5 border-t pt-[11px] text-base font-semibold text-slate-900',
+                      // The usual line colour vanishes on the grey block in dark mode.
+                      tinted ? 'border-slate-200' : 'border-surface-border',
+                    )}
+                  >
                     <Gift aria-hidden="true" className="h-5 w-5 shrink-0 text-slate-600" />
                     <span className="min-w-0 break-words">Reward: {reward}</span>
                   </p>

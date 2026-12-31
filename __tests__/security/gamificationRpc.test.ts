@@ -159,6 +159,10 @@ describe('what a member caller may see on the board', () => {
   })
 })
 
+// Later still, the weekend rule for streaks redefined both of these.
+const WEEKEND_MIGRATION = read('supabase/migrations/20261230130000_streak_weekend_off.sql')
+const REDEFINED_BY_WEEKEND = new Set(['get_member_gamification', 'get_gym_leaderboard'])
+
 describe('migration and canonical schema describe the same functions', () => {
   const names = [
     ...CALLER_RESOLVED_RPCS,
@@ -168,7 +172,9 @@ describe('migration and canonical schema describe the same functions', () => {
   ]
   for (const name of names) {
     it(`${name} is identical in both files`, () => {
-      const latest = REDEFINED_BY_HARDENING.has(name)
+      const latest = REDEFINED_BY_WEEKEND.has(name)
+        ? WEEKEND_MIGRATION
+        : REDEFINED_BY_HARDENING.has(name)
         ? HARDENING_MIGRATION
         : REDEFINED_BY_EVENTS.has(name) ? EVENTS_MIGRATION : MIGRATION
       expect(functionSource(latest, name).full).toBe(functionSource(SCHEMA, name).full)

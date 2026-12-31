@@ -2,6 +2,8 @@ import { NextRequest } from 'next/server'
 import { withAuth, apiError, apiSuccess, isValidUUID } from '@/lib/api/withAuth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifyDeleteOtp } from '@/lib/account/delete-otp'
+import { settleInGroups } from '@/lib/settle-in-groups'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export const dynamic = 'force-dynamic'
 
@@ -80,11 +82,15 @@ export const POST = withAuth('ACCOUNT_DELETE_DATA', async (req: NextRequest, ctx
   // Collect member logins first — deleting the rows discards `auth_user_id`.
   // The admin client is used so no RLS policy can hide a member and leave their
   // login behind.
-  const { data: memberRows, error: memberLookupError } = await admin
+  // Every page of them: past the first 1,000 rows a login would outlive its member.
+  const { data: memberRows, error: memberLookupError } = await fetchAllRows<{ auth_user_id: string | null }>((from, to) => admin
     .from('members')
     .select('auth_user_id')
     .eq('gym_id', gym.id)
     .not('auth_user_id', 'is', null)
+    .order('id')
+    .range(from, to),
+  ).then(data => ({ data, error: null }), (error: Error) => ({ data: null, error }))
 
   if (memberLookupError) {
     log.error('Failed to collect member logins before data deletion', memberLookupError)
@@ -135,16 +141,17 @@ export const POST = withAuth('ACCOUNT_DELETE_DATA', async (req: NextRequest, ctx
     }
   }
 
-  // `admin.deleteUser()` resolves with an `{ error }` object rather than
-  // throwing, so each result is checked explicitly.
+  // `admin.deleteUser()` usually resolves with an `{ error }` object rather than
+  // throwing, so each result is checked explicitly. A few at a time, to stay inside the 60 s limit.
   let failed = 0
-  for (const memberAuthId of memberAuthIds) {
-    const { error } = await admin.auth.admin.deleteUser(memberAuthId)
+  const results = await settleInGroups(memberAuthIds, 5, id => admin.auth.admin.deleteUser(id))
+  results.forEach((result, i) => {
+    const error = result.status === 'fulfilled' ? result.value.error : result.reason
     if (error) {
       failed += 1
-      log.error('Failed to delete member login', { memberAuthId, message: error.message })
+      log.error('Failed to delete member login', { memberAuthId: memberAuthIds[i], message: error.message })
     }
-  }
+  })
 
   return apiSuccess({
     memberLoginsDeleted: memberAuthIds.length - failed,

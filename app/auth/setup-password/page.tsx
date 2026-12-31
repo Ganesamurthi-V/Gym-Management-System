@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchSession, signOutViaApi, updatePasswordViaApi } from '@/lib/auth/client-auth'
+import { emailFromAccessToken } from '@/lib/auth/link-session'
 import {
   Eye, EyeOff, Check, AlertCircle, ArrowRight, Lock, ArrowLeft, Mail,
 } from 'lucide-react'
@@ -117,7 +118,7 @@ function TokenErrorScreen({ message }: { message: string }) {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({ email: normalizedEmail, type: 'signup' }),
+        body: JSON.stringify({ email: normalizedEmail }),
       })
 
       if (res.ok) {
@@ -218,10 +219,12 @@ function TokenErrorScreen({ message }: { message: string }) {
 // ─── Human confirmation gate ─────────────────────────────────────────────────
 
 function VerificationReadyScreen({
+  email,
   verifying,
   error,
   onVerify,
 }: {
+  email?: string
   verifying: boolean
   error: string
   onVerify: () => void
@@ -236,6 +239,12 @@ function VerificationReadyScreen({
         <p className="max-w-xs text-sm leading-relaxed text-neutral-700">
           Continue to verify your email address and choose your password.
         </p>
+        {email && (
+          <p className="max-w-xs break-words text-sm leading-relaxed text-neutral-700">
+            This link signs you in as <strong className="text-neutral-950">{email}</strong>.
+            If that is not your email address, close this page.
+          </p>
+        )}
       </div>
 
       {error && (
@@ -298,6 +307,13 @@ export default function SetupPasswordPage() {
   const [pendingVerification, setPendingVerification] = useState<{
     tokenHash: string
     type: 'email' | 'signup' | 'recovery'
+  } | null>(null)
+  // Older links carry a ready-made session. Held until tapped: opening a link must not
+  // replace this browser's session with whoever the link belongs to.
+  const [pendingSession, setPendingSession] = useState<{
+    accessToken: string
+    refreshToken: string
+    email: string
   } | null>(null)
   const [verifyingEmail, setVerifyingEmail] = useState(false)
   const [verificationError, setVerificationError] = useState('')
@@ -371,6 +387,78 @@ export default function SetupPasswordPage() {
       setSessionValid(true)
       setSessionChecked(true)
       setTimeout(() => passwordRef.current?.focus(), 100)
+    } catch {
+      setVerificationError('Check your internet connection and try again.')
+    } finally {
+      verificationInFlight.current = false
+      setVerifyingEmail(false)
+    }
+  }
+
+  /** Shared by the load path and the tap on an older link. */
+  async function completeVerification(isCancelled: () => boolean = () => false) {
+    const session = await fetchSession()
+    if (isCancelled()) return
+
+    if (!session.authenticated) {
+      setTokenError('This confirmation link is invalid or was already used. Enter your email below and request a new link.')
+      setSessionChecked(true)
+      return
+    }
+
+    if (!session.emailConfirmedAt) {
+      setTokenError('Your email address has not been confirmed yet. Open the latest verification email or request a new one below.')
+      setSessionChecked(true)
+      return
+    }
+
+    setSessionValid(true)
+    setSessionChecked(true)
+    setTimeout(() => passwordRef.current?.focus(), 100)
+  }
+
+  async function confirmPendingSession() {
+    if (!pendingSession || verificationInFlight.current) return
+
+    verificationInFlight.current = true
+    setVerifyingEmail(true)
+    setVerificationError('')
+
+    try {
+      const setResponse = await fetch('/api/auth/set-session', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          access_token: pendingSession.accessToken,
+          refresh_token: pendingSession.refreshToken,
+        }),
+      })
+
+      if (!setResponse.ok) {
+        if (setResponse.status === 401) clearVerificationFragment()
+        setPendingSession(null)
+        setTokenError('This verification link has expired or was already used. Enter your email below and request a new link.')
+        return
+      }
+
+      // The address shown was read from an unverified token (an expired one is renewed
+      // from the refresh token alone), so hold the server to what the person agreed to.
+      const result = await setResponse.json().catch(() => null)
+      if (result?.email !== pendingSession.email) {
+        await signOutViaApi('local')
+        clearVerificationFragment()
+        setPendingSession(null)
+        setTokenError('This confirmation link is invalid. Enter your email below and request a new link.')
+        return
+      }
+
+      clearVerificationFragment()
+      await completeVerification()
+      setPendingSession(null)
     } catch {
       setVerificationError('Check your internet connection and try again.')
     } finally {
@@ -481,47 +569,19 @@ export default function SetupPasswordPage() {
             window.history.replaceState(null, '', window.location.pathname)
           }
         } else if (accessToken && refreshToken) {
-          const setResponse = await fetch('/api/auth/set-session', {
-            method: 'POST',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'XMLHttpRequest',
-            },
-            body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
-          })
-
-          if (!setResponse.ok) {
-            if (!cancelled) {
-              setTokenError('This verification link has expired or was already used. Enter your email below and request a new link.')
-              setSessionChecked(true)
-            }
-            return
+          if (cancelled) return
+          const email = emailFromAccessToken(accessToken)
+          if (email) {
+            setPendingSession({ accessToken, refreshToken, email })
+          } else {
+            clearVerificationFragment()
+            setTokenError('This confirmation link is invalid. Enter your email below and request a new link.')
           }
-
-          if (window.history.replaceState) {
-            window.history.replaceState(null, '', window.location.pathname)
-          }
-        }
-
-        const session = await fetchSession()
-        if (cancelled) return
-
-        if (!session.authenticated) {
-          setTokenError('This confirmation link is invalid or was already used. Enter your email below and request a new link.')
           setSessionChecked(true)
           return
         }
 
-        if (!session.emailConfirmedAt) {
-          setTokenError('Your email address has not been confirmed yet. Open the latest verification email or request a new one below.')
-          setSessionChecked(true)
-          return
-        }
-
-        setSessionValid(true)
-        setSessionChecked(true)
-        setTimeout(() => passwordRef.current?.focus(), 100)
+        await completeVerification(() => cancelled)
       } catch {
         if (!cancelled) {
           setTokenError('We could not verify this link. Check your internet connection or request a new email below.')
@@ -568,7 +628,7 @@ export default function SetupPasswordPage() {
 
     if (finalizeRes.status === 403) {
       const forbidden = await finalizeRes.json().catch(() => null)
-      if (forbidden?.error?.code === 'PHONE_REQUIRED' || forbidden?.error?.code === 'PHONE_NOT_VERIFIED') {
+      if (forbidden?.error?.code === 'PHONE_REQUIRED') {
         router.replace('/auth/add-phone')
         return
       }
@@ -676,8 +736,17 @@ export default function SetupPasswordPage() {
           />
         )}
 
+        {!sessionValid && pendingSession && (
+          <VerificationReadyScreen
+            email={pendingSession.email}
+            verifying={verifyingEmail}
+            error={verificationError}
+            onVerify={confirmPendingSession}
+          />
+        )}
+
         {/* Invalid or expired legacy links offer cross-device resend recovery. */}
-        {!sessionValid && !pendingVerification && <TokenErrorScreen message={tokenError} />}
+        {!sessionValid && !pendingVerification && !pendingSession && <TokenErrorScreen message={tokenError} />}
 
         {sessionValid && redirecting && <RedirectingScreen />}
 

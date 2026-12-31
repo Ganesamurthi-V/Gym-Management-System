@@ -28,7 +28,7 @@ const schema = z.object({
   memberIds: z.array(z.string().uuid()).min(1).max(500),
 })
 
-// One call covers a whole import (up to 500 members), so the per-owner limit is low.
+// One call covers up to 500 imported members; a big import makes one per group, as often as /api/import/confirm allows.
 export const POST = withAuth('WHATSAPP_AUTOMATION_IMPORT_BATCH', async (req, { gym }) => {
   let body: unknown
   try { body = await req.json() } catch {
@@ -48,4 +48,4 @@ export const POST = withAuth('WHATSAPP_AUTOMATION_IMPORT_BATCH', async (req, { g
   })
 
   return NextResponse.json({ success: true, stats })
-}, { rateLimit: 5 })
+}, { rateLimit: 20 })

@@ -220,7 +220,8 @@ the merge.
 - Rules: IST days; morning + evening on one day count as one attended day; boards are rolling windows
   (last 7 / last 30 days, streak, all-time XP), never reset at midnight; others see masked names ("Akhil P.") and
   members can opt out (`members.show_on_leaderboard`).
-- Streaks count only attended days. Until today's check-in exists the UI shows the amber `Hourglass` warning
+- Streaks count every attended day, weekends included. Only a missed weekday (Mon-Fri) breaks one; a Saturday or Sunday
+  off neither breaks it nor shows a warning (`streakNextDue` / `streak_next_due`). On weekdays, until today's check-in exists the UI shows the amber `Hourglass` warning
   (`streak_pending`). There is a silent day-rollover grace (`DAY_ROLLOVER_GRACE_HOURS`); it must never be mentioned in
   any user-facing copy, template text or docs (a test checks member files).
 - Per-gym settings: `gym_gamification_settings` (missing row = defaults); earned badges persist in
@@ -242,7 +243,7 @@ the merge.
   `ADMS_INGEST_SECRET`, gym resolved from the device serial). Logic in `lib/devices/`, shared kiosk toggle in
   `lib/attendance/toggle.ts`, owner UI `app/owner/biometric`. The Fastify server in `gymflow-adms/src` is legacy. Never
   commit hosts, IPs or the secret; the page gets the device address from server-only `ADMS_PUBLIC_HOST`/`PORT`.
-- `lib/logger.ts` — structured request logger (pino) with redaction. Use it instead of `console.log` (stripped in
+- `lib/logger.ts` — structured request logger with redaction. Use it instead of `console.log` (stripped in
   production builds anyway).
 - `app/sw.ts` — single Serwist service worker for both PWAs; caches static assets only, never navigations or API
   responses. Disabled in dev.

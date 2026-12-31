@@ -16,9 +16,12 @@ export interface SessionDraft {
   setIdx: number
   log: {
     exercise: SessionExercise
-    sets: { planned: SessionExercise['sets'][number]; completed: boolean; completedAt: number | null; actualWeight: string }[]
+    /** `actualReps` is set once the member does a set or changes its reps; older drafts have none. */
+    sets: { planned: SessionExercise['sets'][number]; completed: boolean; completedAt: number | null; actualWeight: string; actualReps?: number }[]
     startedAt: number | null
     finishedAt: number | null
+    /** When the member moved to another exercise, leaving this one part done. */
+    leftAt?: number | null
   }[]
 }
 
@@ -56,4 +59,44 @@ export function resumedLog(d: SessionDraft, now: number): SessionDraft['log'] {
 export const draftProgress = (d: SessionDraft) => {
   const sets = d.log.flatMap((ex) => ex.sets)
   return { done: sets.filter((s) => s.completed).length, total: sets.length }
+}
+
+type Log = SessionDraft['log']
+
+/** The next exercise with a set still to do: later ones first, then ones skipped earlier. -1 when none. */
+export function nextOpenExercise(log: Log, from: number): number {
+  const open = (i: number) => i !== from && log[i].sets.some((s) => !s.completed)
+  const later = log.findIndex((_, i) => i > from && open(i))
+  return later >= 0 ? later : log.findIndex((_, i) => open(i))
+}
+
+/** Move between exercises without counting the time spent elsewhere in either one. */
+export function switchExercise(log: Log, from: number, to: number, now: number): Log {
+  if (from === to) return log
+  return log.map((ex, i) => {
+    if (i === from && !ex.finishedAt) {
+      // Nothing done here yet: its clock starts when the member comes back.
+      return ex.sets.some((s) => s.completed) ? { ...ex, leftAt: now } : { ...ex, startedAt: null }
+    }
+    if (i === to && ex.leftAt && ex.startedAt) return { ...ex, startedAt: ex.startedAt + (now - ex.leftAt), leftAt: null }
+    return ex
+  })
+}
+
+/** Take back the set completed last and go back to it. null when no set is done. */
+export function undoLastSet(log: Log, from: number, now: number): { log: Log; exIdx: number; setIdx: number } | null {
+  let exIdx = -1
+  let setIdx = -1
+  let latest = 0
+  log.forEach((ex, i) => ex.sets.forEach((s, j) => {
+    if (s.completed && (s.completedAt ?? 0) >= latest) { latest = s.completedAt ?? 0; exIdx = i; setIdx = j }
+  }))
+  if (exIdx < 0) return null
+  const undone = log.map((ex, i) => i !== exIdx ? ex : {
+    ...ex,
+    sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, completed: false, completedAt: null } : s)),
+    finishedAt: null,
+    leftAt: i === from ? null : ex.finishedAt ?? ex.leftAt,
+  })
+  return { log: switchExercise(undone, from, exIdx, now), exIdx, setIdx }
 }

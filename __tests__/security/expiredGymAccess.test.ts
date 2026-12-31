@@ -85,7 +85,7 @@ const EXEMPT_PREFIXES = [
   'gamification/leaderboard/', 'gamification/member-events/', // shared with members; the owner branch checks inside
   'import/route.ts', // 501 stub
   // Deliberately open to a lapsed gym: renewal request, subscription state, support, activity beacon.
-  'subscription/status/', 'subscription/request/', 'support/clear/', 'support/message/', 'support/ticket/', 'owner/activity/',
+  'subscription/status/', 'subscription/request/', 'support/clear/', 'support/ticket/', 'owner/activity/',
 ]
 
 function routeFiles(dir: string): string[] {

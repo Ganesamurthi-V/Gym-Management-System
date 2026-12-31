@@ -31,8 +31,9 @@ import { createClient } from '@supabase/supabase-js'
 import { sendWhatsAppTemplate } from './sender'
 import { isWhatsAppEnabledForGym } from './gymGate'
 import type { TemplateId, TemplateContext } from './sender'
-import { enqueueSend, kickDrain } from './queue'
+import { enqueueSend, enqueueSends, kickDrain } from './queue'
 import { finalizeSendRow } from './finalize'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { reportAlert } from '@/lib/monitoring/alert'
 import {
   MAX_REMINDER_SENDS,
@@ -137,38 +138,27 @@ function newStats(): Stats {
 
 // ─── Cycle state helpers ───────────────────────────────────────────────────────
 
+/** A log row as the scheduled sends read it. */
+interface LogRow {
+  member_id: string
+  template_name: string
+  cycle_key: string
+  send_count: number
+  status: string
+  sent_at: string
+}
+
 /**
- * Read the current state of a specific reminder cycle (identified by cycleKey).
- * The most recent row wins: a 'cancelled' row closes the cycle; otherwise its
- * send_count is the number of sends so far.
+ * State of a reminder cycle from its most recent row: a 'cancelled' row closes the cycle;
+ * otherwise its send_count is the number of sends so far. No row = a new cycle.
  */
-async function getCycleState(
-  supabase: AdminClient,
-  memberId: string,
-  templateName: string,
-  cycleKey: string,
-): Promise<CycleState> {
-  const { data, error } = await supabase
-    .from('whatsapp_automation_logs')
-    .select('send_count, status, sent_at')
-    .eq('member_id', memberId)
-    .eq('template_name', templateName)
-    .eq('cycle_key', cycleKey)
-    // Ignore 'error' rows (transient/systemic failures) so they never consume a
-    // cycle slot or advance the 3-day gate — the next cron run simply retries.
-    .in('status', ['sent', 'failed', 'cancelled', 'delivery_failed'])
-    .order('sent_at', { ascending: false })
-    .limit(1)
+function getCycleState(latest: LogRow | undefined): CycleState {
+  if (!latest) return { sendCount: 0, lastSentAt: null, cancelled: false }
 
-  if (error || !data || data.length === 0) {
-    return { sendCount: 0, lastSentAt: null, cancelled: false }
-  }
-
-  const row = data[0] as { send_count: number; status: string; sent_at: string }
-  const cancelled = row.status === 'cancelled'
+  const cancelled = latest.status === 'cancelled'
   return {
-    sendCount: cancelled ? MAX_REMINDER_SENDS : row.send_count,
-    lastSentAt: row.sent_at,
+    sendCount: cancelled ? MAX_REMINDER_SENDS : latest.send_count,
+    lastSentAt: latest.sent_at,
     cancelled,
   }
 }
@@ -203,33 +193,16 @@ async function alreadySentToday(
  * a payment due has no natural anchor, so we must NOT key the cycle by "today"
  * (that would restart the cycle every day and send a reminder daily).
  *
- * Instead we continue the member's active due cycle:
+ * Instead we continue the member's active due cycle, given their latest due row:
  *   - no prior cycle            → start a new one anchored to today
  *   - latest cycle cancelled    → previous due was paid; start a fresh one today
  *   - latest cycle complete     → 7 reminders already sent; stop (return null)
  *   - otherwise                 → continue the existing cycle
  */
-async function resolveDueCycleKey(
-  supabase: AdminClient,
-  memberId: string,
-  today: string,
-): Promise<string | null> {
-  const { data } = await supabase
-    .from('whatsapp_automation_logs')
-    .select('cycle_key, send_count, status')
-    .eq('member_id', memberId)
-    .eq('template_name', 'payment_due_reminder')
-    // Ignore transient 'error' rows so a failed attempt never mis-resolves the
-    // cycle (its send_count is a claim placeholder, not a real send count).
-    .in('status', ['sent', 'failed', 'cancelled', 'delivery_failed'])
-    .order('sent_at', { ascending: false })
-    .limit(1)
-
+function resolveDueCycleKey(latest: LogRow | undefined, memberId: string, today: string): string | null {
   const newKey = `payment_due_reminder:${memberId}:${today}`
 
-  if (!data || data.length === 0) return newKey
-
-  const latest = data[0] as { cycle_key: string; send_count: number; status: string }
+  if (!latest) return newKey
 
   if (latest.status === 'cancelled') return newKey            // previous due paid → new cycle
   if (latest.send_count >= MAX_REMINDER_SENDS) return null    // cycle exhausted → stop
@@ -249,30 +222,6 @@ async function welcomeAlreadySent(
     .eq('member_id', memberId)
     .eq('template_name', '_gymflow_welcome_member')
     .in('status', ['sent', 'delivery_failed'])
-    .limit(1)
-
-  return !error && data !== null && data.length > 0
-}
-
-/**
- * Was a birthday wish already sent this calendar year?
- */
-async function birthdayAlreadySentThisYear(
-  supabase: AdminClient,
-  memberId: string,
-  year: number,
-): Promise<boolean> {
-  const yearStart = `${year}-01-01T00:00:00.000Z`
-  const yearEnd   = `${year}-12-31T23:59:59.999Z`
-
-  const { data, error } = await supabase
-    .from('whatsapp_automation_logs')
-    .select('id')
-    .eq('member_id', memberId)
-    .eq('template_name', '_birthday_wishes')
-    .in('status', ['sent', 'delivery_failed'])
-    .gte('sent_at', yearStart)
-    .lte('sent_at', yearEnd)
     .limit(1)
 
   return !error && data !== null && data.length > 0
@@ -333,6 +282,35 @@ async function recordSend(
 
 // ─── Atomic claim-then-send (prevents duplicate messages under concurrency) ────
 
+interface ClaimParams {
+  gymId: string
+  memberId: string
+  phone: string
+  templateName: string
+  cycleKey: string
+  sendCount: number
+  triggerDate?: string
+  metadata?: Record<string, unknown>
+}
+
+type Claim = { claimed: boolean; id: string | null }
+
+function toClaimRow(params: ClaimParams) {
+  return {
+    gym_id: params.gymId,
+    member_id: params.memberId,
+    phone_number: params.phone,
+    template_name: params.templateName,
+    cycle_key: params.cycleKey,
+    send_count: params.sendCount,
+    message_id: null,
+    status: 'sent',
+    error_message: null,
+    trigger_date: params.triggerDate ?? null,
+    metadata: params.metadata ?? {},
+  }
+}
+
 /**
  * Atomically claim today's send slot by inserting the 'sent' row BEFORE the
  * message is dispatched. The partial unique index
@@ -347,32 +325,11 @@ async function recordSend(
  */
 async function claimDailySlot(
   supabase: AdminClient,
-  params: {
-    gymId: string
-    memberId: string
-    phone: string
-    templateName: string
-    cycleKey: string
-    sendCount: number
-    triggerDate?: string
-    metadata?: Record<string, unknown>
-  },
-): Promise<{ claimed: boolean; id: string | null }> {
+  params: ClaimParams,
+): Promise<Claim> {
   const { data, error } = await supabase
     .from('whatsapp_automation_logs')
-    .insert({
-      gym_id: params.gymId,
-      member_id: params.memberId,
-      phone_number: params.phone,
-      template_name: params.templateName,
-      cycle_key: params.cycleKey,
-      send_count: params.sendCount,
-      message_id: null,
-      status: 'sent',
-      error_message: null,
-      trigger_date: params.triggerDate ?? null,
-      metadata: params.metadata ?? {},
-    })
+    .insert(toClaimRow(params))
     .select('id')
     .single()
 
@@ -388,6 +345,33 @@ async function claimDailySlot(
   }
 
   return { claimed: true, id: (data as { id: string } | null)?.id ?? null }
+}
+
+/**
+ * claimDailySlot for up to CLAIM_CHUNK slots in one request, one result per input. A bulk
+ * insert is a single statement, so one taken slot rejects all of it: the chunk is then claimed
+ * one by one, and the unique index still decides row by row who may send. Each member may
+ * appear once per template.
+ */
+async function claimDailySlots(supabase: AdminClient, list: ClaimParams[]): Promise<Claim[]> {
+  const { data, error } = await supabase
+    .from('whatsapp_automation_logs')
+    .insert(list.map(toClaimRow))
+    .select('id, member_id, template_name')
+
+  if (error) {
+    const claims: Claim[] = []
+    for (const params of list) claims.push(await claimDailySlot(supabase, params))
+    return claims
+  }
+
+  // Matched by member + template: the returned order is not guaranteed.
+  const ids = new Map((data as { id: string; member_id: string; template_name: string }[] | null ?? [])
+    .map(r => [`${r.member_id}|${r.template_name}`, r.id]))
+  return list.map(params => {
+    const id = ids.get(`${params.memberId}|${params.templateName}`) ?? null
+    return { claimed: id !== null, id }
+  })
 }
 
 // finalizeSend / isTransientFailure now live in ./finalize (shared with the
@@ -537,6 +521,7 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
   const today = todayIST()
 
   const stats = newStats()
+  let earlyKick = null as Promise<unknown> | null
 
   // ── Razorpay missed-webhook recovery ──
   // First and outside the gym list on purpose: it applies member payments for every gym, including
@@ -564,6 +549,7 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
       // A gym with WhatsApp switched off is not processed at all: no reminders are worked
       // out, queued or logged for it.
       .eq('whatsapp_enabled', true)
+      .order('id')
 
     if (gymErr || !gyms) {
       stats.errors.push(`Failed to fetch gyms: ${gymErr?.message}`)
@@ -575,7 +561,7 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
     const sendableGyms = (gyms as GymRow[]).filter(g =>
       planAllowsWhatsApp(g.plan_type, g.whatsapp_addon_until, nowForPlan))
 
-    for (const gym of sendableGyms) {
+    await inGroups(sendableGyms, GYM_CONCURRENCY, async gym => {
       try {
         await processGym(supabase, gym, today, stats)
       } catch (err) {
@@ -583,7 +569,9 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
         stats.errors.push(`Gym ${gym.id}: ${msg}`)
         console.error(`[WA Automation] Error processing gym ${gym.id}:`, msg)
       }
-    }
+      // Start delivery now, so a run killed by the time limit still sends what it queued.
+      if (!earlyKick && stats.queued > 0) earlyKick = kickDrain().catch(() => {})
+    })
 
     // ── Gamification nudges ────────────────────────────────────────────────
     // After the reminders, so a failure here can never hold back an expiry or due
@@ -646,7 +634,12 @@ export async function runDailyWhatsAppAutomation(): Promise<Stats> {
   }
 
   // Start draining the freshly enqueued sends (best-effort; the queue persists).
-  if (stats.queued > 0) await kickDrain().catch(() => {})
+  if (stats.queued > 0) {
+    await earlyKick
+    // After an early kick this one needs a unique id: QStash would drop a repeat of the same id
+    // within 5 minutes, and rows queued after the first drain finished would wait.
+    await (earlyKick ? kickDrain(0, { continuation: true }) : kickDrain()).catch(() => {})
+  }
 
   return stats
 }
@@ -694,21 +687,24 @@ export async function runImportBatchAutomation({
   }
   const gym = gymRow as GymRow
 
-  const { data: members, error } = await supabase
-    .from('members')
-    .select(`
-      id, gym_id, member_number, name, phone, date_of_birth, pending_amount,
-      memberships!fk_memberships_member_same_gym(plan, end_date, category, created_at)
-    `)
-    .eq('gym_id', gymId)
-    .in('id', memberIds)
+  // In chunks: the ids travel in the request URL.
+  const members: any[] = []
+  for (const ids of chunk([...new Set(memberIds)], ID_CHUNK)) {
+    const { data, error } = await supabase
+      .from('members')
+      .select(MEMBER_COLUMNS)
+      .eq('gym_id', gymId)
+      .in('id', ids)
 
-  if (error || !members) {
-    stats.errors.push(`Import batch member fetch: ${error?.message}`)
-    return stats
+    if (error || !data) {
+      stats.errors.push(`Import batch member fetch: ${error?.message}`)
+      return stats
+    }
+    members.push(...data)
   }
 
-  for (const rawMember of members as any[]) {
+  const candidates: Candidate[] = []
+  for (const rawMember of members) {
     const phone: string = rawMember.phone ?? ''
     // Skip invalid phones (INVALID_NUMBER sentinel has 0 digits).
     if (!phone || phone.replace(/\D/g, '').length < 10) {
@@ -716,16 +712,15 @@ export async function runImportBatchAutomation({
       continue
     }
 
-    const member = toAutomationMember(rawMember)
     stats.processed++
+    const expiry = planExpiryExpired(gym, toAutomationMember(rawMember), today, stats, IMPORT_EXPIRED_WINDOW_DAYS)
+    if (expiry) candidates.push(expiry)
+  }
 
-    try {
-      await processExpiryExpired(supabase, gym, member, today, stats, IMPORT_EXPIRED_WINDOW_DAYS)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      stats.errors.push(`Import batch member ${rawMember.id}: ${msg}`)
-      stats.failed++
-    }
+  try {
+    await sendCandidates(supabase, gym, candidates, today, stats)
+  } catch (err) {
+    stats.errors.push(`Import batch: ${err instanceof Error ? err.message : String(err)}`)
   }
 
   // Kick off throttled delivery of the batch we just enqueued (first 5 go now).
@@ -734,23 +729,48 @@ export async function runImportBatchAutomation({
   return stats
 }
 
+const MEMBER_COLUMNS = `
+  id, gym_id, member_number, name, phone, date_of_birth, pending_amount,
+  memberships!fk_memberships_member_same_gym(plan, end_date, category, created_at)
+`
+
+/** Gyms worked on at once, and log reads in flight per gym. */
+const GYM_CONCURRENCY = 5
+const READ_CONCURRENCY = 6
+
+/** Run `fn` over the items, `size` at a time. */
+async function inGroups<T>(items: readonly T[], size: number, fn: (item: T) => Promise<unknown>): Promise<void> {
+  for (const group of chunk(items, size)) await Promise.all(group.map(fn))
+}
+
+/** One message a member may be due today, worked out before the logs are read. */
+interface Candidate {
+  memberId: string
+  phone: string
+  templateName: TemplateId
+  /** Empty for payment_due_reminder until the logs say which due cycle is running. */
+  cycleKey: string
+  triggerDate: string
+  ctx: TemplateContext
+}
+
 async function processGym(
   supabase: AdminClient,
   gym: GymRow,
   today: string,
   stats: Stats,
 ): Promise<void> {
-  const { data: members, error } = await supabase
-    .from('members')
-    .select(`
-      id, gym_id, member_number, name, phone, date_of_birth, pending_amount,
-      memberships!fk_memberships_member_same_gym(plan, end_date, category, created_at)
-    `)
-    .eq('gym_id', gym.id)
-    .not('phone', 'is', null)
-
-  if (error || !members) {
-    stats.errors.push(`Gym ${gym.id} member fetch: ${error?.message}`)
+  let members: unknown[]
+  try {
+    members = await fetchAllRows((from, to) => supabase
+      .from('members')
+      .select(MEMBER_COLUMNS)
+      .eq('gym_id', gym.id)
+      .not('phone', 'is', null)
+      .order('id')
+      .range(from, to))
+  } catch (err) {
+    stats.errors.push(`Gym ${gym.id} member fetch: ${(err as Error).message}`)
     return
   }
 
@@ -766,6 +786,7 @@ async function processGym(
     }
   }
 
+  const candidates: Candidate[] = []
   for (const rawMember of members as any[]) {
     if (trialEligible && !trialEligible.has(rawMember.id)) {
       stats.skipped++
@@ -780,71 +801,40 @@ async function processGym(
     stats.processed++
 
     // ── 1. Expiry / expired reminders (standard 18-day expired window) ─────
-    await processExpiryExpired(supabase, gym, member, today, stats)
+    const expiry = planExpiryExpired(gym, member, today, stats)
+    if (expiry) candidates.push(expiry)
 
     // ── 2. Payment due reminder ───────────────────────────────────────────
     if (member.pending_amount > 0) {
-      const dueCycleKey = await resolveDueCycleKey(supabase, member.id, today)
-      if (dueCycleKey) {
-        await tryScheduledSend({
-          supabase, gym, member, today,
-          templateName: 'payment_due_reminder',
-          cycleKey: dueCycleKey,
-          triggerDate: dueCycleKey.split(':').pop() ?? today,
-          ctx: {
-            phone,
-            gymName: gym.name,
-            memberName: member.name,
-            dueAmount: member.pending_amount,
-          },
-          stats,
-        })
-      } else {
-        stats.skipped++
-      }
+      candidates.push({
+        memberId: member.id,
+        phone,
+        templateName: 'payment_due_reminder',
+        cycleKey: '',
+        triggerDate: today,
+        ctx: {
+          phone,
+          gymName: gym.name,
+          memberName: member.name,
+          dueAmount: member.pending_amount,
+        },
+      })
     }
 
     // ── 3. Birthday wishes ────────────────────────────────────────────────
     if (member.date_of_birth && isBirthdayToday(member.date_of_birth, today)) {
-      const year = parseInt(today.slice(0, 4), 10)
-      if (await birthdayAlreadySentThisYear(supabase, member.id, year)) {
-        stats.skipped++
-      } else {
-        // Claim first so a double-fired cron can't send two birthday wishes.
-        const claim = await claimDailySlot(supabase, {
-          gymId: gym.id,
-          memberId: member.id,
-          phone,
-          templateName: '_birthday_wishes',
-          cycleKey: `_birthday_wishes:${member.id}:${year}`,
-          sendCount: 1,
-          triggerDate: today,
-        })
-        if (!claim.claimed) {
-          stats.skipped++
-        } else {
-          // Enqueue for throttled delivery; the slot is already claimed so the
-          // log row is reconciled by the drain via finalizeSendRow.
-          const enq = await enqueueSend(supabase, {
-            gymId: gym.id,
-            memberId: member.id,
-            templateName: '_birthday_wishes',
-            context: { phone, gymName: gym.name, memberName: member.name },
-            cycleKey: `_birthday_wishes:${member.id}:${year}`,
-            triggerDate: today,
-            logRowId: claim.id,
-          })
-          if (enq.enqueued) {
-            stats.queued++
-          } else {
-            // Couldn't enqueue — release the claimed slot so the next run retries.
-            await finalizeSendRow(supabase, claim.id, { success: false, error: 'enqueue failed' })
-            stats.failed++
-          }
-        }
-      }
+      candidates.push({
+        memberId: member.id,
+        phone,
+        templateName: '_birthday_wishes',
+        cycleKey: `_birthday_wishes:${member.id}:${today.slice(0, 4)}`,
+        triggerDate: today,
+        ctx: { phone, gymName: gym.name, memberName: member.name },
+      })
     }
   }
+
+  await sendCandidates(supabase, gym, candidates, today, stats)
 }
 
 /**
@@ -874,7 +864,7 @@ function toAutomationMember(rawMember: any): AutomationMember {
 }
 
 /**
- * Send the expiry-reminder / expired templates for one member.
+ * The expiry-reminder / expired message one member may be due, if any.
  *
  * `expiredWindowDays` bounds how far past expiry the 'membership_expired'
  * template still fires: the daily cron uses the standard 18-day window; the
@@ -882,18 +872,17 @@ function toAutomationMember(rawMember: any): AutomationMember {
  * recently-lapsed imports are notified once, while members expired longer than
  * that are treated as long-inactive and skipped.
  *
- * Cadence & idempotency come from tryScheduledSend, so a send here and the
+ * Cadence & idempotency come from sendCandidates, so a send here and the
  * daily cron can never double-message the same member+template on the same day.
  */
-async function processExpiryExpired(
-  supabase: AdminClient,
+function planExpiryExpired(
   gym: GymRow,
   member: AutomationMember,
   today: string,
   stats: Stats,
   expiredWindowDays: number = REMINDER_WINDOW_DAYS,
-): Promise<void> {
-  if (!member.latest_membership) return
+): Candidate | null {
+  if (!member.latest_membership) return null
   const endDate = member.latest_membership.end_date
   const phone = member.phone
 
@@ -901,12 +890,13 @@ async function processExpiryExpired(
   // member is unaffected): no reminder at all, even for the import-time window.
   if (isExpiredBeyondReminderWindow(member.max_end_date ?? endDate, today)) {
     stats.skipped++
-    return
+    return null
   }
 
   if (isExpiringInWindow(endDate, today)) {
-    await tryScheduledSend({
-      supabase, gym, member, today,
+    return {
+      memberId: member.id,
+      phone,
       templateName: 'membership_expiry_reminder',
       cycleKey: `membership_expiry_reminder:${member.id}:${endDate}`,
       triggerDate: endDate,
@@ -918,11 +908,12 @@ async function processExpiryExpired(
         expiryDate: endDate,
         daysRemaining: daysUntil(endDate, today),
       },
-      stats,
-    })
-  } else if (isExpiredWithinWindow(endDate, today, expiredWindowDays)) {
-    await tryScheduledSend({
-      supabase, gym, member, today,
+    }
+  }
+  if (isExpiredWithinWindow(endDate, today, expiredWindowDays)) {
+    return {
+      memberId: member.id,
+      phone,
       templateName: 'membership_expired',
       cycleKey: `membership_expired:${member.id}:${endDate}`,
       triggerDate: endDate,
@@ -934,83 +925,173 @@ async function processExpiryExpired(
         expiryDate: endDate,
         memberId: formatMemberId(member.member_number),
       },
-      stats,
-    })
+    }
+  }
+  return null
+}
+
+/** Members per log read: every id (and cycle key, ~75 characters) travels in the request URL. */
+const CYCLE_KEY_CHUNK = 40
+const DUE_CHUNK = 50
+
+/**
+ * The log rows the decisions need, for all candidates of one gym at once. Throws when any read
+ * fails: an unreadable history must not count as "never sent", or members are messaged twice.
+ */
+async function readSendHistory(supabase: AdminClient, gymId: string, candidates: Candidate[], today: string) {
+  const year = today.slice(0, 4)
+  const logs = () => supabase
+    .from('whatsapp_automation_logs')
+    .select('member_id, template_name, cycle_key, send_count, status, sent_at')
+    .eq('gym_id', gymId)
+  // Ignore 'error' rows (transient/systemic failures) so they never consume a cycle slot or
+  // advance the 3-day gate: the next cron run simply retries.
+  const cycleStatuses = ['sent', 'failed', 'cancelled', 'delivery_failed']
+  const sentStatuses = ['sent', 'delivery_failed']
+
+  const cycleRows: LogRow[] = []
+  const todayRows: LogRow[] = []
+  const birthdayRows: LogRow[] = []
+  const reads: Array<() => Promise<unknown>> = []
+  // Newest first, so the first row seen for a member or cycle is its latest.
+  const read = <T>(into: LogRow[], items: T[], size: number, query: (group: T[]) => ReturnType<typeof logs>) => {
+    for (const group of chunk(items, size)) {
+      reads.push(async () => into.push(...await fetchAllRows<LogRow>((from, to) => query(group)
+        .order('sent_at', { ascending: false })
+        .order('id')
+        .range(from, to))))
+    }
+  }
+
+  const due = candidates.filter(c => c.templateName === 'payment_due_reminder')
+  const birthdays = candidates.filter(c => c.templateName === '_birthday_wishes')
+  const expiry = candidates.filter(c => c.templateName !== 'payment_due_reminder' && c.templateName !== '_birthday_wishes')
+  const cyclic = [...expiry, ...due]
+
+  read(cycleRows, expiry, CYCLE_KEY_CHUNK, group => logs()
+    .in('member_id', group.map(c => c.memberId))
+    .in('template_name', ['membership_expiry_reminder', 'membership_expired'])
+    .in('cycle_key', group.map(c => c.cycleKey))
+    .in('status', cycleStatuses))
+  // Every due row, not a date window: an exhausted cycle that dropped out of it would restart.
+  read(cycleRows, due, DUE_CHUNK, group => logs()
+    .in('member_id', group.map(c => c.memberId))
+    .eq('template_name', 'payment_due_reminder')
+    .in('status', cycleStatuses))
+  read(todayRows, [...new Set(cyclic.map(c => c.memberId))], ID_CHUNK, ids => logs()
+    .in('member_id', ids)
+    .in('template_name', ['membership_expiry_reminder', 'membership_expired', 'payment_due_reminder'])
+    .in('status', sentStatuses)
+    .gte('sent_at', `${today}T00:00:00.000Z`)
+    .lt('sent_at', `${today}T23:59:59.999Z`))
+  read(birthdayRows, birthdays.map(c => c.memberId), ID_CHUNK, ids => logs()
+    .in('member_id', ids)
+    .eq('template_name', '_birthday_wishes')
+    .in('status', sentStatuses)
+    .gte('sent_at', `${year}-01-01T00:00:00.000Z`)
+    .lte('sent_at', `${year}-12-31T23:59:59.999Z`))
+
+  await inGroups(reads, READ_CONCURRENCY, run => run())
+
+  const latestByCycle = new Map<string, LogRow>()
+  const latestDue = new Map<string, LogRow>()
+  for (const row of cycleRows) {
+    const key = `${row.member_id}|${row.cycle_key}`
+    if (!latestByCycle.has(key)) latestByCycle.set(key, row)
+    if (row.template_name === 'payment_due_reminder' && !latestDue.has(row.member_id)) latestDue.set(row.member_id, row)
+  }
+  return {
+    latestByCycle,
+    latestDue,
+    sentToday: new Set(todayRows.map(r => `${r.member_id}|${r.template_name}`)),
+    wishedThisYear: new Set(birthdayRows.map(r => r.member_id)),
   }
 }
 
+/** Candidates claimed and queued per request. */
+const CLAIM_CHUNK = 100
+
 /**
- * Attempt a scheduled cyclic send (expiry / expired / due reminders).
- * Cadence & cancellation are enforced by decideScheduledSend(); the actual
- * dispatch is deferred to the throttled queue (enqueueSend + drain).
+ * Decide, claim and queue the candidates of one gym. Cadence & cancellation are enforced by
+ * decideScheduledSend(); the actual dispatch is deferred to the throttled queue (and drain).
  */
-async function tryScheduledSend({
-  supabase,
-  gym,
-  member,
-  today,
-  templateName,
-  cycleKey,
-  triggerDate,
-  ctx,
-  stats,
-}: {
-  supabase: AdminClient
-  gym: GymRow
-  member: AutomationMember
-  today: string
-  templateName: TemplateId
-  cycleKey: string
-  triggerDate: string
-  ctx: TemplateContext
-  stats: Stats
-}): Promise<void> {
-  const state = await getCycleState(supabase, member.id, templateName, cycleKey)
-  const alreadyToday = await alreadySentToday(supabase, member.id, templateName, today)
+async function sendCandidates(
+  supabase: AdminClient,
+  gym: GymRow,
+  candidates: Candidate[],
+  today: string,
+  stats: Stats,
+): Promise<void> {
+  if (candidates.length === 0) return
+  const history = await readSendHistory(supabase, gym.id, candidates, today)
 
-  const decision = decideScheduledSend(state, { alreadySentToday: alreadyToday, today })
-  if (!decision.send) {
-    stats.skipped++
-    return
+  const toSend: Array<{ claim: ClaimParams; ctx: TemplateContext }> = []
+  for (const c of candidates) {
+    let { cycleKey, triggerDate } = c
+    let sendCount = 1
+    let metadata: Record<string, unknown> | undefined
+
+    if (c.templateName === '_birthday_wishes') {
+      if (history.wishedThisYear.has(c.memberId)) {
+        stats.skipped++
+        continue
+      }
+    } else {
+      if (c.templateName === 'payment_due_reminder') {
+        const dueKey = resolveDueCycleKey(history.latestDue.get(c.memberId), c.memberId, today)
+        if (!dueKey) {
+          stats.skipped++
+          continue
+        }
+        cycleKey = dueKey
+        triggerDate = dueKey.split(':').pop() ?? today
+      }
+      const state = getCycleState(history.latestByCycle.get(`${c.memberId}|${cycleKey}`))
+      const alreadyToday = history.sentToday.has(`${c.memberId}|${c.templateName}`)
+      if (!decideScheduledSend(state, { alreadySentToday: alreadyToday, today }).send) {
+        stats.skipped++
+        continue
+      }
+      sendCount = state.sendCount + 1
+      metadata = { daysRemaining: c.ctx.daysRemaining, dueAmount: c.ctx.dueAmount }
+    }
+
+    toSend.push({
+      claim: { gymId: gym.id, memberId: c.memberId, phone: c.phone, templateName: c.templateName, cycleKey, sendCount, triggerDate, metadata },
+      ctx: c.ctx,
+    })
   }
 
-  // Atomically claim today's slot BEFORE sending. If a concurrent run already
-  // holds it (double-fired cron), the unique index rejects this insert and we
-  // must NOT send — preventing a duplicate message.
-  const claim = await claimDailySlot(supabase, {
-    gymId: gym.id,
-    memberId: member.id,
-    phone: member.phone,
-    templateName,
-    cycleKey,
-    sendCount: state.sendCount + 1,
-    triggerDate,
-    metadata: { daysRemaining: ctx.daysRemaining, dueAmount: ctx.dueAmount },
-  })
-  if (!claim.claimed) {
-    stats.skipped++
-    return
-  }
+  // Claim and queue one chunk before claiming the next, so a run killed part-way leaves at
+  // most one chunk claimed but not queued.
+  for (const group of chunk(toSend, CLAIM_CHUNK)) {
+    // Claimed BEFORE queueing: if a concurrent run (double-fired cron) already holds a slot,
+    // the unique index rejects it and that message must NOT be queued.
+    const claims = await claimDailySlots(supabase, group.map(s => s.claim))
+    const claimed = group.flatMap((s, i) => (claims[i].claimed ? [{ ...s, logRowId: claims[i].id }] : []))
+    stats.skipped += group.length - claimed.length
 
-  // Enqueue for throttled delivery instead of sending inline. The claimed slot
-  // reserves idempotency now; the drain sends later and reconciles claim.id via
-  // finalizeSendRow (message id on success, 'failed'/'error' on failure).
-  const enq = await enqueueSend(supabase, {
-    gymId: gym.id,
-    memberId: member.id,
-    templateName,
-    context: ctx,
-    cycleKey,
-    triggerDate,
-    logRowId: claim.id,
-  })
+    // The claimed slot reserves idempotency now; the drain sends later and reconciles the log
+    // row via finalizeSendRow (message id on success, 'failed'/'error' on failure).
+    const queued = await enqueueSends(supabase, claimed.map(s => ({
+      gymId: gym.id,
+      memberId: s.claim.memberId,
+      templateName: s.claim.templateName as TemplateId,
+      context: s.ctx,
+      cycleKey: s.claim.cycleKey,
+      triggerDate: s.claim.triggerDate,
+      logRowId: s.logRowId,
+    })))
 
-  if (enq.enqueued) {
-    stats.queued++
-  } else {
-    // Couldn't enqueue — release the claimed slot so the next run retries.
-    await finalizeSendRow(supabase, claim.id, { success: false, error: 'enqueue failed' })
-    stats.failed++
+    for (const [i, s] of claimed.entries()) {
+      if (queued[i]) {
+        stats.queued++
+      } else {
+        // Couldn't enqueue — release the claimed slot so the next run retries.
+        await finalizeSendRow(supabase, s.logRowId, { success: false, error: 'enqueue failed' })
+        stats.failed++
+      }
+    }
   }
 }
 
@@ -1085,32 +1166,19 @@ export async function cancelReminderCycles({
 /** Attendance loaded for every member of a gym: enough for the 7-day board plus a margin. */
 const NUDGE_WINDOW_DAYS = 10
 /**
- * A streak that fills the whole first window may be longer than the window, so those few
- * members get a second, deeper read. A streak older than this is reported as this long.
+ * A streak that fills the whole first window may be longer than the window, so those
+ * members get a second, deeper read. A weekend off does not break a streak, so one that fills
+ * the window can hold as few as 5 check-ins; one less leaves a margin at the edge.
  */
+const STREAK_REREAD_FROM = 4
+/** A streak older than this is reported as this long. */
 const STREAK_LOOKBACK_DAYS = 400
-/** PostgREST returns at most 1000 rows per request; a busy gym has more attendance than that. */
-const PAGE_SIZE = 1000
 /** Ids per `.in()` filter, to keep the request URL short. */
 const ID_CHUNK = 100
 
 /** The scheduled nudge templates that are switched on, in priority order. Empty by default. */
 function enabledNudgeTemplates(): NudgeTemplateId[] {
   return NUDGE_PRIORITY.filter(template => isGamificationTemplateEnabled(template))
-}
-
-/** Read every row of a query, one page at a time. The query must have a stable order. */
-async function fetchAllRows<T>(
-  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>,
-): Promise<T[]> {
-  const rows: T[] = []
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await page(from, from + PAGE_SIZE - 1)
-    if (error) throw new Error(error.message ?? 'query failed')
-    const batch = (data ?? []) as T[]
-    rows.push(...batch)
-    if (batch.length < PAGE_SIZE) return rows
-  }
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -1216,7 +1284,7 @@ export async function runGamificationNudges(
   // A streak that reaches the edge of the window is cut off by it. Re-read those members
   // further back so the number in the message is the real one.
   const longStreakIds = [...rowsByMember.entries()]
-    .filter(([, rows]) => computeStreak(rows, now).streak >= NUDGE_WINDOW_DAYS - 2)
+    .filter(([, rows]) => computeStreak(rows, now).streak >= STREAK_REREAD_FROM)
     .map(([memberId]) => memberId)
   if (enabled.includes('gym_streak_at_risk') && longStreakIds.length > 0) {
     const deep = new Map<string, AttendanceStamp[]>()

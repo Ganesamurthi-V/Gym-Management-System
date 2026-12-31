@@ -17,7 +17,7 @@ export function DetailRows({ rows, className }: Readonly<{ rows: ReadonlyArray<{
   )
 }
 
-/** Tappable line with an icon and a chevron. Put it in a `tile`; it brings its own padding. */
+/** Tappable line with an icon and a chevron. Put several in a `divide-y divide-surface-border` box. */
 export function LinkRow({
   href,
   icon: Icon,
@@ -28,15 +28,15 @@ export function LinkRow({
   return (
     <Link
       href={href}
-      className="flex min-h-[64px] items-center gap-3.5 rounded-3xl px-[18px] py-3 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emphasis"
+      className="flex min-h-[60px] items-center gap-3 py-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emphasis"
     >
-      <Icon aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-600" />
+      <Icon aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-slate-900" />
       <span className="min-w-0 flex-1">
-        <span className="block text-base font-semibold leading-[22px] text-slate-900">{title}</span>
-        {detail && <span className="block text-sm leading-[19px] text-slate-500">{detail}</span>}
+        <span className="block text-base font-bold leading-[22px] text-slate-900">{title}</span>
+        {detail && <span className="block text-[15px] leading-5 text-slate-500">{detail}</span>}
       </span>
       {right && <span className="shrink-0 text-base text-slate-500">{right}</span>}
-      <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-600" />
+      <ChevronRight aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-slate-900" />
     </Link>
   )
 }

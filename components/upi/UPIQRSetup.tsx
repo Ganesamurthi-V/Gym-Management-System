@@ -12,8 +12,6 @@ import { optimisticErrorMessage, unwrapAction } from '@/lib/optimistic/errors'
 interface Props {
   /** Pre-loaded config (null if not set up yet) */
   initialConfig: UPIConfig | null
-  /** Callback after successful save/delete */
-  onConfigChange?: (config: UPIConfig | null) => void
 }
 
 type Status = 'idle' | 'scanning' | 'parsed' | 'error'
@@ -28,7 +26,7 @@ type Status = 'idle' | 'scanning' | 'parsed' | 'error'
  * The QR is decoded client-side using jsQR, then parsed via parseUPIQRCode().
  * Only normalized merchant data is stored in the database.
  */
-export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
+export default function UPIQRSetup({ initialConfig }: Props) {
   const [status, setStatus] = useState<Status>('idle')
   const [parsed, setParsed] = useState<UPIParsedData | null>(null)
   const [error, setError] = useState('')
@@ -195,7 +193,6 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
         currency: scanned.currency,
         rawParams: scanned.rawParams,
       })),
-      onSuccess: () => onConfigChange?.(newConfig),
       onRollback: err => {
         if (!mounted.current) return false
         setParsed(scanned)
@@ -216,7 +213,6 @@ export default function UPIQRSetup({ initialConfig, onConfigChange }: Props) {
       apply: () => null,
       serverAction: true,
       commit: async () => unwrapAction(await deleteUPIConfig()),
-      onSuccess: () => onConfigChange?.(null),
       onRollback: err => {
         if (!mounted.current) return false
         setError(optimisticErrorMessage(err))

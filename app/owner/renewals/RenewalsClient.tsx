@@ -40,16 +40,20 @@ async function postDecision(path: string, body?: unknown): Promise<Outcome> {
   }
 }
 
+// Built once: building costs far more than formatting, and these run for every row.
+const timestampFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+})
+const dayFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+})
+
 function fmtTimestamp(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  }).format(new Date(iso))
+  return timestampFormat.format(new Date(iso))
 }
 
 function fmtDay(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
-  }).format(new Date(iso))
+  return dayFormat.format(new Date(iso))
 }
 
 // Same rule as the server: start + months, formatted yyyy-MM-dd.
@@ -490,8 +494,9 @@ function ProofOverlay({ url, onClose }: { url: string; onClose: () => void }) {
           The proof could not be loaded. Close this and try again, or ask the member to upload it again.
         </p>
       ) : (
+        // ph-no-capture: session recordings mask text but not pictures, and a proof shows names and bank details.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt="Payment proof" onError={() => setFailed(true)} className="max-w-full max-h-full object-contain rounded-lg" onClick={e => e.stopPropagation()} />
+        <img src={url} alt="Payment proof" onError={() => setFailed(true)} className="ph-no-capture max-w-full max-h-full object-contain rounded-lg" onClick={e => e.stopPropagation()} />
       )}
     </div>,
     document.body,

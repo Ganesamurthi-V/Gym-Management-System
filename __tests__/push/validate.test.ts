@@ -1,3 +1,4 @@
+import { parse } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { isAllowedPushEndpoint, pushSubscriptionSchema } from '@/lib/push/validate'
 
@@ -40,6 +41,22 @@ describe('isAllowedPushEndpoint', () => {
     'https://fcm.googleapis.com/' + 'a'.repeat(600),
   ]
   for (const u of bad) it(`refuses ${u.slice(0, 60) || '(empty)'}`, () => expect(isAllowedPushEndpoint(u)).toBe(false))
+
+  // web-push connects with legacy url.parse, which ends the host at characters `new URL` keeps.
+  const smuggled = [...';\',!$&()*+=_~`"{}'].map(c => `https://127.0.0.1${c}.push.apple.com/x`)
+  smuggled.push(
+    'https://127.0.0.1;.notify.windows.com/x',
+    'https://127.0.0.1%3B.push.apple.com/x',
+    // Decodes to a plain-looking host for `new URL`; url.parse still stops at the '%'.
+    'https://127.0.0.1%41.push.apple.com/x',
+  )
+  for (const u of smuggled) it(`refuses ${u}`, () => expect(isAllowedPushEndpoint(u)).toBe(false))
+
+  it('every accepted URL has the same host for url.parse and new URL', () => {
+    const accepted = [...ok, ...bad, ...smuggled].filter(u => isAllowedPushEndpoint(u))
+    expect(accepted.length).toBeGreaterThanOrEqual(ok.length)
+    for (const u of accepted) expect(parse(u).hostname, u).toBe(new URL(u).hostname)
+  })
 
   it('refuses non-strings', () => {
     expect(isAllowedPushEndpoint(undefined)).toBe(false)

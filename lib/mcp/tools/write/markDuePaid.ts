@@ -72,7 +72,6 @@ export const confirmMarkDuePaid: McpToolDef<typeof confirmShape> = {
         case 'NOT_FOUND': return { ok: false, code: 'NOT_FOUND', message: 'Member not found in this gym.' }
         case 'NOTHING_DUE': return { ok: false, code: 'NOTHING_DUE', message: 'This member no longer has a pending amount. Nothing was recorded.' }
         case 'AMOUNT_EXCEEDS_DUE': return { ok: false, code: 'AMOUNT_EXCEEDS_DUE', message: `The pending amount is now only ${formatCurrency(result.pending ?? 0)}. Nothing was recorded. Create a new preview.` }
-        case 'CONFLICT': return { ok: false, code: 'CONFLICT', message: 'The balance changed while recording. Nothing was recorded. Create a new preview.' }
         default: return { ok: false, code: 'DATABASE_ERROR', message: 'Could not record the due payment. Nothing was saved. Please try again in a minute.' }
       }
     }

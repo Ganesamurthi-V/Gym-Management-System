@@ -5,7 +5,6 @@ import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { reportAlertInBackground } from '@/lib/monitoring/alert'
 import type { AlertInput } from '@/lib/monitoring/alert'
-import { mapSupabaseError } from '@/lib/utils/errorMapper'
 import { gymIsWritable } from '@/lib/subscription-utils'
 import { normalizeRequestPath } from '@/lib/activity/normalize'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -149,7 +148,18 @@ export function withAuth(
 
       alertUserId = user.id
       const rpm = options?.rateLimit ?? ROUTE_LIMITS.DEFAULT
-      const { allowed } = await checkRateLimit(user.id, routeName, rpm)
+      // Both are needed on nearly every call, so they run together. A failed gym lookup is held back until the
+      // limiter has answered, so a limited caller still gets 429.
+      log.start('GET_GYM')
+      const [{ allowed }, gymLookup] = await Promise.all([
+        checkRateLimit(user.id, routeName, rpm),
+        getGymForUser(supabase, user.id)
+          .then(
+            gym => ({ ok: true as const, gym }),
+            (error: unknown) => ({ ok: false as const, error }),
+          )
+          .finally(() => log.end('GET_GYM')),
+      ])
       if (!allowed) {
         log.summary(429)
         return NextResponse.json(
@@ -158,9 +168,8 @@ export function withAuth(
         )
       }
 
-      log.start('GET_GYM')
-      const gym = await getGymForUser(supabase, user.id)
-      log.end('GET_GYM')
+      if (!gymLookup.ok) throw gymLookup.error
+      const { gym } = gymLookup
 
       if (!gym) {
         log.summary(404)
@@ -253,12 +262,6 @@ export function apiSuccess(data: unknown, status = 200, meta?: Record<string, un
     { success: true, data, ...(meta ? { meta } : {}) },
     { status, headers: { 'Cache-Control': 'private, no-store' } }
   )
-}
-
-/** Wrap a Supabase error into an API error response */
-export function handleSupabaseError(error: { code: string; message: string }) {
-  const mapped = mapSupabaseError(error)
-  return apiError(mapped.status, mapped.code, mapped.message)
 }
 
 /** Validate UUID format */

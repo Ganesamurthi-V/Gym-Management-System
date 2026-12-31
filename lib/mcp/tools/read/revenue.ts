@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { McpContext, McpToolDef, McpToolResult } from '@/lib/mcp/types'
 import { isImportedMembership } from '@/lib/payments/import-membership'
 import { money } from '@/lib/mcp/redact'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { READ_ANNOTATIONS, addDays, istToday, queryFailed } from './shared'
 
 type Mode = 'cash' | 'upi' | 'card'
@@ -34,20 +35,25 @@ export async function collectedBetween(
 ): Promise<{ ok: true } & Collected | { ok: false; result: McpToolResult }> {
   const lo = `${from}T00:00:00+05:30`
   const hi = `${toExclusive}T00:00:00+05:30`
-  const [ms, dp, inv] = await Promise.all([
-    ctx.supabase
-      .from('memberships')
-      .select('amount, admission_fee, due_amount, payment_mode, created_at, start_date, member:members!fk_memberships_member_same_gym(is_imported)')
-      .eq('gym_id', ctx.gym.id).gte('created_at', lo).lt('created_at', hi),
-    ctx.supabase
-      .from('due_payments').select('amount, payment_mode')
-      .eq('gym_id', ctx.gym.id).gte('created_at', lo).lt('created_at', hi),
-    ctx.supabase
-      .from('inventory_sales').select('total_price, payment_mode')
-      .eq('gym_id', ctx.gym.id).gte('sold_at', lo).lt('sold_at', hi),
-  ])
-  const failed = ms.error ?? dp.error ?? inv.error
-  if (failed) return { ok: false, result: queryFailed(ctx, 'revenue', failed) }
+  let ms: unknown[]
+  let dp: Array<{ amount: number; payment_mode: string }>
+  let inv: Array<{ total_price: number; payment_mode: string }>
+  try {
+    ;[ms, dp, inv] = await Promise.all([
+      fetchAllRows((f, t) => ctx.supabase
+        .from('memberships')
+        .select('amount, admission_fee, due_amount, payment_mode, created_at, start_date, member:members!fk_memberships_member_same_gym(is_imported)')
+        .eq('gym_id', ctx.gym.id).gte('created_at', lo).lt('created_at', hi).order('id').range(f, t)),
+      fetchAllRows<{ amount: number; payment_mode: string }>((f, t) => ctx.supabase
+        .from('due_payments').select('amount, payment_mode')
+        .eq('gym_id', ctx.gym.id).gte('created_at', lo).lt('created_at', hi).order('id').range(f, t)),
+      fetchAllRows<{ total_price: number; payment_mode: string }>((f, t) => ctx.supabase
+        .from('inventory_sales').select('total_price, payment_mode')
+        .eq('gym_id', ctx.gym.id).gte('sold_at', lo).lt('sold_at', hi).order('id').range(f, t)),
+    ])
+  } catch (err) {
+    return { ok: false, result: queryFailed(ctx, 'revenue', err as Error) }
+  }
 
   const out: Collected = { total: 0, memberships: 0, dues: 0, inventory: 0, by_mode: { cash: 0, upi: 0, card: 0 }, transactions: 0 }
   const add = (kind: 'memberships' | 'dues' | 'inventory', amount: number, mode: string) => {
@@ -56,12 +62,12 @@ export async function collectedBetween(
     out.transactions += 1
     if (mode in out.by_mode) out.by_mode[mode as Mode] += amount
   }
-  for (const r of (ms.data ?? []) as unknown as Array<{ amount: number; admission_fee: number; due_amount: number; payment_mode: string; created_at: string; start_date: string; member: { is_imported?: boolean } | null }>) {
+  for (const r of ms as Array<{ amount: number; admission_fee: number; due_amount: number; payment_mode: string; created_at: string; start_date: string; member: { is_imported?: boolean } | null }>) {
     if (isImportedMembership(r)) continue
     add('memberships', r.amount + r.admission_fee - r.due_amount, r.payment_mode)
   }
-  for (const r of dp.data ?? []) add('dues', Number(r.amount), r.payment_mode)
-  for (const r of inv.data ?? []) add('inventory', Number(r.total_price), r.payment_mode)
+  for (const r of dp) add('dues', Number(r.amount), r.payment_mode)
+  for (const r of inv) add('inventory', Number(r.total_price), r.payment_mode)
   return { ok: true, ...out }
 }
 

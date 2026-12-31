@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle2, Clock, AlertCircle, Loader2, CreditCard, XCircle } from 'lucide-react'
+import { CheckCircle2, Clock, AlertCircle, Loader2, XCircle } from 'lucide-react'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { ONLINE_ATTEMPT_KEY, clearOnlineAttempt, loadOnlineAttempt, saveDraft } from './paymentDraft'
@@ -309,7 +309,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
           aria-busy={busy}
           className="pill-btn"
         >
-          {busy ? <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" /> : <CreditCard aria-hidden="true" className="h-5 w-5" />}
+          {busy && <Loader2 aria-hidden="true" className="h-5 w-5 animate-spin" />}
           {phase === 'verifying' ? 'Checking payment...' : label}
         </button>
       )}
@@ -318,7 +318,7 @@ export default function RazorpayPayButton({ label, onDone, ...target }: Props) {
         <p
           role={phase === 'error' ? 'alert' : 'status'}
           className={cn(
-            'flex items-start gap-2 rounded-2xl border font-medium',
+            'animate-soft-fade flex items-start gap-2 rounded-xl border font-medium [@media(max-height:500px)]:text-xs',
             phase === 'cancelled' ? 'px-3 py-2 text-sm' : 'p-3 text-sm',
             phase === 'applied' && 'border-emerald-200 bg-emerald-50 text-emerald-700',
             (phase === 'review' || phase === 'pending' || phase === 'cancelled') && 'border-amber-200 bg-amber-50 text-amber-700',

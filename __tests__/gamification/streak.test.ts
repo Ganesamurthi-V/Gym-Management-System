@@ -203,3 +203,38 @@ describe('streakFromDays', () => {
     expect(streakFromDays(days, ist('2026-10-12', '12:00')).streak).toBe(3)
   })
 })
+
+describe('weekends', () => {
+  // Thu 8, Fri 9, Sat 10, Sun 11, Mon 12, Tue 13 October 2026.
+  const at = (date: string, time = '10:00') => ist(date, time)
+
+  it('a Saturday and Sunday off do not break the streak', () => {
+    const days = ['2026-10-07', '2026-10-08', '2026-10-09', '2026-10-12']
+    expect(streakFromDays(days, at('2026-10-12'))).toMatchObject({ streak: 4, longestStreak: 4, streakPending: false })
+  })
+
+  it('a weekend visit counts too', () => {
+    const base = ['2026-10-08', '2026-10-09', '2026-10-12']
+    expect(streakFromDays([...base, '2026-10-10'], at('2026-10-12')).streak).toBe(4)
+    expect(streakFromDays([...base, '2026-10-11'], at('2026-10-12')).streak).toBe(4)
+    expect(streakFromDays([...base, '2026-10-10', '2026-10-11'], at('2026-10-12')).streak).toBe(5)
+  })
+
+  it('never says a streak is at risk on Saturday or Sunday', () => {
+    const days = ['2026-10-08', '2026-10-09']
+    expect(streakFromDays(days, at('2026-10-10'))).toMatchObject({ streak: 2, streakPending: false })
+    expect(streakFromDays(days, at('2026-10-11', '23:00'))).toMatchObject({ streak: 2, streakPending: false })
+    expect(streakFromDays(days, at('2026-10-12'))).toMatchObject({ streak: 2, streakPending: true })
+  })
+
+  it('a missed Monday breaks it', () => {
+    const days = ['2026-10-08', '2026-10-09', '2026-10-10']
+    expect(streakFromDays(days, at('2026-10-13'))).toMatchObject({ streak: 0, longestStreak: 3 })
+    expect(streakFromDays([...days, '2026-10-13'], at('2026-10-13')).streak).toBe(1)
+  })
+
+  it('a missed Friday breaks it, whatever happens on the weekend', () => {
+    expect(streakFromDays(['2026-10-07', '2026-10-08'], at('2026-10-10')).streak).toBe(0)
+    expect(streakFromDays(['2026-10-07', '2026-10-08', '2026-10-10'], at('2026-10-10')).streak).toBe(1)
+  })
+})

@@ -64,13 +64,7 @@ export function parseUPIQRCode(upiUri: string): UPIParseResult {
   }
 
   const queryString = normalized.substring(queryStart + 1)
-  let params: URLSearchParams
-
-  try {
-    params = new URLSearchParams(queryString)
-  } catch {
-    return { success: false, error: 'Failed to parse UPI URI parameters' }
-  }
+  const params = new URLSearchParams(queryString)
 
   // Extract the payee address (pa) — this is the only required field
   const pa = params.get('pa')?.trim()

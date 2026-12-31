@@ -115,8 +115,6 @@ export async function invalidatePattern(pattern: string): Promise<void> {
   }
 }
 
-import type { RequestLogger } from '@/lib/logger'
-
 /**
  * Schedules a cache write to run after the response is sent.
  *
@@ -145,53 +143,33 @@ async function deferCacheWrite(write: () => Promise<unknown>): Promise<void> {
 export async function cacheWrapper<T>(
   key: string,
   ttlSeconds: number,
-  fetchFn: () => Promise<T>,
-  logger?: RequestLogger
+  fetchFn: () => Promise<T>
 ): Promise<T> {
-  if (logger) logger.info('CACHE ENTER')
-  
-  try {
-    if (logger) logger.start('REDIS GET')
-    const startTime = Date.now()
-    const cachedData = await getCache<T>(key)
-    if (logger) logger.end('REDIS GET')
+  const startTime = Date.now()
+  const cachedData = await getCache<T>(key)
 
-    if (cachedData !== null) {
-      if (logger) logger.info('CACHE HIT')
-      if (logger) logger.info('RETURNING CACHED DATA')
-      logCacheMetric('HIT', key, Date.now() - startTime)
-      return cachedData
-    }
-
-    if (logger) logger.info('CACHE MISS')
-
-    // Cache Miss: Execute the database query
-    if (logger) logger.start('FETCHFN')
-    const freshData = await fetchFn()
-    if (logger) logger.end('FETCHFN')
-
-    // ── Store in cache WITHOUT blocking the response ────────────────────────
-    // The value the caller needs is already in hand, so awaiting the write only
-    // delays the render. Upstash is REST-over-HTTPS and a SET measures ~57ms
-    // against this project, which was landing on every cache miss for no gain.
-    //
-    // `after()` runs the write once the response has been sent, which is what
-    // makes it safe to skip the await on serverless — a bare floating promise can
-    // be killed when the invocation ends, losing the write and guaranteeing the
-    // next request misses too.
-    if (logger) logger.start('REDIS SET')
-    await deferCacheWrite(() => setCache(key, freshData, ttlSeconds))
-    if (logger) logger.end('REDIS SET')
-    
-    if (logger) logger.info('RETURNING FRESH DATA')
-    
-    // Backwards compatibility for global stats
-    logCacheMetric('MISS', key, Date.now() - startTime)
-    return freshData
-  } catch (error: any) {
-    if (logger) logger.error('ERROR', error)
-    throw error
+  if (cachedData !== null) {
+    logCacheMetric('HIT', key, Date.now() - startTime)
+    return cachedData
   }
+
+  // Cache Miss: Execute the database query
+  const freshData = await fetchFn()
+
+  // ── Store in cache WITHOUT blocking the response ────────────────────────
+  // The value the caller needs is already in hand, so awaiting the write only
+  // delays the render. Upstash is REST-over-HTTPS and a SET measures ~57ms
+  // against this project, which was landing on every cache miss for no gain.
+  //
+  // `after()` runs the write once the response has been sent, which is what
+  // makes it safe to skip the await on serverless — a bare floating promise can
+  // be killed when the invocation ends, losing the write and guaranteeing the
+  // next request misses too.
+  await deferCacheWrite(() => setCache(key, freshData, ttlSeconds))
+
+  // Backwards compatibility for global stats
+  logCacheMetric('MISS', key, Date.now() - startTime)
+  return freshData
 }
 
 // Internal metric logger — dev only, no global state (meaningless in serverless)

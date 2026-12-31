@@ -13,6 +13,7 @@
 import type { ImportedRow } from "@/app/owner/import/page";
 import { api } from "@/lib/api/client";
 import { personKey, repeatedRows } from "@/lib/import/existing";
+import { fetchMemberNumbers } from "@/lib/import/batches";
 
 /** Keys (see personKey) of the rows whose person is already a member of this gym. */
 export async function findExisting(rows: ImportedRow[]): Promise<Set<string>> {
@@ -29,7 +30,6 @@ export interface PipelineOptions {
 
 export interface PipelineResult {
   rows: ImportedRow[];
-  clusterInfo: null;
 }
 
 /**
@@ -48,11 +48,26 @@ export async function runImportPipeline(
   // route resolves the gym from the session, so a non-2xx response means there
   // is no usable gym context and ID assignment is skipped exactly as before.
   onStage?.("prices");
+
+  // Collect explicit numbers the file contains
+  const requestedNums = parsed
+    .map((r) => parseInt(r.member_number))
+    .filter((n) => !isNaN(n) && n > 0)
+
+  // The three questions do not depend on each other, so they go out together. The last two are only
+  // read when the prices call shows there is a gym.
+  const pricesRequest = fetch("/api/import/plan-prices");
+  // Best-effort: the preview asks again and the save checks for itself.
+  const existingRequest = findExisting(parsed).catch(() => new Set<string>());
+  const numbersRequest = fetchMemberNumbers(requestedNums);
+  // Marks a failure as handled while prices are awaited; it is still thrown where the answer is read.
+  numbersRequest.catch(() => {});
+
   let planPrices: Record<string, number> = {};
   let hasGym = false;
 
   try {
-    const res = await fetch("/api/import/plan-prices");
+    const res = await pricesRequest;
     if (res.ok) {
       hasGym = true;
       const json = await res.json();
@@ -80,27 +95,14 @@ export async function runImportPipeline(
   // ── Stage 2: ID assignment + phone dedup ──────────────────────────────────
   onStage?.("ids");
 
-  // Collect explicit numbers the file contains
-  const requestedNums = parsed
-    .map((r) => parseInt(r.member_number))
-    .filter((n) => !isNaN(n) && n > 0)
-
   let nextId = 1
   let conflictingNums = new Set<number>()
-  // Best-effort: the preview asks again and the save checks for itself.
-  const existing = hasGym ? await findExisting(parsed).catch(() => new Set<string>()) : new Set<string>()
-  const repeated = repeatedRows(parsed, r => r._status !== 'error' && r._status !== 'duplicate')
+  const existing = hasGym ? await existingRequest : new Set<string>()
+  const repeated = repeatedRows(parsed, r => r._status !== 'error')
   const leftOut = new Set(parsed.filter((r, i) => repeated.has(i) || existing.has(personKey(r) ?? '')))
 
   if (hasGym) {
-    const idRes = await fetch(
-      `/api/import/next-member-id?${new URLSearchParams({
-        ...(requestedNums.length > 0 && { requested: requestedNums.join(',') }),
-      })}`,
-    ).then(r => r.ok
-      ? r.json() as Promise<{ next_id: number; conflicts: number[] }>
-      : null
-    )
+    const idRes = await numbersRequest
 
     if (idRes) {
       nextId           = idRes.next_id
@@ -125,7 +127,7 @@ export async function runImportPipeline(
   const inOrder = [...parsed.filter(r => !leftOut.has(r)), ...leftOut]
   inOrder.forEach((r) => {
     // A row held back only for its start date still gets an ID, so fixing the date is enough.
-    if ((r._status === 'error' && !r._start_invalid) || r._status === 'duplicate') return
+    if (r._status === 'error' && !r._start_invalid) return
 
     const parsedNum = parseInt(r.member_number)
     const hasExplicitNum = !isNaN(parsedNum) && parsedNum > 0
@@ -157,5 +159,5 @@ export async function runImportPipeline(
     if (!isNaN(finalNum)) usedInFile.add(finalNum)
   })
 
-  return { rows: parsed, clusterInfo: null };
+  return { rows: parsed };
 }

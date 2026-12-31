@@ -15,20 +15,20 @@ import { getMemberAttendance } from '@/lib/member/member-data'
 
 const visit = (date: string, session = 'morning') => ({ date, session, created_at: `${date}T07:00:00+05:30` })
 
-/** "This week" on /m/attendance must be the number Home shows: attended days in the last 7, today included. */
+/** "This week" on /m/attendance must be the number Home shows: attended days from Sunday to today. */
 describe('getMemberAttendance thisWeekCount', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers(); rows.length = 0 })
 
-  it('still counts Thursday to Saturday on a Sunday', async () => {
+  it('starts again on Sunday', async () => {
     vi.setSystemTime(new Date('2026-12-27T14:00:00+05:30')) // Sunday
-    rows.push(visit('2026-12-26'), visit('2026-12-25'), visit('2026-12-24'), visit('2026-12-20'))
-    expect((await getMemberAttendance()).thisWeekCount).toBe(3)
+    rows.push(visit('2026-12-26'), visit('2026-12-25'), visit('2026-12-24'), visit('2026-12-27'))
+    expect((await getMemberAttendance()).thisWeekCount).toBe(1)
   })
 
-  it('counts the last seven days midweek, and two sessions on one day once', async () => {
+  it('counts from Sunday midweek, and two sessions on one day once', async () => {
     vi.setSystemTime(new Date('2026-12-23T14:00:00+05:30')) // Wednesday
-    rows.push(visit('2026-12-23', 'evening'), visit('2026-12-23'), visit('2026-12-17'), visit('2026-12-16'))
+    rows.push(visit('2026-12-23', 'evening'), visit('2026-12-23'), visit('2026-12-20'), visit('2026-12-19'))
     expect((await getMemberAttendance()).thisWeekCount).toBe(2)
   })
 })

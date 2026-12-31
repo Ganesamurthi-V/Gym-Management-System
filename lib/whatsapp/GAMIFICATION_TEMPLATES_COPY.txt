@@ -6,7 +6,7 @@ FOOTER: none
 BUTTONS: none
 
 BODY:
-Hi *{{1}}*! 💪 Amazing consistency! You've checked in for *{{2}}* consecutive days at *{{3}}*. 
+Hi *{{1}}*! 💪 Amazing consistency! You've built a check-in streak of *{{2}}* days at *{{3}}*.
 
 🔥 Keep your streak alive! Head to the gym today and check in to maintain your streak. Don't let your hard-earned progress break — stay consistent and keep pushing towards your fitness goals! 🚀
 
@@ -26,13 +26,13 @@ BUTTONS: none
 
 BODY:
 
-🎉 Well done, {{1}}! You've attended the gym {{2}} days 🔥 in the last 7 days and achieved your weekly goal at {{3}}!
+🎉 Well done, {{1}}! You've attended the gym {{2}} days 🔥 this week and achieved your weekly goal at {{3}}!
 
 🔥 Keep up the great work! Stay consistent, keep pushing your limits, and make every workout count. See you at the gym! 🏋️
 
 VARIABLES:
 {{1}} = Member's first name  (example: Arjun)
-{{2}} = Days attended in the last 7 days  (example: 4)
+{{2}} = Days attended this week, Sunday to Saturday  (example: 4)
 {{3}} = Gym name  (example: Iron Temple)
 
 ==========================================

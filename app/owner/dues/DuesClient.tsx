@@ -10,6 +10,7 @@ import { GymFlowAPIError } from '@/lib/api/client'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import { claimMoneyKey, planCollection, postMoney, setBalance, sumPending, type MoneySlots } from '@/lib/optimistic/money'
+import { clampPage, Pager } from '@/components/ui/Pager'
 
 interface DueMember {
   id: string
@@ -17,7 +18,6 @@ interface DueMember {
   phone: string
   member_number: number
   pending_amount: number
-  status: string
 }
 
 interface Props {
@@ -27,6 +27,8 @@ interface Props {
 
 // Outside the component: a retry after a dropped connection must reuse its key even if the page was left and reopened.
 const idemSlots: MoneySlots = new Map()
+
+const PAGE_SIZE = 50
 
 function matchesSearch(m: DueMember, search: string) {
   if (!search) return true
@@ -47,6 +49,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
   const [payAmount, setPayAmount] = useState('')
   const [payMode, setPayMode] = useState<string>('cash')
   const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
   const [formError, setFormError] = useState<string | null>(null)
   // Read by a rollback that happens after later renders.
   const openRef = useRef({ paying, searchQuery, mounted: false })
@@ -58,6 +61,23 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
   }, [])
 
   const filteredMembers = useMemo(() => members.filter(m => matchesSearch(m, searchQuery)), [members, searchQuery])
+  // The page follows the open form, so a reopened payment or a re-sorted list cannot leave it out of sight.
+  const openIndex = paying === null ? -1 : filteredMembers.findIndex(m => m.id === paying)
+  const currentPage = openIndex >= 0 ? Math.floor(openIndex / PAGE_SIZE) + 1 : clampPage(page, filteredMembers.length, PAGE_SIZE)
+  const pageMembers = filteredMembers.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+
+  function search(query: string) {
+    setSearchQuery(query)
+    setPage(1)
+    // A new search starts at page 1: close a form that would pull the list to a later page.
+    if (paying !== null && members.filter(m => matchesSearch(m, query)).findIndex(m => m.id === paying) >= PAGE_SIZE) setPaying(null)
+  }
+
+  // An unsaved form is not carried to another page. A payment being saved has no form and is not affected.
+  function turnPage(next: number) {
+    setPaying(null)
+    setPage(next)
+  }
 
   function buildDueWhatsApp(phone: string, name: string, amount: number) {
     const msg = encodeURIComponent(
@@ -85,6 +105,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
     const typed = { ...payload, amount: entered }
     const claim = claimMoneyKey(idemSlots, member.id, typed, plan.newPending)
 
+    setPage(currentPage)
     setPaying(null)
     setPayAmount('')
     setPayMode('cash')
@@ -151,7 +172,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
             type="search"
             placeholder="Search name or phone..."
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => search(e.target.value)}
             {...tourAttr('duesSearch')}
             className="input-field w-full xs:flex-1 xs:min-w-0 sm:flex-none sm:w-64"
           />
@@ -175,7 +196,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
       ) : (
         <div className="card overflow-hidden">
           <div className="space-y-3">
-            {filteredMembers.map(member => (
+            {pageMembers.map(member => (
               <div key={member.id} aria-busy={isPending(member.id)} className="card p-4 hover:shadow-md transition-shadow">
                 <div className="flex items-center gap-3">
                   <div className="hidden xs:flex w-10 h-10 bg-red-50 rounded-xl items-center justify-center flex-shrink-0">
@@ -204,7 +225,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
                       <MessageCircle className="w-4 h-4" />
                     </a>
                     <button
-                      onClick={() => { setPaying(paying === member.id ? null : member.id); setPayAmount(String(member.pending_amount)); setFormError(null) }}
+                      onClick={() => { setPage(currentPage); setPaying(paying === member.id ? null : member.id); setPayAmount(String(member.pending_amount)); setFormError(null) }}
                       disabled={isPending(member.id)}
                       className="w-8 h-8 bg-brand-500 text-white rounded-lg flex items-center justify-center hover:bg-brand-600 transition-colors disabled:opacity-60"
                     >
@@ -241,7 +262,7 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
                     >
                       <Check className="w-4 h-4" /> Collect
                     </button>
-                    <button onClick={() => setPaying(null)} className="text-sm text-slate-400 hover:text-slate-600">Cancel</button>
+                    <button onClick={() => { setPage(currentPage); setPaying(null) }} className="text-sm text-slate-400 hover:text-slate-600">Cancel</button>
                     {formError && <p role="alert" className="w-full text-sm text-red-600">{formError}</p>}
                   </div>
                 )}
@@ -250,6 +271,8 @@ export function DuesClient({ members: serverMembers, gymId }: Props) {
           </div>
         </div>
       )}
+
+      <Pager page={currentPage} pageSize={PAGE_SIZE} total={filteredMembers.length} onPage={turnPage} />
     </div>
   )
 }

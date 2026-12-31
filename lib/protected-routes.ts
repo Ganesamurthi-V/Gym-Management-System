@@ -16,11 +16,6 @@
 /** Landing route for an authenticated gym owner. */
 export const OWNER_HOME = '/owner/dashboard'
 
-/** Routes that require an authenticated gym owner. */
-export const PROTECTED_PREFIXES = [
-  '/owner',
-] as const
-
 export const AUTH_PREFIX = '/auth'
 
 /**
@@ -50,10 +45,6 @@ export function isSessionRefreshOnlyPath(pathname: string) {
   return pathname === '/oauth/consent' || pathname === '/oauth/consent/'
 }
 
-export function isProtectedPath(pathname: string) {
-  return isOwnerPath(pathname)
-}
-
 /**
  * Owner-namespaced routes that are exempt from the subscription paywall.
  *
@@ -72,16 +63,6 @@ export function isPaywallPath(pathname: string) {
 /** The first-run setup page: the only page an owner with onboarding unfinished may stay on. */
 export function isOnboardingPath(pathname: string) {
   return pathname.startsWith('/owner/onboarding')
-}
-
-/**
- * True when the subscription paywall should be enforced for this path.
- */
-export function needsSubscriptionGuard(pathname: string) {
-  return (
-    isProtectedPath(pathname) &&
-    !SUBSCRIPTION_EXEMPT_PREFIXES.some((p) => pathname.startsWith(p))
-  )
 }
 
 /**

@@ -2,9 +2,10 @@ import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { withAuth, apiError, apiSuccess } from '@/lib/api/withAuth'
 import { loadMemberKeys } from '@/lib/import/existing-members'
-import { MAX_IMPORT_ROWS } from '@/lib/import/schema'
 
-const schema = z.object({ keys: z.array(z.string().max(400)).max(MAX_IMPORT_ROWS) })
+/** The whole sheet is asked about at once, not one save group: the keys are only looked up in a set held in memory. */
+const MAX_KEYS = 10_000
+const schema = z.object({ keys: z.array(z.string().max(400)).max(MAX_KEYS) })
 
 /** Which people of an import file the gym already has (see lib/import/existing.ts for the keys). Reads only. */
 export const POST = withAuth('IMPORT_EXISTING', async (req: NextRequest, { supabase, gym, log }) => {

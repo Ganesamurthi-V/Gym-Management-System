@@ -7,7 +7,11 @@ export interface Assignments {
 }
 
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])]
-const without = (a: string[], b: string[]) => a.filter(id => !b.includes(id))
+// A Set: both lists can hold thousands of members.
+const without = (a: string[], b: string[]) => {
+  const drop = new Set(b)
+  return a.filter(id => !drop.has(id))
+}
 
 export function assignMembers(value: Assignments, ids: string[], saving = false): Assignments {
   return { assigned: union(value.assigned, ids), saving: saving ? union(value.saving, ids) : value.saving }

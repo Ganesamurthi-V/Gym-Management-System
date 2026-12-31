@@ -189,7 +189,8 @@ interface Props {
   newId?: string;
   programData: any;
   initialSchedule?: Record<string, ExerciseInstance[]>;
-  onBack: () => void;
+  /** Hands the schedule to the parent: this component unmounts, and unsaved work lives only here. */
+  onBack: (schedule: Record<string, ExerciseInstance[]>) => void;
 }
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -609,7 +610,7 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
                         
                         {/* Rows */}
                         {currentSets.map((set, setIdx) => (
-                          <div key={setIdx} className="flex gap-2 items-center group/row">
+                          <div key={setIdx} className="flex gap-2 items-center">
                             <div className="w-8 flex-shrink-0 flex items-center justify-center h-9 text-xs font-bold text-slate-400">
                               {setIdx + 1}
                             </div>
@@ -658,7 +659,7 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
 
             {/* Smart Search Autocomplete */}
             {(showSearch || exercises[activeDay].length > 0) && (
-              <div className="mt-8 group/search">
+              <div className="mt-8">
                 <div className="relative">
                   <div className="absolute left-4 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center">
                     <Search className="w-4 h-4 text-slate-400" />
@@ -765,7 +766,7 @@ export default function ExerciseBuilder({ programId, newId, programData, initial
             </button>
             <div className="flex gap-2">
               <button 
-                onClick={onBack} 
+                onClick={() => onBack(exercises)} 
                 disabled={isPublishing || isSavingDraft}
                 className="flex-1 py-2.5 text-sm font-bold text-slate-600 bg-surface border border-slate-200 rounded-xl shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
               >

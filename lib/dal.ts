@@ -68,7 +68,9 @@ export const getAuthUser = cache(async () => {
 // access-control critical — caching them is what caused the historical paywall
 // bypass and "stuck on expired page" bugs. Wrapping in React `cache()` still
 // deduplicates within a single render pass (AppShell + layout + page all share
-// one query) without ever serving a cross-request cached result.
+// one query) without ever serving a cross-request cached result, so a ban or an
+// expiry takes effect on the very next navigation. `is_active` covers
+// login_disabled too: a database trigger keeps login_disabled = NOT is_active.
 export type GymCoreRow = {
   id: string
   name: string
@@ -115,35 +117,6 @@ export const getGym = cache(async (userId: string) => {
   }
 })
 
-// ── Gym subscription state (always fresh) ─────────────────────────────────────
-// Reads from the same uncached getGymCore query, so it keeps its freshness
-// guarantee while no longer costing a second round trip.
-export const getGymSubscription = cache(async (userId: string) => {
-  const { gym, error } = await getGymCore(userId)
-  if (!gym) return { gym: null, error }
-  return {
-    gym: {
-      id: gym.id,
-      owner_id: gym.owner_id,
-      subscription_status: gym.subscription_status,
-      plan_type: gym.plan_type,
-      trial_ends_at: gym.trial_ends_at,
-      subscription_ends_at: gym.subscription_ends_at,
-    },
-    error,
-  }
-})
-
-// ── is_active check (always fresh) ───────────────────────────────────────────
-// Determines whether the gym account is allowed to log in at all (admin ban). Only
-// gyms.is_active is read; it covers login_disabled too, because the database keeps
-// login_disabled as a mirror of NOT is_active (trigger). Served from the same uncached
-// row, so a ban still takes effect on the very next navigation.
-export const getGymIsActive = cache(async (userId: string) => {
-  const { gym, error } = await getGymCore(userId)
-  return { isActive: gym?.is_active ?? true, error }
-})
-
 // ── Unread admin messages ─────────────────────────────────────────────────────
 // REMOVED from the server render path.
 //
@@ -161,8 +134,8 @@ export const getGymIsActive = cache(async (userId: string) => {
 // to be decided before any HTML is streamed.
 
 // ── Subscription state helper ─────────────────────────────────────────────────
-// Computes the effective subscription state from either a full gym row or the
-// narrow subscription row returned by getGymSubscription().
+// Computes the effective subscription state from a full gym row or from just its
+// subscription columns.
 type GymSubFields = {
   subscription_status?: string | null
   plan_type?: string | null

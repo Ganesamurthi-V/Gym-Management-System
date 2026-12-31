@@ -8,6 +8,7 @@
 
 import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { leaderboardRpcArgs, mapLeaderboard } from '@/lib/gamification/mapLeaderboard'
 import { GAMIFICATION_SETTINGS_COLUMNS, normalizeSettings } from '@/lib/gamification/settings'
 import type { GamificationSettings, LeaderboardBoard, LeaderboardRow } from '@/lib/gamification/types'
@@ -18,7 +19,6 @@ import type {
   InvitationStatus,
   MemberAppData,
   MemberPortalRow,
-  Paginated,
 } from '@/types/member-app'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -34,23 +34,28 @@ function toInvitationStatus(raw: string): InvitationStatus {
   return valid.includes(raw as InvitationStatus) ? (raw as InvitationStatus) : 'not_sent'
 }
 
-function isoDate(d: string | null): string | null {
-  return d ? new Date(d).toISOString().slice(0, 10) : null
-}
-
 // ─── Section 2 — Member Portal Management ────────────────────────────────────
 
 export async function getMemberPortalRows(gymId: string): Promise<MemberPortalRow[]> {
   const supabase = await createClient()
 
-  const { data, error } = await supabase
+  // Every member: the page's totals are counted from these rows. A failed read throws to error.tsx.
+  const data = await fetchAllRows<{
+    id: string
+    name: string
+    member_number: number
+    phone: string
+    portal_enabled: boolean
+    portal_suspended: boolean
+    invitation_status: string
+    last_portal_login: string | null
+  }>((from, to) => supabase
     .from('members')
-    .select('id, name, member_number, phone, portal_enabled, portal_suspended, invitation_status, portal_activated_at, last_portal_login')
+    .select('id, name, member_number, phone, portal_enabled, portal_suspended, invitation_status, last_portal_login')
     .eq('gym_id', gymId)
     .order('created_at', { ascending: false })
-    .limit(200)
-
-  if (error || !data) return []
+    .order('id')
+    .range(from, to))
 
   return data.map(row => ({
     memberId: row.id,
@@ -59,43 +64,9 @@ export async function getMemberPortalRows(gymId: string): Promise<MemberPortalRo
     phone: row.phone,
     portalStatus: toPortalStatus(row),
     invitationStatus: toInvitationStatus(row.invitation_status),
-    activatedOn: isoDate(row.portal_activated_at),
     lastLogin: row.last_portal_login ?? null,
     suspended: row.portal_suspended,
   }))
-}
-
-export async function getMemberPortalPage(
-  gymId: string,
-  page = 1,
-  pageSize = 10,
-): Promise<Paginated<MemberPortalRow>> {
-  const supabase = await createClient()
-  const from = (page - 1) * pageSize
-  const to = from + pageSize - 1
-
-  const { data, count, error } = await supabase
-    .from('members')
-    .select('id, name, member_number, phone, portal_enabled, portal_suspended, invitation_status, portal_activated_at, last_portal_login', { count: 'exact' })
-    .eq('gym_id', gymId)
-    .order('created_at', { ascending: false })
-    .range(from, to)
-
-  if (error || !data) return { rows: [], total: 0, page, pageSize }
-
-  const rows: MemberPortalRow[] = data.map(row => ({
-    memberId: row.id,
-    memberName: row.name,
-    memberNumber: row.member_number,
-    phone: row.phone,
-    portalStatus: toPortalStatus(row),
-    invitationStatus: toInvitationStatus(row.invitation_status),
-    activatedOn: isoDate(row.portal_activated_at),
-    lastLogin: row.last_portal_login ?? null,
-    suspended: row.portal_suspended,
-  }))
-
-  return { rows, total: count ?? 0, page, pageSize }
 }
 
 // ─── Section 7 — Gamification (computed from attendance + memberships) ────────
@@ -215,7 +186,6 @@ export async function getGamificationSummary(gymId: string): Promise<Gamificatio
     badgesUnlocked: totalBadges,
     activeStreaks,
     checkedInLast7Days,
-    leaderboardsEnabled: settings.leaderboardsEnabled,
     settings,
     awards,
     periods: { week: awardPeriodLabel('week', now), month: awardPeriodLabel('month', now) },
@@ -224,10 +194,10 @@ export async function getGamificationSummary(gymId: string): Promise<Gamificatio
 
 /**
  * First page of the default board ("Last 7 days") so the preview paints with
- * data; `useLeaderboard` takes over and polls from there. `_gymId` is unused:
- * the RPC resolves the gym from the session.
+ * data; `useLeaderboard` takes over and polls from there. The RPC resolves the
+ * gym from the session.
  */
-export async function getLeaderboard(_gymId: string): Promise<LeaderboardRow[]> {
+export async function getLeaderboard(): Promise<LeaderboardRow[]> {
   return getBoard('week', OWNER_BOARD_LIMIT)
 }
 
@@ -252,14 +222,11 @@ export async function getLeaderboard(_gymId: string): Promise<LeaderboardRow[]> 
 
 // ─── Aggregate loader ────────────────────────────────────────────────────────
 
-export async function getMemberAppData(
-  gymId: string,
-  _gymName?: string,
-): Promise<MemberAppData> {
+export async function getMemberAppData(gymId: string): Promise<MemberAppData> {
   const [portalRows, gamification, leaderboard] = await Promise.all([
     getMemberPortalRows(gymId),
     getGamificationSummary(gymId),
-    getLeaderboard(gymId),
+    getLeaderboard(),
   ])
 
   return { portalRows, gamification, leaderboard }

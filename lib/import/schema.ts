@@ -8,8 +8,9 @@
  */
 import { z } from 'zod'
 import { MAX_PLAN_MONTHS, MIN_START_YEAR, planForMonths } from '@/lib/import/membershipDates'
+import { IMPORT_BATCH_SIZE } from '@/lib/import/batches'
 
-export const MAX_IMPORT_ROWS = 500
+export const MAX_IMPORT_ROWS = IMPORT_BATCH_SIZE
 /** Raw request body cap for the confirm route (500 rows is well under 300 KB). */
 export const MAX_CONFIRM_BODY_BYTES = 1_000_000
 
@@ -18,7 +19,6 @@ export const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024
 /** Rows the sheet may hold before we stop reading it (confirm still caps at 500 per request). */
 export const MAX_SHEET_ROWS = 50_000
 export const MAX_SHEET_COLUMNS = 60
-export const MAX_IMPORT_CELL_LENGTH = 500
 /** Uncompressed xlsx size guard: a zip bomb is small on disk and huge once inflated. */
 export const MAX_XLSX_UNCOMPRESSED_BYTES = 80 * 1024 * 1024
 
@@ -126,4 +126,3 @@ export const importConfirmSchema = z.object({
   rows: z.array(importRowSchema).min(1, 'Rows are required').max(MAX_IMPORT_ROWS, `Maximum ${MAX_IMPORT_ROWS} rows per import`),
 })
 
-export type ImportRow = z.infer<typeof importRowSchema>

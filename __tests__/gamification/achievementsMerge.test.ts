@@ -21,7 +21,6 @@ function achievement(id: string, unlocked: boolean, extra: Partial<Achievement> 
     category: 'streak',
     rarity: 'common',
     requirement: 3,
-    icon: '',
     unlocked,
     ...extra,
   }

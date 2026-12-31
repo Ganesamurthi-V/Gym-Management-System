@@ -10,10 +10,13 @@
  *    after midnight keeps yesterday's streak alive. If yesterday already has a
  *    row, it counts for the new day. A row whose save date differs from its
  *    `date` was back/forward-dated by the owner and is taken as-is.
- * 3. A streak is alive while its most recent attended day is >= gymToday - 1,
- *    where gymToday is the IST date of (now - 5h). Otherwise it is 0.
+ * 3. Every attended day counts, Saturday and Sunday included, but only a missed
+ *    weekday (Monday to Friday) breaks a streak. It is alive until gymToday
+ *    passes `streakNextDue` of its last attended day, where gymToday is the IST
+ *    date of (now - 5h). Otherwise it is 0.
  * 4. Today is never counted in advance. `streakPending` is true when the streak
- *    is alive but nothing is recorded for the real IST calendar today.
+ *    is alive but nothing is recorded for the real IST calendar today. Never on
+ *    a Saturday or Sunday: a day off cannot put a streak at risk.
  *
  * The 5 hours is DAY_ROLLOVER_GRACE_HOURS and is intentionally silent: the UI
  * shows only the streak and the pending flag, never the tolerance or how long
@@ -21,7 +24,7 @@
  */
 
 import { DAY_ROLLOVER_GRACE_HOURS } from './constants'
-import { addDays, gymToday, istDateOf, istMinutesOfDay, istToday } from './periods'
+import { addDays, gymToday, isWeekend, istDateOf, istMinutesOfDay, istToday, streakNextDue } from './periods'
 import type { AttendanceStamp, DateString, StreakResult } from './types'
 
 /**
@@ -53,12 +56,12 @@ export function attendedDays(rows: readonly AttendanceStamp[]): DateString[] {
   return [...days].sort()
 }
 
-/** Lengths of consecutive-day runs, with each run's last day. Input must be sorted ascending and distinct. */
+/** Attended days in each unbroken run (rule 3), with the run's last day. Input must be sorted ascending and distinct. */
 function runsOf(days: readonly DateString[]): Array<{ length: number; lastDay: DateString }> {
   const runs: Array<{ length: number; lastDay: DateString }> = []
   for (const day of days) {
     const last = runs[runs.length - 1]
-    if (last && addDays(last.lastDay, 1) === day) {
+    if (last && day <= streakNextDue(last.lastDay)) {
       last.length++
       last.lastDay = day
     } else {
@@ -90,10 +93,10 @@ export function streakFromDays(
     return { streak: 0, streakPending: false, longestStreak: 0, lastAttendedDay: null, attendedToday: false }
   }
 
-  const alive = current.lastDay >= addDays(reference, -1)
+  const alive = reference <= streakNextDue(current.lastDay)
   return {
     streak: alive ? current.length : 0,
-    streakPending: alive && current.lastDay < today,
+    streakPending: alive && current.lastDay < today && !isWeekend(today),
     longestStreak,
     lastAttendedDay: current.lastDay,
     attendedToday: current.lastDay === today,

@@ -7,9 +7,7 @@
  * even run. (`next.config.js` also strips `console.log` from production
  * builds, but gating here avoids the work entirely.)
  *
- * This is deliberately separate from `lib/performance.ts` (the
- * `PerformanceMetrics` class used by API routes for Server-Timing headers) —
- * these helpers are for wrapping individual awaits inside Server Components.
+ * These helpers are for wrapping individual awaits inside Server Components.
  */
 
 const ENABLED = process.env.NODE_ENV === 'development'

@@ -46,7 +46,6 @@ const EXCEPTIONS: Record<string, string> = {
   'subscription/request/route.ts': 'renewal, must stay open for a lapsed gym',
   'subscription/status/route.ts': 'paywall status read, must stay open',
   'support/clear/route.ts': 'support, open for a lapsed gym by design',
-  'support/message/[id]/route.ts': 'support, open for a lapsed gym by design',
   'support/ticket/route.ts': 'support, open for a lapsed gym by design',
 }
 

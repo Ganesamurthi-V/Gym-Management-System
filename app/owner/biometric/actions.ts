@@ -5,12 +5,13 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAuthUser, getGymCore } from '@/lib/dal'
-import { replayUnmappedPunches } from '@/lib/devices/processPunch'
+import { replayUnmappedPins, replayUnmappedPunches } from '@/lib/devices/processPunch'
 import { isValidTimeZone } from '@/lib/devices/time'
 import { enqueueDeviceCommand } from '@/lib/devices/commands'
 import { normalizeSerial, SERIAL_RE, pinToMemberNumber } from '@/lib/devices/ui'
 import { gymIsWritable, gymMayUseBiometric, biometricDeviceLimit, BIOMETRIC_NOT_INCLUDED_MESSAGE } from '@/lib/subscription-utils'
 import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 export type ActionResult<T = unknown> = { ok: boolean; error?: string; data?: T }
 
@@ -22,6 +23,13 @@ const tzSchema = z.string().trim().min(1).max(64)
 // The serial is the only credential, so a gym cannot hold many devices or register them in bulk.
 // The per-gym limit comes from the plan (biometricDeviceLimit).
 const MAX_DEVICES_PER_HOUR = 3
+
+// Auto match: how many punches are searched for pins, and how much goes into one request. The map chunk is
+// small because each one is replayed before the next is linked: if the request dies, a rerun skips linked
+// pins, so this is the most members whose old punches can be left unapplied.
+const MATCH_PUNCH_LIMIT = 5000
+const MATCH_LOOKUP_CHUNK = 200
+const MATCH_MAP_CHUNK = 50
 
 const NOT_SIGNED_IN: ActionResult<never> = { ok: false, error: 'Please sign in again.' }
 const GENERIC: ActionResult<never> = { ok: false, error: 'Something went wrong. Please try again.' }
@@ -178,38 +186,66 @@ export async function autoMatchByMemberNumber(deviceId: string): Promise<ActionR
   if (devErr) return GENERIC
   if (!dev) return { ok: false, error: 'Device not found.' }
 
-  const [punches, mapped] = await Promise.all([
+  const lists = await Promise.all([
     // Any state: an unlinked ID's old punches are "applied", not "unmapped". Already-linked pins are skipped below.
-    supabase.from('device_punches').select('pin').eq('device_id', deviceId).eq('gym_id', gymId).limit(5000),
-    supabase.from('device_user_map').select('pin').eq('device_id', deviceId).eq('gym_id', gymId),
-  ])
-  if (punches.error || mapped.error) return GENERIC
+    fetchAllRows<{ pin: string }>((from, to) => from >= MATCH_PUNCH_LIMIT
+      ? Promise.resolve({ data: [], error: null })
+      : supabase.from('device_punches').select('pin').eq('device_id', deviceId).eq('gym_id', gymId)
+        .order('punched_at', { ascending: false }).order('id').range(from, to)),
+    fetchAllRows<{ pin: string }>((from, to) => supabase
+      .from('device_user_map').select('pin').eq('device_id', deviceId).eq('gym_id', gymId).order('pin').range(from, to)),
+  ]).catch(() => null)
+  if (!lists) return GENERIC
+  const [punches, mapped] = lists
 
-  const alreadyMapped = new Set((mapped.data ?? []).map(r => r.pin as string))
+  const alreadyMapped = new Set(mapped.map(r => r.pin))
   const numberToPin = new Map<number, string>()
-  for (const r of punches.data ?? []) {
-    const pin = r.pin as string
+  for (const { pin } of punches) {
     const n = pinToMemberNumber(pin)
     if (n !== null && !alreadyMapped.has(pin) && !numberToPin.has(n)) numberToPin.set(n, pin)
   }
   if (numberToPin.size === 0) return done({ matched: 0 })
 
-  const { data: members, error: memErr } = await supabase
-    .from('members').select('id, member_number').eq('gym_id', gymId).in('member_number', [...numberToPin.keys()])
-  if (memErr) return GENERIC
+  const numbers = [...numberToPin.keys()]
+  const links: { gym_id: string; device_id: string; pin: string; member_id: string }[] = []
+  for (let i = 0; i < numbers.length; i += MATCH_LOOKUP_CHUNK) {
+    const { data: members, error: memErr } = await supabase
+      .from('members').select('id, member_number').eq('gym_id', gymId)
+      .in('member_number', numbers.slice(i, i + MATCH_LOOKUP_CHUNK))
+    if (memErr) return GENERIC
+    for (const m of members ?? []) {
+      const pin = numberToPin.get(m.member_number as number)
+      if (pin) links.push({ gym_id: gymId, device_id: deviceId, pin, member_id: m.id as string })
+    }
+  }
 
   let matched = 0
+  let failure: { error: unknown } | null = null
   const admin = createAdminClient()
-  for (const m of members ?? []) {
-    const pin = numberToPin.get(m.member_number as number)
-    if (!pin) continue
-    const { error } = await supabase.from('device_user_map').insert({
-      gym_id: gymId, device_id: deviceId, pin, member_id: m.id,
-    })
-    if (error) continue
-    matched += 1
-    await replayUnmappedPunches(admin, { gymId, deviceId, pin, memberId: m.id as string })
+  for (let i = 0; i < links.length; i += MATCH_MAP_CHUNK) {
+    const chunk = links.slice(i, i + MATCH_MAP_CHUNK)
+    // Owner client, so RLS applies. Only rows actually inserted come back.
+    const { data, error } = await supabase.from('device_user_map')
+      .upsert(chunk, { onConflict: 'device_id,pin', ignoreDuplicates: true })
+      .select('pin, member_id')
+    let linked = (data ?? []) as { pin: string; member_id: string }[]
+    // One refused row rejects the whole statement, so link this chunk one by one instead.
+    if (error) {
+      linked = []
+      for (const row of chunk) {
+        const { error: rowError } = await supabase.from('device_user_map').insert(row)
+        if (!rowError) linked.push(row)
+      }
+    }
+    if (linked.length === 0) continue
+    matched += linked.length
+    try {
+      await replayUnmappedPins(admin, { gymId, deviceId, links: linked.map(r => ({ pin: r.pin, memberId: r.member_id })) })
+    } catch (e) {
+      failure ??= { error: e }
+    }
   }
+  if (failure) throw failure.error
   return done({ matched })
 }
 

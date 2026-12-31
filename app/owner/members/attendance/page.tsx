@@ -5,6 +5,7 @@ import { addDaysIso } from '@/lib/progress/plan'
 import { todayIST } from '@/lib/utils'
 import { AttendanceLogClient } from './AttendanceLogClient'
 import { RequestLogger, apiLogger } from '@/lib/logger'
+import { readAttendanceLog } from '@/lib/attendance/log'
 
 export const revalidate = 0
 
@@ -14,22 +15,11 @@ async function getAttendanceLogs(gymId: string, logger: RequestLogger) {
 
   logger.start('FETCH_LOGS')
   // Fetch the last 7 days by default to keep the initial load fast
-  const { data: logs, error } = await supabase
-    .from('attendance')
-    .select(`
-      id, member_id, gym_id, date, created_at, check_out_time, session,
-      members!fk_attendance_member_same_gym ( id, name, member_number, phone )
-    `)
-    .eq('gym_id', gymId)
-    .gte('date', addDaysIso(todayIST(), -7))
-    .order('date', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(1000)
+  const logs = await readAttendanceLog(supabase, gymId, { start: addDaysIso(todayIST(), -7) })
 
   logger.end('FETCH_LOGS')
-  if (error) throw error
 
-  return logs ?? []
+  return logs
 }
 
 export default async function AttendanceLogPage() {
@@ -40,12 +30,12 @@ export default async function AttendanceLogPage() {
     const { gym } = await requireOwnerAccess()
     logger.end('AUTH')
 
-    const logs = await getAttendanceLogs(gym.id, logger)
+    const { rows, cut } = await getAttendanceLogs(gym.id, logger)
     logger.summary(200)
 
     return (
       <Suspense fallback={<div className="p-8 text-center text-slate-500">Loading attendance...</div>}>
-        <AttendanceLogClient initialLogs={logs} gymId={gym.id} />
+        <AttendanceLogClient initialLogs={rows} initialCut={cut} gymId={gym.id} />
       </Suspense>
     )
   } catch (error: any) {

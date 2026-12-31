@@ -9,7 +9,6 @@ import { formatCurrency } from '@/lib/utils'
 
 export type RawMembershipRow = {
   plan?: string | null
-  category?: string | null
   start_date?: string | null
   end_date?: string | null
   amount?: number | null

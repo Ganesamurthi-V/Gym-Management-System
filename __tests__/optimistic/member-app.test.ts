@@ -20,7 +20,6 @@ const row = (memberId: string, over: Partial<PortalRow> = {}): PortalRow => ({
   phone: '9000000000',
   portalStatus: 'enabled',
   invitationStatus: 'activated',
-  activatedOn: null,
   lastLogin: null,
   suspended: false,
   ...over,

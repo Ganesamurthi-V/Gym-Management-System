@@ -1,19 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, FlatList, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
+import { View, FlatList, RefreshControl, ActivityIndicator } from 'react-native';
 
-import { CacheKeys, hydrate, invalidate, optimistic } from '@/lib/cache';
-import { useCacheValue, useCachedQuery } from '@/lib/use-cached-query';
+import { CacheKeys, invalidate, optimistic } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
 import { useAppTheme } from '@/lib/theme';
 import { useEmailRefresher, useOpenEmailThreads } from '@/lib/email-sync';
 import {
   fetchEmailThreads, deleteEmailThread, deleteAllEmailThreads, setEmailThreadStatus,
   type EmailThread, type EmailThreadStatus, type EmailThreadsResponse,
 } from '@/lib/api';
-import { byNewest, listCleared, threadMoved, threadRemoved, type UnsentEmail } from '@/lib/email-optimistic';
+import {
+  byNewest, listCleared, registerOlderRows, threadMoved, threadRemoved, type UnsentEmail,
+} from '@/lib/email-optimistic';
+import { dropUnsent, useUnsent } from '@/lib/unsent';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
+import { UnsentCard } from '@/components/dashboard/UnsentCard';
 import { EmailRow } from '@/components/EmailRow';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Text } from '@/components/ui/text';
@@ -29,7 +32,8 @@ type Props = TabScreenProps<'Inbox'>;
  * The first page of each list comes from the shared cache, so switching to this tab paints
  * at once and a new message arrives through the single realtime subscription in
  * email-sync.ts. Older pages load on scroll and live only in this screen's state, where the
- * cache cannot roll them back, so each action on them is undone here if the server refuses.
+ * cache cannot roll them back, so each action on them (here or on the thread screen) is undone
+ * by hand if the server refuses.
  */
 export default function InboxScreen({ navigation }: Props) {
   const { colors } = useAppTheme();
@@ -104,37 +108,46 @@ export default function InboxScreen({ navigation }: Props) {
   const firstIds = new Set(first.map(t => t.id));
   const threads = [...first, ...extra.filter(t => !firstIds.has(t.id))];
 
-  /** Takes a row out of the older pages at once, and returns how to put it back. */
-  const dropOlder = useCallback((t: EmailThread) => {
-    if (!extra.some(x => x.id === t.id)) return () => {};
+  /** Changes or removes (null) a row of the older pages at once, and returns how to undo it. */
+  const extraRef = useRef(extra);
+  extraRef.current = extra;
+  const changeOlder = useCallback((id: string, apply: (row: EmailThread) => EmailThread | null) => {
+    const row = extraRef.current.find(x => x.id === id);
+    const next = row && apply(row);
+    if (!row || next === row) return () => {};
     const asked = generation.current;
-    setExtra(prev => prev.filter(x => x.id !== t.id));
+    setExtra(prev => (next ? prev.map(x => (x.id === id ? next : x)) : prev.filter(x => x.id !== id)));
     return () => {
       if (asked !== generation.current) return;
-      setExtra(prev => [...prev.filter(x => x.id !== t.id), t].sort(byNewest));
+      setExtra(prev => {
+        // A changed row is only restored while it is still there as this change left it.
+        if (next) return prev.map(x => (x === next ? row : x));
+        return prev.some(x => x.id === id) ? prev : [...prev, row].sort(byNewest);
+      });
     };
-  }, [extra]);
+  }, []);
+  useEffect(() => registerOlderRows(changeOlder), [changeOlder]);
 
   const onDeleteOne = useCallback((t: EmailThread) => {
-    const putBack = dropOlder(t);
+    const putBack = changeOlder(t.id, () => null);
     optimistic(threadRemoved(t.id), () => deleteEmailThread(t.id), `email-thread:${t.id}`)
       .then(() => invalidate(CacheKeys.emailThread(t.id)))
       .catch(e => {
         putBack();
         toast.show(`Could not delete: ${e?.message ?? 'Please try again.'}`, 'error');
       });
-  }, [dropOlder]);
+  }, [changeOlder]);
 
   // Swipe left: archive (from Inbox) or move back to the inbox (from Archived).
   const onMoveOne = useCallback((t: EmailThread) => {
     const target: EmailThreadStatus = status === 'open' ? 'archived' : 'open';
-    const putBack = dropOlder(t);
+    const putBack = changeOlder(t.id, () => null);
     optimistic(threadMoved(t, target), () => setEmailThreadStatus(t.id, target), `email-thread:${t.id}`)
       .catch(e => {
         putBack();
         toast.show(`Could not move: ${e?.message ?? 'Please try again.'}`, 'error');
       });
-  }, [status, dropOlder]);
+  }, [status, changeOlder]);
 
   const onDeleteAll = useCallback(async () => {
     const label = status === 'open' ? 'Inbox' : 'Archived';
@@ -158,9 +171,8 @@ export default function InboxScreen({ navigation }: Props) {
       });
   }, [status, confirm, extra, olderCursor, resetOlder]);
 
-  // A new email that failed to send, kept until it is opened again.
-  const unsent = useCacheValue<UnsentEmail[]>(CacheKeys.unsent('email'));
-  useEffect(() => { hydrate(CacheKeys.unsent('email')); }, []);
+  // New emails that failed to send, each kept until it is sent again or thrown away.
+  const unsent = useUnsent<UnsentEmail>('email');
 
   return (
     <View className="flex-1 bg-background">
@@ -199,18 +211,17 @@ export default function InboxScreen({ navigation }: Props) {
         onEndReached={loadMore}
         onEndReachedThreshold={0.4}
         ListHeaderComponent={
-          unsent?.length ? (
-            <Card className="mx-4 mb-2 gap-0 bg-destructive/10 py-0">
-              <Pressable
-                className="flex-row items-center gap-2 px-3 py-3"
-                onPress={() => navigation.navigate('EmailCompose')}
-                accessibilityRole="button"
-              >
-                <Icon name="alert-circle" size={14} className="text-destructive" />
-                <Text className="flex-1 text-xs font-bold text-destructive">An email was not sent. Tap to review</Text>
-              </Pressable>
-            </Card>
-          ) : undefined
+          <>
+            {unsent.map(u => (
+              <UnsentCard
+                key={u.id}
+                className="mx-4 mb-2"
+                preview={[u.contact?.name || u.contact?.email, u.subject].filter(Boolean).join(': ')}
+                onOpen={() => navigation.navigate('EmailCompose', { unsentId: u.id })}
+                onDiscard={() => dropUnsent('email', u.id)}
+              />
+            ))}
+          </>
         }
         renderItem={({ item }) => (
           <SwipeToDelete

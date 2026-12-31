@@ -83,8 +83,8 @@ const chains = new Map<string, Promise<unknown>>();
 
 const DISK_PREFIX = 'gfcache:';
 
-/** Keys already read from disk, so the async hydrate is attempted only once each. */
-const hydrated = new Set<string>();
+/** The disk read of each key, so it happens once and a second caller waits for the same one. */
+const hydrated = new Map<string, Promise<boolean>>();
 
 function emit(key: string) {
   views.delete(key);
@@ -146,9 +146,16 @@ export function write<T>(key: string, data: T) {
  * A disk value never overwrites a newer in-memory one: hydration races the first
  * network response, and on a fast connection the response can land first.
  */
-export async function hydrate(key: string): Promise<boolean> {
-  if (hydrated.has(key)) return false;
-  hydrated.add(key);
+export function hydrate(key: string): Promise<boolean> {
+  let read = hydrated.get(key);
+  if (!read) {
+    read = readDisk(key);
+    hydrated.set(key, read);
+  }
+  return read;
+}
+
+async function readDisk(key: string): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(DISK_PREFIX + key);
     if (!raw) return false;
@@ -302,6 +309,8 @@ export const CacheKeys = {
   gymFeedback: (id: string) => `gym-feedback:${id}`,
   gymLogs: (id: string) => `gym-logs:${id}`,
   gymActivity: (id: string, kind: string) => `gym-activity:${id}:${kind}`,
+  /** The last few app opens shown on the gym's own page, not a page of the full list. */
+  gymRecentOpens: (id: string) => `gym-recent-opens:${id}`,
   announcement: 'announcement',
   notifications: 'notifications',
   emailThreads: (status: 'open' | 'archived') => `email:threads:${status}`,

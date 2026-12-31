@@ -14,7 +14,7 @@ import type {
 
 /** Text whose send failed. Both are stored as lists, so a second failure never replaces the first. */
 export type UnsentReply = { body: string; files: LocalAttachment[]; retryMessageId?: string; sentAt: number };
-export type UnsentEmail = { contact: EmailContact; subject: string; body: string; files: LocalAttachment[] };
+export type UnsentEmail = { contact: EmailContact | null; subject: string; body: string; files: LocalAttachment[] };
 
 export const byNewest = (a: EmailThread, b: EmailThread) => b.last_message_at.localeCompare(a.last_message_at);
 
@@ -50,6 +50,48 @@ export function wasDelivered(entry: UnsentReply, messages: EmailMessage[]): bool
       : m.body_text?.trim() === plainText(entry.body) && new Date(m.created_at).getTime() > entry.sentAt - 60_000
   ));
 }
+
+/**
+ * Which failed message row holds which kept reply (row id to entry), for the failures the
+ * server recorded itself. Each row takes one entry, because two replies can read the same:
+ * exact row ids are matched first, then same text, nearest in time.
+ */
+export function failedRowEntries<T extends UnsentReply>(entries: T[], messages: EmailMessage[]): Map<string, T> {
+  const failed = messages.filter(m => m.status === 'failed');
+  const byRow = new Map<string, T>();
+  const free = new Set(entries);
+  const take = (rowId: string, entry: T) => { byRow.set(rowId, entry); free.delete(entry); };
+  for (const m of failed) {
+    const entry = entries.find(u => u.retryMessageId === m.id);
+    if (entry) take(m.id, entry);
+  }
+  for (const m of failed) {
+    if (byRow.has(m.id)) continue;
+    const at = new Date(m.created_at).getTime();
+    const [nearest] = [...free]
+      .filter(u => plainText(u.body) === m.body_text?.trim())
+      .sort((a, b) => Math.abs(a.sentAt - at) - Math.abs(b.sentAt - at));
+    if (nearest) take(m.id, nearest);
+  }
+  return byRow;
+}
+
+/** Changes one row (null removes it) and returns how to undo that. */
+type ChangeRow = (id: string, apply: (row: EmailThread) => EmailThread | null) => () => void;
+
+// Inbox pages after the first are the list screen's own state, out of the cache's reach, so
+// the screen lends its way of changing them to whoever else acts on a thread.
+let olderRows: ChangeRow | null = null;
+
+export function registerOlderRows(change: ChangeRow): () => void {
+  olderRows = change;
+  return () => {
+    if (olderRows === change) olderRows = null;
+  };
+}
+
+/** Does nothing when no inbox is mounted or the row is not on an older page. */
+export const changeOlderRow: ChangeRow = (id, apply) => olderRows?.(id, apply) ?? (() => {});
 
 function withoutRow(status: EmailThreadStatus, id: string): Patch {
   return patch<EmailThreadsResponse>(CacheKeys.emailThreads(status), d => {

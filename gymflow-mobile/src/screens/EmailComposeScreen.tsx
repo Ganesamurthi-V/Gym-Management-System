@@ -5,9 +5,10 @@ import {
 import { pick, keepLocalCopy, types as pickerTypes, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
-import { CacheKeys, hydrate, invalidate, optimistic, peek, write } from '@/lib/cache';
+import { optimistic } from '@/lib/cache';
 import { replyQueued, type UnsentEmail, type UnsentReply } from '@/lib/email-optimistic';
 import { refreshEmailInbox } from '@/lib/email-sync';
+import { dropUnsent, keepUnsent, useUnsent } from '@/lib/unsent';
 import {
   replyToEmailThread, sendNewEmail, searchEmailContacts, aiComposeEmail,
   type LocalAttachment, type EmailContact,
@@ -57,12 +58,6 @@ const AI_IDEAS = [
 // Borderless, transparent field used inside the From / To / Subject rows and the editor.
 const BARE_INPUT = 'flex-1 border-0 bg-transparent px-0 shadow-none dark:bg-transparent';
 
-/** Adds a failed send to the ones already waiting, including any left on disk by an earlier run. */
-async function keepUnsent<T>(key: string, entry: T) {
-  await hydrate(key);
-  write<T[]>(key, [...(peek<T[]>(key)?.data ?? []), entry]);
-}
-
 /**
  * Writing an email, laid out like Gmail's composer. Two modes share this screen:
  *
@@ -74,7 +69,7 @@ async function keepUnsent<T>(key: string, entry: T) {
  * italic, underline, bullets, numbers, link) above the keyboard. "Write with AI" lets the
  * admin describe the email and have it written into the editor, to read and change before
  * sending. Send and Attach live in the header. Send closes the screen at once; if it then
- * fails, what was written is kept (cache key `unsent`) and put back here next time.
+ * fails, what was written is kept (lib/unsent.ts) and reopened here from its "Not sent" card.
  *
  * Formatting is written as light markers (see lib/email-markup.ts); Preview shows them as
  * real bold and lists, and the server turns the same markers into the HTML email.
@@ -87,16 +82,11 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
   const confirm = useConfirm();
 
   // A send that failed earlier and is being reopened: a new email, or this reply's text.
-  const unsentKey = CacheKeys.unsent(isNew ? 'email' : `reply:${threadId}`);
-  const [restored] = useState<Partial<UnsentEmail> | undefined>(() => (isNew
-    ? peek<UnsentEmail[]>(unsentKey)?.data[0]
-    : peek<UnsentReply[]>(unsentKey)?.data.find(u => u.body === initialText)));
-  useEffect(() => {
-    if (!restored) return;
-    const rest = (peek<unknown[]>(unsentKey)?.data ?? []).filter(u => u !== restored);
-    if (rest.length) write(unsentKey, rest);
-    else invalidate(unsentKey);
-  }, [restored, unsentKey]);
+  // It stays stored while it is edited here, and closing the screen saves the edits to it.
+  const unsentKind = isNew ? 'email' : `reply:${threadId}`;
+  const unsent = useUnsent<Partial<UnsentEmail>>(unsentKind);
+  // Read once: a later change to the list must not replace what is being typed.
+  const [restored] = useState(() => unsent.find(u => u.id === p.unsentId));
   const startText = restored?.body ?? initialText;
 
   const [contact, setContact] = useState<EmailContact | null>(
@@ -126,15 +116,29 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
 
   const canSend =
     body.trim().length > 0 && (!isNew || (!!contact && subject.trim().length > 0));
-  // Restored text counts as unsent work even before it is edited.
-  const dirty = !!restored || (isNew
+  const dirty = isNew
     ? !!contact || subject.trim() !== '' || body.trim() !== '' || files.length > 0
-    : body.trim() !== initialText.trim() || files.length > 0);
+    : body.trim() !== initialText.trim() || files.length > 0;
+
+  /** Closing a reopened email loses nothing, so it does not ask; its card has the discard button. */
+  const saveRestored = () => {
+    if (!restored) return;
+    keepUnsent(unsentKind, {
+      ...restored, body, files, ...(isNew ? { contact, subject } : { retryMessageId }),
+    });
+  };
+  const saveRestoredRef = useRef(saveRestored);
+  saveRestoredRef.current = saveRestored;
 
   // ── leaving with unsent work asks first ────────────────────────────────────────────────
   useEffect(() => {
     return navigation.addListener('beforeRemove', e => {
-      if (sentRef.current || !dirty) return;
+      if (sentRef.current) return;
+      if (restored) {
+        saveRestoredRef.current();
+        return;
+      }
+      if (!dirty) return;
       e.preventDefault();
       confirm({
         title: 'Discard this email?',
@@ -146,7 +150,7 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
         if (ok) navigation.dispatch(e.data.action);
       });
     });
-  }, [navigation, dirty, confirm]);
+  }, [navigation, dirty, confirm, restored]);
 
   // ── toolbar ──────────────────────────────────────────────────────────────────────────────
   const apply = useCallback((edit: { text: string; selection: Selection }) => {
@@ -219,17 +223,20 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
     const text = body.trim();
     const sentAt = Date.now();
     const failed = (e: unknown) => toast.show(`Could not send: ${errMessage(e, 'Please try again.')}`, 'error');
+    // Removed as the send starts; a failure keeps it again under the same id.
+    const id = restored?.id;
+    if (id) dropUnsent(unsentKind, id);
 
     if (isNew) {
-      const email: UnsentEmail = { contact: contact!, subject: subject.trim(), body: text, files };
+      const email: UnsentEmail = { contact, subject: subject.trim(), body: text, files };
       toast.show('Sending email...', 'pending');
-      sendNewEmail({ to: email.contact.email, toName: email.contact.name, subject: email.subject, text, attachments: files })
+      sendNewEmail({ to: contact!.email, toName: contact!.name, subject: email.subject, text, attachments: files })
         .then(() => {
           toast.show('Email sent');
           refreshEmailInbox();
         })
         .catch(e => {
-          keepUnsent(unsentKey, email);
+          keepUnsent<UnsentEmail>(unsentKind, { ...email, id });
           failed(e);
         });
     } else {
@@ -238,12 +245,12 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
         () => replyToEmailThread(threadId!, text, retryMessageId, files),
         `email-reply:${threadId}`,
       ).catch(e => {
-        keepUnsent<UnsentReply>(unsentKey, { body: text, files, retryMessageId, sentAt });
+        keepUnsent<UnsentReply>(unsentKind, { id, body: text, files, retryMessageId, sentAt });
         failed(e);
       });
     }
     navigation.goBack();
-  }, [canSend, isNew, contact, subject, body, threadId, retryMessageId, files, unsentKey, navigation]);
+  }, [canSend, isNew, contact, subject, body, threadId, retryMessageId, files, restored, unsentKind, navigation]);
 
   useEffect(() => {
     navigation.setOptions({

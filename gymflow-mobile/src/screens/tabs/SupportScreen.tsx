@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   ScrollView,
@@ -15,8 +15,9 @@ import {
   type Gym, type SupportTicket,
 } from '@/lib/api';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
-import { useCachedQuery, useCacheValue } from '@/lib/use-cached-query';
-import { CacheKeys, hydrate, invalidate, optimistic, patch, peek, write } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
+import { CacheKeys, optimistic, patch } from '@/lib/cache';
+import { dropUnsent, keepUnsent, useUnsent, type Unsent } from '@/lib/unsent';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -35,6 +36,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Toggle } from '@/components/ui/toggle';
 import { SectionCard } from '@/components/dashboard/SectionCard';
 import { useConfirm } from '@/components/dashboard/ConfirmDialog';
+import { UnsentCard } from '@/components/dashboard/UnsentCard';
 import { toast } from '@/components/dashboard/Toast';
 import { TicketCard } from '@/components/TicketCard';
 import { KeyboardSafeView } from '@/components/KeyboardSafeView';
@@ -44,10 +46,6 @@ type Tab = 'send' | 'tickets';
 
 type Broadcast = { selectedGymIds: string[]; subject: string; body: string; type: string };
 type TicketReply = { subject: string; message: string };
-
-// A list, so a second failed send cannot overwrite the first.
-const UNSENT_BROADCAST = CacheKeys.unsent('broadcast');
-const unsentReply = (ticketId: string) => CacheKeys.unsent(`ticket:${ticketId}`);
 
 function SendMessageTab() {
   const { colors } = useAppTheme();
@@ -79,7 +77,13 @@ function SendMessageTab() {
     try { await refreshGyms(); } finally { setRefreshing(false); }
   }, [refreshGyms]);
   const gyms = gymData ?? [];
-  const allSelected = gyms.length > 0 && selectedGymIds.length === gyms.length;
+  // A restored message can name a gym deleted since, and the server refuses the whole send for one.
+  const recipientIds = useMemo(() => {
+    if (!gymData) return selectedGymIds;
+    const existing = new Set(gymData.map(g => g.id));
+    return selectedGymIds.filter(id => existing.has(id));
+  }, [gymData, selectedGymIds]);
+  const allSelected = gyms.length > 0 && recipientIds.length === gyms.length;
 
   function toggleGym(id: string) {
     setSelectedGymIds(prev => (prev.includes(id) ? prev.filter(g => g !== id) : [...prev, id]));
@@ -88,7 +92,7 @@ function SendMessageTab() {
   // Stops a double tap, before the cleared form has rendered, sending to real owners twice.
   const sentAt = useRef(0);
 
-  const canSend = selectedGymIds.length > 0 && !!subject.trim() && !!body.trim();
+  const canSend = recipientIds.length > 0 && !!subject.trim() && !!body.trim();
 
   function fillForm(m: Broadcast) {
     setSelectedGymIds(m.selectedGymIds);
@@ -97,11 +101,30 @@ function SendMessageTab() {
     setType(m.type);
   }
 
+  const unsent = useUnsent<Broadcast>('broadcast');
+  const [restoredId, setRestoredId] = useState<string | null>(null);
+  const formEmpty = recipientIds.length === 0 && !subject && !body;
+  // Cleared by hand: whatever is typed next is a new message, not the restored one.
+  if (formEmpty && restoredId) setRestoredId(null);
+  const inForm = formEmpty ? null : restoredId;
+
+  function restoreUnsent(entry: Unsent<Broadcast>) {
+    // Whatever is in the form now is kept first, so nothing typed is lost.
+    if (!formEmpty) {
+      keepUnsent<Broadcast>('broadcast', { selectedGymIds, subject, body, type, id: inForm ?? undefined });
+    }
+    fillForm(entry);
+    setRestoredId(entry.id);
+  }
+
   function handleSend() {
     if (!canSend || Date.now() - sentAt.current < 1000) return;
     sentAt.current = Date.now();
-    const draft: Broadcast = { selectedGymIds, subject, body, type };
+    const draft: Broadcast = { selectedGymIds: recipientIds, subject, body, type };
+    const id = inForm ?? undefined;
+    if (id) dropUnsent('broadcast', id);
     fillForm({ selectedGymIds: [], subject: '', body: '', type: 'info' });
+    setRestoredId(null);
     toast.show('Sending message...', 'pending');
     optimistic(
       // Changes nothing; it makes the dashboard's recent messages reload once this is saved.
@@ -114,30 +137,10 @@ function SendMessageTab() {
         ? 'Message sent to gym owner successfully!'
         : `Message sent to ${draft.selectedGymIds.length} gym owners successfully!`, 'success'))
       .catch(e => {
-        write<Broadcast[]>(UNSENT_BROADCAST, [...(peek<Broadcast[]>(UNSENT_BROADCAST)?.data ?? []), draft]);
+        keepUnsent<Broadcast>('broadcast', { ...draft, id });
         toast.show(e instanceof Error && e.message ? e.message : 'Failed to send message', 'error');
       });
   }
-
-  // A failed message can arrive while this tab is closed, so it is read back from the cache.
-  const unsent = useCacheValue<Broadcast[]>(UNSENT_BROADCAST);
-  useEffect(() => { hydrate(UNSENT_BROADCAST); }, []);
-  const formEmpty = selectedGymIds.length === 0 && !subject && !body;
-
-  function restoreUnsent() {
-    const [first, ...rest] = unsent ?? [];
-    if (!first) return;
-    // Whatever is being typed now swaps places with the restored message.
-    if (!formEmpty) rest.push({ selectedGymIds, subject, body, type });
-    if (rest.length) write<Broadcast[]>(UNSENT_BROADCAST, rest);
-    else invalidate(UNSENT_BROADCAST);
-    fillForm(first);
-  }
-
-  useEffect(() => {
-    if (formEmpty) restoreUnsent();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unsent, formEmpty]);
 
   return (
     <KeyboardSafeView>
@@ -149,14 +152,14 @@ function SendMessageTab() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
         }
       >
-        {!!unsent?.length && !formEmpty && (
-          <Pressable onPress={restoreUnsent} accessibilityRole="button">
-            <Card className="flex-row items-center gap-3 px-4 py-3">
-              <Icon name="alert-circle" size={16} className="text-destructive" />
-              <Text className="flex-1 text-sm">A message was not sent. Tap to restore it</Text>
-            </Card>
-          </Pressable>
-        )}
+        {unsent.filter(u => u.id !== inForm).map(u => (
+          <UnsentCard
+            key={u.id}
+            preview={u.subject || u.body}
+            onOpen={() => restoreUnsent(u)}
+            onDiscard={() => dropUnsent('broadcast', u.id)}
+          />
+        ))}
         <SectionCard
           title="New Message"
           description="Broadcast updates, warnings, or support replies."
@@ -165,7 +168,7 @@ function SendMessageTab() {
           <View className="gap-5">
             <View className="gap-2">
               <Label>
-                Select Recipient Gyms{selectedGymIds.length > 0 ? ` (${selectedGymIds.length})` : ''}
+                Select Recipient Gyms{recipientIds.length > 0 ? ` (${recipientIds.length})` : ''}
               </Label>
               {loadingGyms ? (
                 <ActivityIndicator color={colors.mutedForeground} />
@@ -284,13 +287,11 @@ function TicketsTab() {
   // Stops a double tap, before the dialog has closed, emailing the owner twice.
   const sendingIds = useRef(new Set<string>());
 
-  // Replies kept from a failed send, read from disk so Resolve can prefill them after a restart.
-  useEffect(() => {
-    data?.forEach(t => { if (t.status !== 'resolved') hydrate(unsentReply(t.id)); });
-  }, [data]);
+  // Replies kept from a failed send, one per ticket, so Resolve can prefill them.
+  const keptReplies = useUnsent<TicketReply>('ticket');
 
   function openResolve(ticket: SupportTicket) {
-    const kept = peek<TicketReply>(unsentReply(ticket.id))?.data;
+    const kept = keptReplies.find(u => u.id === ticket.id);
     dialogRun.current += 1;
     setDrafting(false);
     setReplySubject(kept?.subject ?? `Re: ${ticket.subject}`);
@@ -343,11 +344,11 @@ function TicketsTab() {
       CacheKeys.tickets,
     )
       .then(() => {
-        invalidate(unsentReply(id));
+        dropUnsent('ticket', id);
         toast.show('Ticket resolved and reply sent!', 'success');
       })
       .catch(e => {
-        write<TicketReply>(unsentReply(id), { subject, message });
+        keepUnsent<TicketReply>('ticket', { id, subject, message });
         const reason = (e instanceof Error && e.message ? e.message : 'Failed to resolve ticket').replace(/\.$/, '');
         toast.show(`Could not resolve: ${reason}. Tap Resolve to try again, your reply is kept.`, 'error');
       })
@@ -362,13 +363,17 @@ function TicketsTab() {
       destructive: true,
     });
     if (!ok) return;
+    // One still being resolved may yet fail and stay open, so its reply is left alone.
+    const cleared = allTickets.filter(t => t.status === 'resolved' && !sendingIds.current.has(t.id));
     // Same scope as resolving, so a ticket still being resolved is saved before the clear.
     optimistic(
       [patch<SupportTicket[]>(CacheKeys.tickets, list =>
         list.some(t => t.status === 'resolved') ? list.filter(t => t.status !== 'resolved') : list)],
       () => clearTickets(),
       CacheKeys.tickets,
-    ).catch(() => toast.show('Failed to clear resolved tickets', 'error'));
+    )
+      .then(() => cleared.forEach(t => dropUnsent('ticket', t.id)))
+      .catch(() => toast.show('Failed to clear resolved tickets', 'error'));
   }
 
   const hasResolved = allTickets.some(t => t.status === 'resolved');

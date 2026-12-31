@@ -22,7 +22,6 @@ import {
   approvePayment,
   rejectPayment,
   saveAdminNotes,
-  updateSubscriptionDates,
   executeDangerAction,
   fetchGymActivityLogs,
   fetchGymFeedback,
@@ -32,8 +31,9 @@ import {
   type Gym,
   type GymDetail,
 } from '@/lib/api';
-import { CacheKeys, hydrate, invalidate, optimistic, patch, write } from '@/lib/cache';
-import { useCachedQuery, useCacheValue } from '@/lib/use-cached-query';
+import { CacheKeys, optimistic, patch } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
+import { dropUnsent, keepUnsent, useUnsent } from '@/lib/unsent';
 import { openHttpsUrl } from '@/lib/safe-link';
 import { isPaidPlan } from '@/lib/plan';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
@@ -56,6 +56,7 @@ import { Text } from '@/components/ui/text';
 import { Textarea } from '@/components/ui/textarea';
 import {
   approveMessage,
+  daysLeftRatio,
   errMsg,
   fmtDate,
   fmtDateTime,
@@ -99,6 +100,10 @@ const FLAG_ROWS = [
 // to clear the absolutely-positioned unsaved-changes bar, so it applies while that bar shows.
 const SCROLL_CONTENT = 'gap-4 p-4';
 const SCROLL_CONTENT_WITH_BAR = 'gap-4 p-4 pb-28';
+
+// Saves started per gym, so a failed one is not kept over a later one, even when that
+// came from a later visit to this screen.
+const saveCounts = new Map<string, number>();
 
 // ─── MAIN SCREEN ──────────────────────────────────────────────────────────────
 
@@ -152,12 +157,6 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
     lifetime_offer: false,
   });
 
-  const [subStartDate, setSubStartDate] = useState<Date | null>(null);
-  const [subEndDate, setSubEndDate] = useState<Date | null>(null);
-  const [trialStartDate, setTrialStartDate] = useState<Date | null>(null);
-  const [trialEndDate, setTrialEndDate] = useState<Date | null>(null);
-  const [datesChanged, setDatesChanged] = useState(false);
-
   // Only dialogs that need typed input live here; plain confirms go through useConfirm.
   const [confirmDialog, setConfirmDialog] = useState<InputDialogState>({
     visible: false, title: '', message: '', onConfirm: () => {},
@@ -166,11 +165,9 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
   const dialogInputRef = useRef('');
   const [actionLoading, setActionLoading] = useState(false);
 
-  // Mirrors of the edit flags so async callbacks can see them.
+  // Mirror of the edit flag so effects and async callbacks can see it.
   const dirtyRef = useRef(false);
-  const datesChangedRef = useRef(false);
   dirtyRef.current = dirty;
-  datesChangedRef.current = datesChanged;
 
   // Never overwrite what the admin is typing: `data` is always current, but edited
   // form fields keep the user's values until saved or discarded.
@@ -188,26 +185,18 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
         lifetime_offer: g.lifetime_offer,
       });
     }
-    if (!datesChangedRef.current) {
-      setSubStartDate(g.subscription_started_at ? new Date(g.subscription_started_at) : null);
-      setSubEndDate(g.subscription_ends_at ? new Date(g.subscription_ends_at) : null);
-      setTrialStartDate(g.trial_started_at ? new Date(g.trial_started_at) : null);
-      setTrialEndDate(g.trial_ends_at ? new Date(g.trial_ends_at) : null);
-    }
   }, [data]);
 
-  // Edits whose save failed after this screen was closed come back as unsaved changes.
-  const unsentKey = CacheKeys.unsent(`gym-notes:${gymId}`);
-  const unsent = useCacheValue<{ adminNotes: string; flags: typeof flags }>(unsentKey);
-  useEffect(() => { hydrate(unsentKey); }, [unsentKey]);
+  // A failed save is kept on disk and comes back as unsaved changes, unless newer edits
+  // are in the form. It stays kept until it is saved again or discarded.
+  const unsent = useUnsent<{ adminNotes: string; flags: typeof flags }>('gym-notes').find(u => u.id === gymId);
   useEffect(() => {
     if (!unsent || !data || dirtyRef.current) return;
     dirtyRef.current = true;
     setAdminNotes(unsent.adminNotes);
     setFlags(unsent.flags);
     setDirty(true);
-    invalidate(unsentKey);
-  }, [unsent, data, unsentKey]);
+  }, [unsent, data]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -261,72 +250,29 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   const autoRefreshFiredRef = React.useRef(false);
 
-  // Counts saves, so a failed one does not put its values over a later one.
-  const saveCountRef = useRef(0);
-
   async function handleSave() {
     const submitted = { adminNotes, flags };
-    const hadDates = datesChanged;
-    const saveNumber = ++saveCountRef.current;
+    const saveNumber = (saveCounts.get(gymId) ?? 0) + 1;
+    saveCounts.set(gymId, saveNumber);
     const gymValues: Partial<SubscriptionDetailResponse['gym']> = { admin_notes: adminNotes, ...flags };
-    const dates: Parameters<typeof updateSubscriptionDates>[1] = {
-      subscription_started_at: subStartDate?.toISOString() ?? null,
-      subscription_ends_at: subEndDate?.toISOString() ?? null,
-      // Server refuses trial dates for paid gyms, so they are not sent.
-      ...(isPaidPlan(data?.gym.plan_type) ? {} : {
-        trial_started_at: trialStartDate?.toISOString() ?? null,
-        trial_ends_at: trialEndDate?.toISOString() ?? null,
-      }),
-    };
-    if (hadDates) Object.assign(gymValues, dates);
+    dropUnsent('gym-notes', gymId);
 
-    // Refs too: the form-sync effect reads them before the next render would update them.
+    // Ref too: the form-sync effect reads it before the next render would update it.
     dirtyRef.current = false;
-    datesChangedRef.current = false;
     setDirty(false);
-    setDatesChanged(false);
     setEditingNotes(false);
-
-    const patches = [
-      patch<SubscriptionDetailResponse>(CacheKeys.subscription(gymId), c => ({ ...c, gym: { ...c.gym, ...gymValues } })),
-    ];
-    if (hadDates && data) {
-      patches.push(patch<GymDetail>(CacheKeys.gymDetail(gymId), predict.toGymDetail({ ...data.gym, ...gymValues })));
-    }
 
     try {
       await optimistic(
-        patches,
-        async () => {
-          const requests = [saveAdminNotes(gymId, { admin_notes: submitted.adminNotes, ...submitted.flags })];
-          if (hadDates) requests.push(updateSubscriptionDates(gymId, dates));
-          await Promise.all(requests);
-        },
+        [patch<SubscriptionDetailResponse>(CacheKeys.subscription(gymId), c => ({ ...c, gym: { ...c.gym, ...gymValues } }))],
+        () => saveAdminNotes(gymId, { admin_notes: submitted.adminNotes, ...submitted.flags }),
         `gym:${gymId}`,
       );
       toast.show('Changes saved successfully', 'success');
     } catch (e) {
       toast.show(errMsg(e, 'Failed to save changes'), 'error');
-      if (saveNumber !== saveCountRef.current) return;
-      if (!mountedRef.current) {
-        write(unsentKey, submitted);
-        return;
-      }
-      // Newer edits win; otherwise hand the submitted values back as unsaved.
-      if (dirtyRef.current) return;
-      dirtyRef.current = true;
-      datesChangedRef.current = hadDates;
-      setAdminNotes(submitted.adminNotes);
-      setFlags(submitted.flags);
-      if (hadDates) {
-        const toDate = (iso?: string | null) => (iso ? new Date(iso) : null);
-        setSubStartDate(toDate(dates.subscription_started_at));
-        setSubEndDate(toDate(dates.subscription_ends_at));
-        setTrialStartDate(toDate(dates.trial_started_at));
-        setTrialEndDate(toDate(dates.trial_ends_at));
-        setDatesChanged(true);
-      }
-      setDirty(true);
+      // A later save replaces these values, so only the latest one is kept.
+      if (saveNumber === saveCounts.get(gymId)) keepUnsent('gym-notes', { ...submitted, id: gymId });
     }
   }
 
@@ -342,12 +288,9 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       auto_renewal_eligible: gym.auto_renewal_eligible,
       lifetime_offer: gym.lifetime_offer,
     });
-    setSubStartDate(gym.subscription_started_at ? new Date(gym.subscription_started_at) : null);
-    setSubEndDate(gym.subscription_ends_at ? new Date(gym.subscription_ends_at) : null);
-    setTrialStartDate(gym.trial_started_at ? new Date(gym.trial_started_at) : null);
-    setTrialEndDate(gym.trial_ends_at ? new Date(gym.trial_ends_at) : null);
+    // Dropped before the form counts as clean, or the restore effect would bring it back.
+    dropUnsent('gym-notes', gymId);
     setDirty(false);
-    setDatesChanged(false);
   }
 
   async function confirmAction(opts: {
@@ -436,7 +379,11 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
     setActionLoading(true);
     try {
       await optimistic(
-        [patch<Gym[]>(CacheKeys.gyms, gyms => (gyms.some(g => g.id === gymId) ? gyms.filter(g => g.id !== gymId) : gyms))],
+        [
+          patch<Gym[]>(CacheKeys.gyms, gyms => (gyms.some(g => g.id === gymId) ? gyms.filter(g => g.id !== gymId) : gyms)),
+          // Changes nothing on screen: it only makes the dashboard reload its counts once saved.
+          patch<unknown>(CacheKeys.dashboard, d => d),
+        ],
         () => executeDangerAction(gymId, 'delete_gym', undefined, typedName),
         `gym:${gymId}`,
       );
@@ -497,10 +444,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
     setTimeout(() => detail.refresh(), 0);
   }
 
-  // Compute trial duration for progress bar (14 days default)
-  const TRIAL_DAYS = 14;
-  const totalDays = effectiveStatus === 'trial' ? TRIAL_DAYS : (days ?? TRIAL_DAYS);
-  const progressRatio = days !== null ? Math.max(0, Math.min(1, days / totalDays)) : 1;
+  const progressRatio = daysLeftRatio(days, effectiveStatus === 'trial' ? 'trial' : gym.plan_type);
 
   const renewalHistory = timeline.filter(l =>
     l.new_plan && l.new_plan !== 'trial' && l.action.toLowerCase().includes('activat')
@@ -681,16 +625,21 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
               </View>
             )}
             <View className="flex-row flex-wrap justify-between gap-y-3">
-              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Activate Monthly Subscription?', message: 'This will activate the Monthly plan for 30 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('monthly') })}>
-                <Icon name="award" size={16} />
-                <Text>Activate Monthly</Text>
-              </Button>
-              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Activate Yearly Subscription?', message: 'This will activate the Yearly plan for 365 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('yearly') })}>
-                <Icon name="calendar" size={16} />
-                <Text>Activate Yearly</Text>
-              </Button>
+              {/* Hidden on a running Lifetime plan: the server refuses them with 409, as they would downgrade it. */}
+              {!(gym.plan_type === 'lifetime' && gym.subscription_status === 'active') && (
+                <>
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
+                    onPress={() => confirmAction({ title: 'Activate Monthly Subscription?', message: 'This will activate the Monthly plan for 30 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('monthly') })}>
+                    <Icon name="award" size={16} />
+                    <Text>Activate Monthly</Text>
+                  </Button>
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
+                    onPress={() => confirmAction({ title: 'Activate Yearly Subscription?', message: 'This will activate the Yearly plan for 365 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('yearly') })}>
+                    <Icon name="calendar" size={16} />
+                    <Text>Activate Yearly</Text>
+                  </Button>
+                </>
+              )}
               <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
                 onPress={() => confirmAction({ title: 'Activate Lifetime Subscription?', message: 'This will grant permanent lifetime access. This cannot be automatically reversed.', confirmLabel: 'Activate', onConfirm: () => handleActivate('lifetime') })}>
                 <Icon name="hexagon" size={16} />
@@ -842,11 +791,11 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
           <SectionCard title="Subscription Dates">
             <DetailList
               items={[
-                { label: 'Subscription Started', value: subStartDate ? fmtDate(subStartDate.toISOString()) : 'Not Set' },
-                { label: 'Subscription Ends', value: subEndDate ? fmtDate(subEndDate.toISOString()) : 'Not Set' },
+                { label: 'Subscription Started', value: fmtDate(gym.subscription_started_at, 'Not Set') },
+                { label: 'Subscription Ends', value: fmtDate(gym.subscription_ends_at, 'Not Set') },
                 ...(!isPaidPlan(gym.plan_type) ? [
-                  { label: 'Trial Started', value: trialStartDate ? fmtDate(trialStartDate.toISOString()) : 'Not Set' },
-                  { label: 'Trial Ends', value: trialEndDate ? fmtDate(trialEndDate.toISOString()) : 'Not Set' },
+                  { label: 'Trial Started', value: fmtDate(gym.trial_started_at, 'Not Set') },
+                  { label: 'Trial Ends', value: fmtDate(gym.trial_ends_at, 'Not Set') },
                 ] : []),
               ]}
             />

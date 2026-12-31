@@ -74,7 +74,7 @@ export default function GymDetailScreen({ route, navigation }: Props) {
 
   // Separate query so a failing activity endpoint never blanks the rest of the screen.
   const { data: activity, error: activityError, refresh: loadActivity } = useCachedQuery({
-    key: `gym-activity:${gymId}`,
+    key: CacheKeys.gymRecentOpens(gymId),
     fetcher: () => fetchGymActivity(gymId, { kind: 'app_open', limit: 3 }),
   });
 

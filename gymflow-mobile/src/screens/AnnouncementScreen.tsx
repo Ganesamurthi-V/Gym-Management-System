@@ -3,6 +3,7 @@ import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-nativ
 import { getAnnouncement, saveAnnouncement, type SiteAnnouncement } from '@/lib/api';
 import { CacheKeys, optimistic, patch, peek, revalidate } from '@/lib/cache';
 import { useCachedQuery } from '@/lib/use-cached-query';
+import { dropUnsent, keepUnsent, useUnsent } from '@/lib/unsent';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +25,15 @@ const LEVELS: SiteAnnouncement['level'][] = ['info', 'warning', 'critical'];
 const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 const levelLabel = (l: SiteAnnouncement['level']) => l.charAt(0).toUpperCase() + l.slice(1);
 
+/** The form of a publish that failed. */
+type BannerDraft = {
+  message: string;
+  level: SiteAnnouncement['level'];
+  linkUrl: string;
+  linkLabel: string;
+  messageAfter: string;
+};
+
 export default function AnnouncementScreen() {
   const { colors } = useAppTheme();
   const { data: current, loading, validating, error: loadError, refresh } = useCachedQuery<SiteAnnouncement>({
@@ -39,6 +49,9 @@ export default function AnnouncementScreen() {
   const [linkLabel, setLinkLabel] = useState('');
   const [messageAfter, setMessageAfter] = useState('');
   const [saving, setSaving] = useState(false);
+  // Stops a second tap, before the disabled buttons have rendered, saving the same version twice.
+  const busy = useRef(false);
+  const kept = useUnsent<BannerDraft>('announcement')[0];
 
   const fill = useCallback((a: SiteAnnouncement) => {
     setMessage(a.message ?? '');
@@ -47,6 +60,17 @@ export default function AnnouncementScreen() {
     setLinkLabel(a.link_label ?? '');
     setMessageAfter(a.message_after ?? '');
   }, []);
+
+  // Counts as an edit, so server data leaves it alone. Never over what has been typed here.
+  useLayoutEffect(() => {
+    if (!kept || edited.current) return;
+    edited.current = 1;
+    setMessage(kept.message);
+    setLevel(kept.level);
+    setLinkUrl(kept.linkUrl);
+    setLinkLabel(kept.linkLabel);
+    setMessageAfter(kept.messageAfter);
+  }, [kept]);
 
   // Layout effect, so a cached announcement fills the form before the first paint.
   useLayoutEffect(() => {
@@ -58,12 +82,16 @@ export default function AnnouncementScreen() {
     set(v);
   };
 
+  const hasForm = !!current;
   // Pull-to-refresh re-reads the live announcement; it replaces the form with the server state.
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await revalidate(CacheKeys.announcement, getAnnouncement, true);
+      // Pulled on the error screen: no kept text was on show, so there is none to give up.
+      if (!hasForm) return;
       edited.current = 0;
+      dropUnsent('announcement', 'banner');
       const latest = peek<SiteAnnouncement>(CacheKeys.announcement)?.data;
       if (latest) fill(latest);
     } catch (e) {
@@ -71,7 +99,7 @@ export default function AnnouncementScreen() {
     } finally {
       setRefreshing(false);
     }
-  }, [fill]);
+  }, [fill, hasForm]);
   const refreshControl = (
     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
   );
@@ -81,7 +109,10 @@ export default function AnnouncementScreen() {
   const canPublish = !!message.trim() && message.length <= MAX_MESSAGE && !linkInvalid;
 
   async function submit(active: boolean) {
-    if (!current) return;
+    if (!current || busy.current) return;
+    busy.current = true;
+    const draft: BannerDraft = { message, level, linkUrl, linkLabel, messageAfter };
+    if (active) dropUnsent('announcement', 'banner');
     const body = {
       message: message.trim(),
       message_after: messageAfter.trim(),
@@ -111,12 +142,16 @@ export default function AnnouncementScreen() {
       );
       // Unless something was typed meanwhile, the form follows the server again.
       if (edited.current === atSubmit) edited.current = 0;
+      // Turning off saves the form's text too, so a kept copy of it is no longer needed.
+      if (!active) dropUnsent('announcement', 'banner');
       toast.show(active ? 'Published. Owners will see the banner.' : 'Turned off. The banner is hidden.', 'success');
     } catch (e) {
       toast.show(errMsg(e, 'Failed to save'), 'error');
       // 409 means another publish changed the row first; let the reloaded state replace the form.
       if (/concurrent|changed|conflict/i.test(e instanceof Error ? e.message : '')) edited.current = 0;
+      else if (active) keepUnsent<BannerDraft>('announcement', { ...draft, id: 'banner' });
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
@@ -237,6 +272,10 @@ export default function AnnouncementScreen() {
           linkLabel={linkLabel}
           hasLink={url.length > 0 && !linkInvalid}
         />
+
+        {!!kept && (
+          <Text className="text-xs text-warning">Not published yet. Pull down to go back to the live text.</Text>
+        )}
 
         <Button onPress={() => submit(true)} disabled={!canPublish || saving}>
           <Text>Publish</Text>

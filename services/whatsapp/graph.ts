@@ -10,11 +10,6 @@
  * Exposes:
  *   sendMessage()     — send any message type
  *   sendTemplate()    — send an approved template
- *   uploadMedia()     — upload a media file
- *   downloadMedia()   — get the download URL for a media ID
- *   deleteMedia()     — delete a media object
- *   getPhoneNumber()  — fetch phone number metadata
- *   markMessageRead() — send a read receipt
  *
  * All methods use lib/fetch.ts for timeout + retry + backoff.
  */
@@ -31,10 +26,6 @@ import type {
   SendResult,
   TemplateId,
   TemplateContext,
-  UploadMediaOptions,
-  UploadMediaResult,
-  MediaInfo,
-  PhoneNumberInfo,
 } from '@/types/whatsapp'
 import { WhatsAppConfigError, WhatsAppRateLimitError } from '@/types/whatsapp'
 
@@ -220,113 +211,6 @@ function normalisePhone(phone: string): string {
 function maskRecipient(to?: string): string {
   if (!to) return ''
   return to.length <= 4 ? '****' : `${'*'.repeat(to.length - 4)}${to.slice(-4)}`
-}
-
-// ─── uploadMedia ──────────────────────────────────────────────────────────────
-
-/**
- * Upload a media file and return its WhatsApp media ID.
- */
-export async function uploadMedia(opts: UploadMediaOptions): Promise<UploadMediaResult> {
-  const url = `${getBaseUrl()}/${getPhoneNumberId()}/media`
-
-  const formData = new FormData()
-  const blob     = new Blob([opts.buffer as any], { type: opts.mimeType })
-  formData.append('file', blob, opts.filename)
-  formData.append('type', opts.mimeType)
-  formData.append('messaging_product', 'whatsapp')
-
-  // Don't set Content-Type — browser/Node sets it with boundary automatically
-  const token = process.env.WHATSAPP_ACCESS_TOKEN
-  if (!token) throw new WhatsAppConfigError('WHATSAPP_ACCESS_TOKEN is not set')
-
-  try {
-    const { data } = await fetchJson<{ id?: string; error?: { message: string } }>(url, {
-      method:  'POST',
-      // Content-Type is intentionally omitted so the runtime sets the multipart
-      // boundary. The proxy secret is still attached when configured.
-      headers: { Authorization: `Bearer ${token}`, ...proxySecretHeader() },
-      body:    formData as unknown as BodyInit,
-      label:   'uploadMedia',
-    })
-
-    if (!data.id || data.error) {
-      return { success: false, error: data.error?.message ?? 'Upload failed' }
-    }
-
-    return { success: true, mediaId: data.id }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    logger.error('uploadMedia error', err)
-    return { success: false, error: msg }
-  }
-}
-
-// ─── downloadMedia ────────────────────────────────────────────────────────────
-
-/**
- * Retrieve the temporary download URL for a WhatsApp media object.
- */
-export async function downloadMedia(mediaId: string): Promise<MediaInfo> {
-  const url = `${getBaseUrl()}/${mediaId}`
-
-  const { data } = await fetchJson<MediaInfo>(url, {
-    method:  'GET',
-    headers: getAuthHeader(),
-    label:   'downloadMedia',
-  })
-
-  return data
-}
-
-// ─── deleteMedia ──────────────────────────────────────────────────────────────
-
-/**
- * Delete a media object from WhatsApp servers.
- */
-export async function deleteMedia(mediaId: string): Promise<boolean> {
-  const url = `${getBaseUrl()}/${mediaId}`
-
-  const { data } = await fetchJson<{ success?: boolean; error?: { message: string } }>(url, {
-    method:  'DELETE',
-    headers: getAuthHeader(),
-    label:   'deleteMedia',
-  })
-
-  return data.success === true
-}
-
-// ─── getPhoneNumber ───────────────────────────────────────────────────────────
-
-/**
- * Fetch metadata for the configured WhatsApp business phone number.
- */
-export async function getPhoneNumber(): Promise<PhoneNumberInfo> {
-  const url = `${getBaseUrl()}/${getPhoneNumberId()}`
-
-  const { data } = await fetchJson<PhoneNumberInfo>(url, {
-    method:  'GET',
-    headers: getAuthHeader(),
-    label:   'getPhoneNumber',
-  })
-
-  return data
-}
-
-// ─── markMessageRead ─────────────────────────────────────────────────────────
-
-/**
- * Send a read receipt for an inbound message.
- */
-export async function markMessageRead(messageId: string): Promise<boolean> {
-  const body = {
-    messaging_product: 'whatsapp',
-    status:            'read',
-    message_id:        messageId,
-  }
-
-  const result = await sendMessage(body)
-  return result.success
 }
 
 // ─── Template payload builder ─────────────────────────────────────────────────

@@ -8,7 +8,6 @@
  *  - Meta webhook payload structure (inbound events)
  *  - Template sending (outbound)
  *  - Internal processed types
- *  - Database record shapes
  *  - Typed error classes
  */
 
@@ -257,84 +256,6 @@ export interface SendResult {
    * Falsy for definite outcomes: success, 4xx, 429, config/validation errors, gym switch.
    */
   ambiguous?: boolean
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Service layer — graph.ts inputs
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface SendMessageOptions {
-  to: string
-  type: string
-  [key: string]: unknown
-}
-
-export interface UploadMediaOptions {
-  buffer: Buffer
-  mimeType: string
-  filename: string
-}
-
-export interface UploadMediaResult {
-  success: boolean
-  mediaId?: string
-  error?: string
-}
-
-export interface MediaInfo {
-  id: string
-  url: string
-  mime_type: string
-  sha256: string
-  file_size: number
-}
-
-export interface PhoneNumberInfo {
-  id: string
-  display_phone_number: string
-  verified_name: string
-  quality_rating: string
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Database record shapes
-// ─────────────────────────────────────────────────────────────────────────────
-
-export interface WhatsAppMessageRecord {
-  id: string
-  message_id: string
-  gym_id: string
-  phone_number_id: string
-  from_number: string
-  to_number: string
-  direction: 'inbound' | 'outbound'
-  message_type: MessageType
-  content: string | null
-  media_id: string | null
-  media_type: string | null
-  media_url: string | null
-  caption: string | null
-  status: StatusType | null
-  conversation_id: string | null
-  context_message_id: string | null
-  metadata: Record<string, unknown>
-  error_code: number | null
-  error_message: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface WebhookLogRecord {
-  id: string
-  request_id: string
-  phone_number_id: string
-  event_type: 'message' | 'status' | 'error' | 'unknown'
-  payload: Record<string, unknown>
-  signature_valid: boolean
-  processed: boolean
-  error: string | null
-  processing_time_ms: number
-  created_at: string
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

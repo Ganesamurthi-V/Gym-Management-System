@@ -36,6 +36,10 @@ export function isTransientFailure(result: SendResult): boolean {
  *   transient/systemic → downgrade to 'error' (releases the slot; getCycleState
  *                        and resolveDueCycleKey ignore it, so the next run retries)
  *   skipped (gym switch off) → also 'error', for the same reason
+ *
+ * A queue retry reuses the row, so a success or ambiguous result after a transient
+ * failure also takes the released slot back ('error' → 'sent'); without that the
+ * next cron run would send the same reminder again.
  */
 export async function finalizeSendRow(
   supabase: SupabaseClient,
@@ -67,4 +71,18 @@ export async function finalizeSendRow(
     .eq('id', rowId)
 
   if (error) console.error('[WA] finalize update failed:', error.message)
+
+  if (!result.success && !result.ambiguous) return
+
+  // Only from 'error': a 'cancelled' or 'delivery_failed' row is never reopened.
+  const { error: restoreError } = await supabase
+    .from('whatsapp_automation_logs')
+    .update(result.success ? { status: 'sent', error_message: null } : { status: 'sent' })
+    .eq('id', rowId)
+    .eq('status', 'error')
+
+  // 23505: another send that day already holds the slot, so it is consumed anyway.
+  if (restoreError && restoreError.code !== '23505') {
+    console.error('[WA] finalize slot restore failed:', restoreError.message)
+  }
 }

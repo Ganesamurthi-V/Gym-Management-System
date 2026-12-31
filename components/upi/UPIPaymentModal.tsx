@@ -17,8 +17,6 @@ interface Props {
   open: boolean
   /** Close the modal */
   onClose: () => void
-  /** Called when the user picks "Generate QR Code" and the QR is shown (payment pending) */
-  onGenerateQR?: () => void
   /** Called when the user picks "I'll Collect It Myself" — continues the flow without QR */
   onCollectManually: () => void
   /** The merchant UPI config from the gym */
@@ -44,7 +42,6 @@ type Step = 'choose' | 'qr'
 export default function UPIPaymentModal({
   open,
   onClose,
-  onGenerateQR,
   onCollectManually,
   merchantConfig,
   amount,
@@ -74,13 +71,11 @@ export default function UPIPaymentModal({
         merchantCode: merchantConfig.merchant_code,
         currency: merchantConfig.currency ?? 'INR',
         transactionNote: `GymFlow Membership - ${memberName}`,
-        // Future: add transactionRef here for payment verification
       })
 
       const dataUrl = await generateQRCode(uri, 280)
       setQrDataUrl(dataUrl)
       setStep('qr')
-      onGenerateQR?.()
     } catch (err) {
       console.error('Failed to generate QR:', err)
     } finally {
@@ -181,7 +176,7 @@ export default function UPIPaymentModal({
         )}
 
         {/* Step: QR Display */}
-        {step === 'qr' && (
+        {step === 'qr' && qrDataUrl && (
           <div className="p-6 space-y-5">
             {/* Member + Amount */}
             <div className="text-center space-y-1">
@@ -193,19 +188,13 @@ export default function UPIPaymentModal({
             {/* QR Code */}
             <div className="flex flex-col items-center">
               <div className="p-4 bg-surface border-2 border-slate-200 rounded-2xl shadow-sm">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt="UPI Payment QR Code"
-                    width={280}
-                    height={280}
-                    className="rounded-lg"
-                  />
-                ) : (
-                  <div className="w-[280px] h-[280px] flex items-center justify-center">
-                    <Loader2 className="w-8 h-8 text-slate-300 animate-spin" />
-                  </div>
-                )}
+                <img
+                  src={qrDataUrl}
+                  alt="UPI Payment QR Code"
+                  width={280}
+                  height={280}
+                  className="rounded-lg"
+                />
               </div>
 
               {/* Merchant info */}

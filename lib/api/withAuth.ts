@@ -5,7 +5,6 @@ import { checkRateLimit, ROUTE_LIMITS } from '@/lib/rateLimit'
 import { apiLogger } from '@/lib/logger'
 import { reportAlertInBackground } from '@/lib/monitoring/alert'
 import type { AlertInput } from '@/lib/monitoring/alert'
-import { mapSupabaseError } from '@/lib/utils/errorMapper'
 import { gymIsWritable } from '@/lib/subscription-utils'
 import { normalizeRequestPath } from '@/lib/activity/normalize'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -253,12 +252,6 @@ export function apiSuccess(data: unknown, status = 200, meta?: Record<string, un
     { success: true, data, ...(meta ? { meta } : {}) },
     { status, headers: { 'Cache-Control': 'private, no-store' } }
   )
-}
-
-/** Wrap a Supabase error into an API error response */
-export function handleSupabaseError(error: { code: string; message: string }) {
-  const mapped = mapSupabaseError(error)
-  return apiError(mapped.status, mapped.code, mapped.message)
 }
 
 /** Validate UUID format */

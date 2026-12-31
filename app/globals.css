@@ -74,28 +74,12 @@
     @apply flex items-center justify-center gap-2 w-full py-3 px-4 bg-surface text-slate-700 font-semibold rounded-xl border border-slate-200 shadow-sm hover:bg-slate-50 active:scale-[0.98] transition-all text-sm;
   }
 
-  .btn-ghost {
-    @apply flex items-center justify-center gap-2 py-2 px-3 text-slate-500 rounded-xl active:bg-slate-100 transition-all text-sm;
-  }
-
   .input-field {
     @apply w-full px-3.5 py-2.5 bg-surface border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-400 focus:border-transparent transition-all shadow-sm;
   }
 
   .card {
     @apply bg-surface rounded-xl border border-slate-200 shadow-sm;
-  }
-
-  .status-active {
-    @apply bg-emerald-50 text-emerald-700 border border-emerald-200;
-  }
-
-  .status-expiring {
-    @apply bg-amber-50 text-amber-700 border border-amber-200;
-  }
-
-  .status-expired {
-    @apply bg-red-50 text-red-700 border border-red-200;
   }
 
   .no-scrollbar {
@@ -120,20 +104,9 @@
     100% { transform: translateX(100%); }
   }
 
-  @keyframes spin-slow {
-    from { transform: rotate(0deg); }
-    to   { transform: rotate(360deg); }
-  }
   @keyframes bounce-dots {
     0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
     40%           { transform: translateY(-6px); opacity: 1; }
-  }
-  @keyframes progress-bar {
-    0%   { width: 0%; }
-    20%  { width: 25%; }
-    50%  { width: 60%; }
-    80%  { width: 85%; }
-    100% { width: 95%; }
   }
   @keyframes fill-bar {
     from { width: 0%; }
@@ -144,9 +117,7 @@
     70%  { transform: scale(1.05); }
     100% { transform: scale(1); opacity: 1; }
   }
-  .animate-spin-slow    { animation: spin-slow 1.5s linear infinite; }
   .animate-bounce-dot   { animation: bounce-dots 1.2s ease-in-out infinite; }
-  .animate-progress-bar { animation: progress-bar 4s ease-out forwards; }
   .animate-fill-bar     { animation: fill-bar 0.6s ease-out forwards; }
   .animate-pop-in       { animation: pop-in 0.4s ease-out forwards; }
 
@@ -158,21 +129,11 @@
   }
   .animate-shake { animation: shake 0.4s ease-in-out; }
 
-  @keyframes lift {
-    0%, 100% { transform: translateY(0) rotate(0deg); }
-    50%      { transform: translateY(-10px) rotate(-10deg); }
-  }
-  @keyframes pulse-soft {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50%      { opacity: 0.8; transform: scale(0.98); }
-  }
   @keyframes slide-up {
     from { transform: translateY(20px); opacity: 0; }
     to   { transform: translateY(0); opacity: 1; }
   }
 
-  .animate-lift { animation: lift 2s ease-in-out infinite; }
-  .animate-pulse-soft { animation: pulse-soft 2s ease-in-out infinite; }
   .animate-slide-up { animation: slide-up 0.5s ease-out forwards; }
 
   /* Member PWA entrance. `both` keeps the 0% state during a stagger delay. The global
@@ -244,25 +205,12 @@
   .stagger > :nth-child(12) { animation-delay: 440ms; }
 
   /* Premium member-PWA surface. */
-  .tile { @apply rounded-3xl bg-surface-card border border-surface-border; }
   /* The tinted block on the member sheet, for the one thing that matters most on a screen. */
   .tint { @apply rounded-2xl bg-slate-100 p-4; }
   /* Member buttons and fields: one filled button per screen, outlined for the rest. */
   .pill-btn { @apply flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[14px] bg-emphasis px-6 text-[17px] font-bold text-emphasis-fg transition-transform active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis disabled:opacity-60; }
   .pill-btn-outline { @apply flex min-h-[50px] w-full items-center justify-center gap-2 rounded-[14px] border-[1.5px] border-emphasis bg-surface-card px-5 text-base font-bold text-slate-900 transition-transform active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emphasis disabled:opacity-60; }
   .pill-field { @apply min-h-[56px] w-full rounded-[14px] border-[1.5px] border-slate-400 bg-surface-card px-4 text-lg font-semibold text-slate-900 placeholder:font-medium placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emphasis; }
-
-  .glass {
-    /* bg-surface/80 rather than bg-white/80 so the frosted panel darkens with the theme.
-       The hairline stays white/20 on purpose: it is a specular edge, and in dark mode a
-       faint white rim is still what reads as glass. */
-    @apply bg-surface/80 backdrop-blur-md border border-white/20;
-  }
-
-  @keyframes float-star {
-    0%, 100% { transform: translateY(0) rotate(0deg); }
-    50%      { transform: translateY(-8px) rotate(15deg); }
-  }
 
   /* Safe area bottom padding for devices with home indicators */
   .pb-safe-bottom {
@@ -272,19 +220,9 @@
     padding-top: env(safe-area-inset-top, 0px);
   }
 
-  /* Responsive table cell — hides on small screens but shows on larger */
-  .td-responsive {
-    @apply hidden md:table-cell;
-  }
-
   /* Touch-friendly minimum tap target */
   .tap-target {
     @apply min-w-[44px] min-h-[44px];
-  }
-
-  /* Container helpers for xxl screens */
-  .content-xxl {
-    @apply max-w-7xl mx-auto 3xl:max-w-8xl;
   }
 }
 
@@ -296,7 +234,7 @@
 
    Only the rules the member UI needs and the owner console did NOT already
    define are reproduced here. Shared class names (.btn-primary, .card,
-   .status-*, .glass, .skeleton, .tap-target, .no-scrollbar, .pb-safe-bottom,
+   .skeleton, .tap-target, .no-scrollbar, .pb-safe-bottom,
    .pt-safe-top) are intentionally NOT redefined — the owner definitions above
    are visually equivalent, and redeclaring them would change owner styling.
    ══════════════════════════════════════════════════════════════════════════════ */
@@ -312,51 +250,10 @@
      held sideways). Wraps the top bar and header too, so everything lines up on the same edges. */
   @media (min-width: 768px) { .page-wide { --page-max: 64rem; } }
 
-  /* Horizontal snap scroller that bleeds to the screen edge. The negative margin and the padding
-     both equal the .page-container gutter at each breakpoint, so the first card lines up with the
-     page content and cards scroll under the screen edge. Scrollbar rules mirror .no-scrollbar. */
-  .rail {
-    display: flex;
-    gap: 0.75rem;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    -webkit-overflow-scrolling: touch;
-    -ms-overflow-style: none;
-    scrollbar-width: none;
-    margin-inline: -1rem;
-    padding-inline: 1rem;
-    scroll-padding-inline: 1rem;
-  }
-  .rail::-webkit-scrollbar { display: none; }
-  .rail > * { scroll-snap-align: start; flex: 0 0 auto; }
-  @media (min-width: 360px) {
-    .rail { margin-inline: -1.25rem; padding-inline: 1.25rem; scroll-padding-inline: 1.25rem; }
-  }
-  @media (min-width: 640px) {
-    .rail { margin-inline: -1.5rem; padding-inline: 1.5rem; scroll-padding-inline: 1.5rem; }
-  }
-
   /* Invalid form field — used by the member login + activation forms. */
   .input-field[aria-invalid='true'] {
     border-color: var(--color-expired-border);
     box-shadow: var(--focus-ring-error);
-  }
-}
-
-/* Ambient background orbs on the member auth / activation screens. */
-@keyframes float-orb {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50%      { transform: translate3d(0, -12px, 0) scale(1.04); }
-}
-.animate-float-orb { animation: float-orb 8s ease-in-out infinite; }
-
-/* Member shell relies on these tokens for bottom-nav clearance. Declared as a
-   fallback so the layout never collapses if design-tokens.css fails to load. */
-@supports not (height: 1px) {
-  :root {
-    --bottom-nav-height: 4rem;
-    --pwa-safe-bottom: 0px;
-    --pwa-safe-top: 0px;
   }
 }
 

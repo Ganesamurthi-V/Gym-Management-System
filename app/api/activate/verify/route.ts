@@ -124,7 +124,6 @@ export async function POST(req: NextRequest) {
           memberName: member.name,
           phone: member.phone,
           gymName: gymRow?.name ?? 'Your Gym',
-          gymId,
           currentEmail: prefillEmail,
         },
       },

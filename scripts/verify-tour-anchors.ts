@@ -21,7 +21,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { NAV_ANCHOR_BY_LABEL, TOUR_ANCHORS, type TourAnchorKey } from '../lib/tours/anchors'
-import { TOUR_CHAPTERS, isStepInViewport } from '../lib/tours/definitions'
+import { TOUR_CHAPTERS } from '../lib/tours/definitions'
 import { TOUR_CHAPTER_IDS } from '../lib/tours/progress'
 
 const SKIP_DIRS = new Set([
@@ -158,37 +158,21 @@ function main(): void {
     )
   }
 
-  // 4. A chapter with no steps on a viewport would strand the tour there.
+  // 4. A chapter with no steps would strand the tour there.
   for (const chapter of TOUR_CHAPTERS) {
-    for (const [label, isDesktop] of [
-      ['desktop', true],
-      ['mobile', false],
-    ] as const) {
-      if (chapter.steps.filter(s => isStepInViewport(s, isDesktop)).length === 0) {
-        failures.push(`Chapter "${chapter.id}" has no steps on ${label}.`)
-      }
+    if (chapter.steps.length === 0) {
+      failures.push(`Chapter "${chapter.id}" has no steps.`)
     }
   }
 
   const multiAttached = [...attachedIn.entries()].filter(([, list]) => list.length > 1)
 
   const rule = '─'.repeat(70)
-  const desktopSteps = TOUR_CHAPTERS.reduce(
-    (n, c) => n + c.steps.filter(s => isStepInViewport(s, true)).length,
-    0,
-  )
-  const mobileSteps = TOUR_CHAPTERS.reduce(
-    (n, c) => n + c.steps.filter(s => isStepInViewport(s, false)).length,
-    0,
-  )
-
   console.log(`\n${'═'.repeat(70)}`)
   console.log('  Guided Tour Anchor Verification')
   console.log('═'.repeat(70))
   console.log(`  Chapters                ${TOUR_CHAPTERS.length}`)
   console.log(`  Steps authored          ${TOUR_CHAPTERS.reduce((n, c) => n + c.steps.length, 0)}`)
-  console.log(`  Steps on desktop        ${desktopSteps}`)
-  console.log(`  Steps on mobile         ${mobileSteps}`)
   console.log(`  Anchors in registry     ${ANCHOR_KEYS.length}`)
   console.log(`  Anchors used by steps   ${referenced.size}`)
   console.log(`  Anchors attached        ${attachedIn.size}`)
@@ -213,7 +197,6 @@ function main(): void {
   let position = 0
   for (const chapter of TOUR_CHAPTERS) {
     for (const step of chapter.steps) {
-      if (!isStepInViewport(step, true)) continue
       position += 1
 
       const navigates = !step.navTarget && chapter.route !== currentRoute

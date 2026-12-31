@@ -253,4 +253,38 @@ describe('finalizeSendRow', () => {
     expect(logs[0].status).toBe('sent')
     expect(logs[0].error_message).toBe('unconfirmed: timeout')
   })
+
+  const row = (status: string) => [{ id: 'log-1', status, error_message: null as string | null, message_id: null as string | null }]
+  const transient: SendResult = { success: false, httpStatus: 429, error: 'HTTP 429' }
+
+  it('takes the slot back when a retry succeeds after a transient failure', async () => {
+    const logs = row('sent')
+    const { client } = makeClient([], { logs })
+    await finalizeSendRow(client, 'log-1', transient)
+    expect(logs[0].status).toBe('error')
+    await finalizeSendRow(client, 'log-1', { success: true, messageId: 'wamid.2' })
+    expect(logs[0]).toMatchObject({ status: 'sent', message_id: 'wamid.2', error_message: null })
+  })
+
+  it('takes the slot back when a retry is ambiguous after a transient failure', async () => {
+    const logs = row('sent')
+    const { client } = makeClient([], { logs })
+    await finalizeSendRow(client, 'log-1', transient)
+    await finalizeSendRow(client, 'log-1', { success: false, error: 'timeout', ambiguous: true })
+    expect(logs[0]).toMatchObject({ status: 'sent', error_message: 'unconfirmed: timeout' })
+  })
+
+  it.each(['cancelled', 'delivery_failed'])('never reopens a %s row', async status => {
+    for (const result of [{ success: true, messageId: 'w' }, { success: false, error: 't', ambiguous: true }]) {
+      const logs = row(status)
+      await finalizeSendRow(makeClient([], { logs }).client, 'log-1', result)
+      expect(logs[0].status).toBe(status)
+    }
+  })
+
+  it('leaves a first-try success sent', async () => {
+    const logs = row('sent')
+    await finalizeSendRow(makeClient([], { logs }).client, 'log-1', { success: true, messageId: 'wamid.1' })
+    expect(logs[0]).toMatchObject({ status: 'sent', message_id: 'wamid.1', error_message: null })
+  })
 })

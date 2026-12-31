@@ -2,13 +2,6 @@ export type Plan = 'monthly' | 'quarterly' | 'annual' | 'custom'
 export type PaymentMode = 'cash' | 'upi' | 'card'
 export type MemberStatus = 'active' | 'expiring' | 'expired'
 
-export interface Gym {
-  id: string
-  name: string
-  owner_id: string
-  created_at: string
-}
-
 export interface Member {
   id: string
   gym_id: string
@@ -31,15 +24,6 @@ export interface Member {
 export function formatMemberId(num: number | null | undefined): string {
   if (num == null) return '—'
   return 'GF' + String(num).padStart(4, '0')
-}
-
-/** Parses a GF-prefixed ID string back to an integer, e.g. "GF0042" → 42 */
-export function parseMemberId(raw: string): number | null {
-  const trimmed = raw.trim().toUpperCase()
-  // Strip GF prefix if present
-  const digits = trimmed.startsWith('GF') ? trimmed.slice(2) : trimmed
-  const num = parseInt(digits, 10)
-  return isNaN(num) ? null : num
 }
 
 export interface Membership {

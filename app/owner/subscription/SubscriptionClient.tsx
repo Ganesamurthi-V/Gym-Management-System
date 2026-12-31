@@ -151,9 +151,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }, [upiString])
   const [file, setFile] = useState<File | null>(null)
   const [transactionId, setTransactionId] = useState('')
-  const [notes] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [success, setSuccess] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -243,49 +241,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
 
   useRealtimeChannel({
     channelName: `owner_subscription_${gym.id}`,
-    subscriptions: [
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'subscription_requests',
-          filter: `gym_id=eq.${gym.id}`,
-        },
-        callback: syncSubscription,
-      },
-      {
-        type: 'postgres_changes',
-        filter: {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'subscription_requests',
-          filter: `gym_id=eq.${gym.id}`,
-        },
-        callback: async (payload) => {
-          await syncSubscription()
-          if (payload.eventType !== 'UPDATE') return
-          if (payload.new?.status === 'rejected') {
-            toast.error('Your payment request was rejected.')
-            setSuccess(false)
-          } else if (payload.new?.status === 'approved') {
-            setSuccess(true)
-            // The access-change redirect in syncSubscription never fires for a Free gym buying the
-            // WhatsApp add-on (still Free before and after), so approval itself sends them back.
-            if (!redirectScheduledRef.current) {
-              redirectScheduledRef.current = true
-              toast.success('Payment approved! Redirecting to your dashboard...')
-              window.setTimeout(() => { window.location.href = '/owner/dashboard' }, 1_500)
-            }
-          }
-        },
-      },
-      {
-        type: 'postgres_changes',
-        filter: { event: 'UPDATE', schema: 'public', table: 'gyms', filter: `id=eq.${gym.id}` },
-        callback: syncSubscription,
-      },
-    ],
+    subscriptions: [],
     onResync: syncSubscription,
   })
 
@@ -331,8 +287,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
     fd.append('plan', selectedPlan)
     
     // Automatically include the selected plan in the notes for the admin
-    const finalNotes = `Intended Plan: ${selectedPlan.toUpperCase()}\n${notes}`
-    fd.append('notes', finalNotes.trim())
+    fd.append('notes', `Intended Plan: ${selectedPlan.toUpperCase()}`)
 
     // Raw fetch (multipart upload), so send the CSRF header lib/api/client.ts would add.
     // No Content-Type: the browser sets the multipart boundary itself.
@@ -396,7 +351,7 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
   }
 
   // If payment is under review, show pending state
-  if (isPending && !success && !doneOpen) {
+  if (isPending && !doneOpen) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="bg-surface rounded-2xl border border-amber-200 p-8 shadow-sm max-w-md w-full text-center space-y-4">
@@ -420,25 +375,6 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
           >
             <MessageCircle className="w-5 h-5" /> Contact Support on WhatsApp
           </a>
-        </div>
-      </div>
-    )
-  }
-
-  // Success state immediately after submitting form
-  if (success) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="bg-surface rounded-3xl border border-emerald-200 p-10 text-center shadow-sm max-w-md w-full space-y-5">
-          <CheckCircle className="w-20 h-20 text-emerald-500 mx-auto" />
-          <div>
-            <h2 className="text-2xl font-bold text-slate-900">Payment Proof Submitted!</h2>
-            <p className="text-sm text-slate-500 mt-2">Our team will verify and activate your account shortly.</p>
-          </div>
-          <div className="bg-slate-50 rounded-xl p-4 flex items-center justify-center gap-2 text-sm text-slate-600 font-medium border border-slate-100">
-            <Shield className="w-4 h-4 text-emerald-500" />
-            Usually activated within a few hours
-          </div>
         </div>
       </div>
     )

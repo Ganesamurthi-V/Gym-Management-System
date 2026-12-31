@@ -21,7 +21,7 @@ export default async function MemberAppPage() {
   logger.end('AUTH')
 
   logger.start('LOAD_MEMBER_APP_DATA')
-  const data = await getMemberAppData(gym.id, gym.name)
+  const data = await getMemberAppData(gym.id)
   logger.end('LOAD_MEMBER_APP_DATA')
 
   logger.info('Payload ready', { portalRows: data.portalRows.length })
@@ -29,7 +29,7 @@ export default async function MemberAppPage() {
 
   return (
     <Suspense fallback={<MemberAppSkeleton />}>
-      <MemberAppClient gymId={gym.id} gymName={gym.name} initialData={data} />
+      <MemberAppClient gymId={gym.id} initialData={data} />
     </Suspense>
   )
 }

@@ -52,6 +52,11 @@ export default async function PaymentsPage() {
         .limit(500),
     ]))
 
+    if (paymentsRes.error) throw new Error(`Could not load payments: ${paymentsRes.error.message}`)
+    if (productSalesRes.error) throw new Error(`Could not load product sales: ${productSalesRes.error.message}`)
+    if (pendingMembersRes.error) throw new Error(`Could not load pending dues: ${pendingMembersRes.error.message}`)
+    if (duePaymentsRes.error) throw new Error(`Could not load due payments: ${duePaymentsRes.error.message}`)
+
     // A membership is a renewal when the same member has an earlier one. The list is capped at 12 months, so
     // members whose first plan is older than that are looked up separately.
     const rows = paymentsRes.data ?? []

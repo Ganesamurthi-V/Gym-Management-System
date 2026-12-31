@@ -544,17 +544,6 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
                   isValidPhone(member.phone) ? (
                     <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
                       target="_blank" rel="noopener noreferrer"
-                      onClick={() => {
-                        try {
-                          const saved = localStorage.getItem(`gymflow_getting_started_${gymId}`)
-                          const parsed = new Set(saved ? JSON.parse(saved) : [])
-                          if (!parsed.has('send_reminder')) {
-                            parsed.add('send_reminder')
-                            localStorage.setItem(`gymflow_getting_started_${gymId}`, JSON.stringify([...parsed]))
-                            window.dispatchEvent(new Event('storage'))
-                          }
-                        } catch {}
-                      }}
                       className="w-8 h-8 bg-emerald-500 text-white rounded-lg flex items-center justify-center"
                       title="Send WhatsApp reminder"
                     >
@@ -657,17 +646,6 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
                         isValidPhone(member.phone) ? (
                           <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
                             target="_blank" rel="noopener noreferrer"
-                            onClick={() => {
-                              try {
-                                const saved = localStorage.getItem(`gymflow_getting_started_${gymId}`)
-                                const parsed = new Set(saved ? JSON.parse(saved) : [])
-                                if (!parsed.has('send_reminder')) {
-                                  parsed.add('send_reminder')
-                                  localStorage.setItem(`gymflow_getting_started_${gymId}`, JSON.stringify([...parsed]))
-                                  window.dispatchEvent(new Event('storage'))
-                                }
-                              } catch {}
-                            }}
                             className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg hover:bg-emerald-600 transition-colors"
                             title="Send WhatsApp reminder"
                           >
@@ -912,7 +890,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
 
       {/* Export Modal */}
       {showExportModal && (
-        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+        <div className="modal-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-surface rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-pop-in">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h3 className="font-bold text-lg text-slate-800">Export Members</h3>

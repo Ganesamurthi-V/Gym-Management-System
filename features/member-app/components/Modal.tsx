@@ -217,20 +217,13 @@ export function fieldDescribedBy(id: string, hint?: string, error?: string): str
   return undefined
 }
 
-export function PrimaryButton({
-  children,
-  busy = false,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) {
+export function PrimaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
       {...props}
-      disabled={busy || props.disabled}
       className="inline-flex items-center justify-center min-h-[40px] px-4 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition-colors disabled:opacity-60"
-    >
-      {busy ? 'Saving...' : children}
-    </button>
+    />
   )
 }
 

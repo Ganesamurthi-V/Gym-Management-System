@@ -18,31 +18,6 @@ export interface UPIConfig {
 }
 
 /**
- * Fetch the UPI merchant config for the authenticated user's gym.
- * Returns null if not configured yet.
- */
-export async function getUPIConfig(): Promise<UPIConfig | null> {
-  const supabase = await createClient()
-  const { user } = await getAuthUser()
-  if (!user) return null
-
-  const { data: gym } = await supabase
-    .from('gyms')
-    .select('id')
-    .eq('owner_id', user.id)
-    .single()
-  if (!gym) return null
-
-  const { data } = await supabase
-    .from('gym_upi_config')
-    .select('*')
-    .eq('gym_id', gym.id)
-    .single()
-
-  return (data as UPIConfig) ?? null
-}
-
-/**
  * Save (upsert) the UPI merchant config for the authenticated user's gym.
  * Called after the gym owner uploads/scans their UPI QR code and it's parsed.
  */

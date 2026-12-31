@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
-import { SmoothScrollProvider } from '@/components/providers/SmoothScrollProvider'
 import AppShell from '@/components/layout/AppShell'
 import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
@@ -10,8 +9,7 @@ import { isRecordingExcludedGym } from '@/lib/analytics-exclusions'
 /**
  * Owner console layout.
  *
- * Everything that used to live in the root layout (SmoothScrollProvider +
- * AppShell, which owns the sidebar, header, trial banner and the subscription
+ * Everything that used to live in the root layout (AppShell, which owns the sidebar, header, trial banner and the subscription
  * paywall) moved here during the unified-app migration. The root layout is now
  * shell-less so `/m/*`, `/auth/*` and `/activate/*` are not wrapped in owner
  * chrome.
@@ -65,11 +63,11 @@ async function OwnerAnalytics() {
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   return (
-    <SmoothScrollProvider>
+    <>
       <AppShell>{children}</AppShell>
       <Suspense fallback={null}>
         <OwnerAnalytics />
       </Suspense>
-    </SmoothScrollProvider>
+    </>
   )
 }

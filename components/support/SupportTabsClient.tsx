@@ -1,8 +1,7 @@
 'use client'
 
-import { useState, useCallback, useMemo, useRef } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { Bell, Info, AlertTriangle, ShieldCheck, Bug, Ticket as TicketIcon, X, Trash2, Wifi, WifiOff } from 'lucide-react'
-import toast from 'react-hot-toast'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
 import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
@@ -35,8 +34,6 @@ export default function SupportTabsClient({
   }
   const { value, mutate } = useOptimistic(polled, SUPPORT_SCOPE)
   const { messages, tickets } = value
-  // IDs of messages that just arrived in real-time (for "NEW" highlight)
-  const [newMsgIds, setNewMsgIds] = useState<Set<string>>(new Set())
 
   // A poll that started before a clear was saved would bring the cleared rows back.
   const saves = useRef(0)
@@ -58,48 +55,7 @@ export default function SupportTabsClient({
 
   const { isConnected: rowChangesConnected } = useRealtimeChannel({
     channelName: `owner_support_${gymId}`,
-    subscriptions: [
-      {
-        type: 'postgres_changes',
-        filter: { event: 'INSERT', schema: 'public', table: 'admin_messages', filter: `gym_id=eq.${gymId}` },
-        callback: async (payload) => {
-          await syncSupport()
-          if (!payload.new?.id) return
-
-          const messageId = payload.new.id as string
-          setNewMsgIds((previous) => new Set([...previous, messageId]))
-          window.setTimeout(() => {
-            setNewMsgIds((previous) => {
-              const next = new Set(previous)
-              next.delete(messageId)
-              return next
-            })
-          }, 8_000)
-          toast('New message from GymFlow Support!', { duration: 6_000, style: { fontWeight: '600' } })
-        },
-      },
-      {
-        type: 'postgres_changes',
-        filter: { event: 'UPDATE', schema: 'public', table: 'admin_messages', filter: `gym_id=eq.${gymId}` },
-        callback: syncSupport,
-      },
-      {
-        type: 'postgres_changes',
-        filter: { event: 'INSERT', schema: 'public', table: 'support_tickets', filter: `gym_id=eq.${gymId}` },
-        callback: syncSupport,
-      },
-      {
-        type: 'postgres_changes',
-        filter: { event: 'UPDATE', schema: 'public', table: 'support_tickets', filter: `gym_id=eq.${gymId}` },
-        callback: async (payload) => {
-          await syncSupport()
-          if (payload.new?.status === 'resolved') {
-            toast('Your support ticket has been resolved!', { duration: 5_000 })
-            setActiveTab('closed')
-          }
-        },
-      },
-    ],
+    subscriptions: [],
     onResync: syncSupport,
   })
 
@@ -217,14 +173,11 @@ export default function SupportTabsClient({
               ) : (
                 messages.map((msg) => {
                   const isUnread = !msg.read_at
-                  const isNew = newMsgIds.has(msg.id)
                   return (
                     <div
                       key={msg.id}
                       className={`group p-5 md:p-6 flex items-start gap-4 transition-all duration-500 relative ${
-                        isNew
-                          ? 'bg-brand-50 ring-1 ring-inset ring-brand-200'
-                          : isUnread
+                        isUnread
                           ? 'bg-brand-50/30'
                           : 'hover:bg-slate-50'
                       }`}
@@ -246,12 +199,7 @@ export default function SupportTabsClient({
                           <h3 className={`text-sm md:text-base text-slate-900 ${isUnread ? 'font-bold' : 'font-semibold'}`}>
                             {msg.subject}
                           </h3>
-                          {isNew && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest rounded-full bg-brand-500 text-white animate-pulse">
-                              NEW
-                            </span>
-                          )}
-                          {isUnread && !isNew && (
+                          {isUnread && (
                             <span className="w-2 h-2 rounded-full bg-brand-500 flex-shrink-0" />
                           )}
                         </div>

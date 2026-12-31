@@ -40,16 +40,6 @@ export class GymFlowAPIError extends Error {
     super(message)
     this.name = 'GymFlowAPIError'
   }
-
-  /** The session is gone or was rejected — caller should send the user to login. */
-  get isUnauthorized(): boolean {
-    return this.status === 401
-  }
-
-  /** Rate limited — caller should back off and retry later. */
-  get isRateLimited(): boolean {
-    return this.status === 429
-  }
 }
 
 type Json = Record<string, unknown> | unknown[] | null

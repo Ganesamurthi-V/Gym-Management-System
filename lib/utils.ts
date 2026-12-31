@@ -93,16 +93,3 @@ export function buildCustomWhatsAppLink(phone: string, message: string): string 
   const withCountryCode = cleanPhone.length >= 10 ? `91${cleanPhone.slice(-10)}` : cleanPhone
   return `https://wa.me/${withCountryCode}?text=${encodeURIComponent(message)}`
 }
-
-export const PLAN_LABELS: Record<Plan, string> = {
-  monthly: 'Monthly (1 month)',
-  quarterly: 'Quarterly (3 months)',
-  annual: 'Annual (12 months)',
-  custom: 'Custom',
-}
-
-export const PAYMENT_MODE_LABELS: Record<string, string> = {
-  cash: 'Cash',
-  upi: 'UPI',
-  card: 'Card',
-}

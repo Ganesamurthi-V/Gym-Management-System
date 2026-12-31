@@ -56,7 +56,7 @@ export interface ImportedRow {
   /** Original ID from the source file, preserved as legacy reference */
   legacy_member_id?: string;
   _rowId?: number;
-  _status?: "ok" | "duplicate" | "error";
+  _status?: "ok" | "error";
   _error?: string;
   _area_confidence?: number;
   _area_matched_by?: string;
@@ -396,7 +396,6 @@ function detectField(header: string): string | null {
   if (n.length >= 5) {
     const substringMatches: string[] = [];
     for (const [alias, field] of ALIAS_MAP.entries()) {
-      if (alias.length >= 5 && n === alias) { substringMatches.push(field); break; }
       // alias is fully contained in header (e.g. "phone" in "primaryphone")
       if (alias.length >= 5 && n.includes(alias) && !substringMatches.includes(field)) {
         substringMatches.push(field);
@@ -530,8 +529,6 @@ export default function ImportPage() {
 
   // Restore wizard step state from sessionStorage so clicking step icons never loses data
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
     const storedFileName = sessionStorage.getItem("import_file_name");
     if (storedFileName) setFileName(storedFileName);
 
@@ -697,7 +694,6 @@ export default function ImportPage() {
   }
 
   async function readFile(file: File, userMapping?: Record<string, string>) {
-    if (!file) return;
     const fileCheck = checkImportFile(file);
     if (!fileCheck.ok) { alert(fileCheck.message); return; }
 
@@ -1033,11 +1029,6 @@ export default function ImportPage() {
                   <span className={`flex items-center gap-2 text-sm font-semibold ${active ? "text-brand-700" : done ? "text-slate-500" : "text-slate-400"}`}>
                     <stage.Icon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
                     {stage.label}
-                    {active && (stage as any).note && (
-                      <span className="ml-2 text-xs font-normal text-brand-500 opacity-80">
-                        ({(stage as any).note})
-                      </span>
-                    )}
                   </span>
                   {active && <div className="ml-auto flex gap-1">{[0, 1, 2].map(i => <div key={i} className="w-1.5 h-1.5 bg-brand-400 rounded-full animate-bounce-dot" style={{ animationDelay: `${i * 0.2}s` }} />)}</div>}
                 </div>
@@ -1243,10 +1234,10 @@ export default function ImportPage() {
               {unmappedPlans.map((group) => {
                 const others = group.variants.slice(1);
                 return (
-                  <div key={group.label} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-4 bg-surface border border-slate-200 rounded-2xl shadow-sm">
+                  <div key={group.label} className="flex flex-col justify-between gap-3 p-4 bg-surface border border-slate-200 rounded-2xl shadow-sm">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl truncate min-w-0 max-w-[200px]">
+                        <span className="text-sm font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3.5 py-2 rounded-xl break-words min-w-0">
                           {group.label}
                         </span>
                         <span className="text-xs font-semibold text-slate-400 whitespace-nowrap flex-shrink-0">
@@ -1267,15 +1258,14 @@ export default function ImportPage() {
                               setUnmappedPlans(updated);
                               sessionStorage.setItem("import_unmapped_plans", JSON.stringify(updated));
                             }}
-                            className="font-bold text-brand-600 hover:text-brand-700"
+                            className="font-bold text-left text-brand-600 hover:text-brand-700"
                           >
                             Not the same? Separate
                           </button>
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="text-slate-400 font-bold hidden sm:inline">→</span>
+                    <div className="flex items-center gap-2">
                       <select
                         aria-label={`Duration for ${group.label}`}
                         value={planMapping[group.label] ?? (gymPlans.length > 0 ? "" : "monthly")}
@@ -1287,7 +1277,7 @@ export default function ImportPage() {
                           setPlanMapping(nextPlanMap);
                           sessionStorage.setItem("import_plan_mapping", JSON.stringify(nextPlanMap));
                         }}
-                        className="w-full sm:w-auto px-3 py-2.5 sm:py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 bg-surface text-slate-700 font-bold min-w-[180px]"
+                        className="flex-1 min-w-0 px-3 py-2.5 sm:py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 bg-surface text-slate-700 font-bold"
                       >
                         {gymPlans.length > 0 && <option value="" disabled>Choose a plan</option>}
                         {gymPlans.length > 0 && (
@@ -1306,7 +1296,7 @@ export default function ImportPage() {
                         </optgroup>
                       </select>
                       {gymPlans.length > 0 && !planMapping[group.label] && (
-                        <span className="text-xs font-bold text-amber-600">Not linked yet</span>
+                        <span className="text-xs font-bold text-amber-600 whitespace-nowrap">Not linked yet</span>
                       )}
                     </div>
                   </div>

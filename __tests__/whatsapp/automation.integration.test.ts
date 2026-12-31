@@ -32,6 +32,8 @@ const h = vi.hoisted(() => {
     sendMock: vi.fn(),
     /** null = the real enable-list (empty by default); an array = pretend these are enabled. */
     enabledGamification: null as string[] | null,
+    /** PostgREST cuts every select at this many rows. */
+    maxRows: Infinity,
   }
 })
 
@@ -138,6 +140,7 @@ class FakeQuery {
     }
     if (this._limit != null) rows = rows.slice(0, this._limit)
     if (this._range) rows = rows.slice(this._range[0], this._range[1] + 1)
+    rows = rows.slice(0, h.maxRows)
     return { data: this._single ? (rows[0] ?? null) : rows, error: null }
   }
 
@@ -230,6 +233,7 @@ beforeEach(() => {
   h.store.attendance = []
   h.store.gym_gamification_settings = []
   h.enabledGamification = null
+  h.maxRows = Infinity
   h.sendMock.mockReset()
   h.sendMock.mockImplementation(async (template: string) => ({
     success: true,
@@ -304,6 +308,28 @@ describe('B1: payment_due_reminder sends every 3 days, not daily', () => {
 describe('send failures: transient retries, permanent consumes a slot', () => {
   const sentCount = (t: string) => logsFor(t).filter(r => r.status === 'sent').length
 
+  // The next day's retry is for a queue that gave up; this fake would otherwise hold its retry until then.
+  const giveUpQueuedRetries = () => h.store.whatsapp_send_queue.forEach(r => { r.status = 'failed' })
+
+  it('does not send again the next day when the queue retry succeeded', async () => {
+    addMember({ pending_amount: 500 })
+    h.sendMock.mockResolvedValueOnce({ success: false, httpStatus: 429, error: 'HTTP 429' })
+    await runDailyWhatsAppAutomation()
+
+    vi.setSystemTime(new Date(START + 10 * 60_000))
+    await drainSendQueue({
+      supabase: makeFakeClient() as any,
+      sender: (...args: any[]) => h.sendMock(...args),
+      takeToken: async () => ({ success: true, remaining: 100 }),
+      reschedule: async () => false,
+    })
+    setDay(1)
+    await runDailyWhatsAppAutomation()
+
+    expect(h.sendMock).toHaveBeenCalledTimes(2) // the 429, then its retry
+    expect(sentCount('payment_due_reminder')).toBe(1)
+  })
+
   it('does NOT consume a slot on a transient failure and retries the next day', async () => {
     addMember({ pending_amount: 500 })
 
@@ -315,6 +341,8 @@ describe('send failures: transient retries, permanent consumes a slot', () => {
     const rows = logsFor('payment_due_reminder')
     expect(rows.some(r => r.status === 'error')).toBe(true)
     expect(rows.some(r => r.status === 'sent')).toBe(false)
+
+    giveUpQueuedRetries()
 
     // Day 1 — API recovered. The slot was not consumed and the 3-day gate was
     // not advanced, so it retries immediately.
@@ -330,6 +358,7 @@ describe('send failures: transient retries, permanent consumes a slot', () => {
     setDay(0)
     await runDailyWhatsAppAutomation()
     expect(logsFor('payment_due_reminder').some(r => r.status === 'error')).toBe(true)
+    giveUpQueuedRetries()
 
     setDay(1)
     await runDailyWhatsAppAutomation()
@@ -1044,5 +1073,15 @@ describe('3-month reminder window (import batch)', () => {
     await runImportBatchAutomation({ gymId: 'gym-1', memberIds: ['old', 'recent'] })
     const queued = h.store.whatsapp_send_queue.map((r: any) => r.member_id)
     expect(queued).toEqual(['recent'])
+  })
+})
+
+describe('gyms with more members than one PostgREST page', () => {
+  it('reaches a member past row 1000', async () => {
+    h.maxRows = 1000
+    for (let i = 0; i < 1000; i++) addMember({ id: `mem-${10000 + i}` })
+    addMember({ id: 'mem-99999', pending_amount: 500 })
+    await runDailyWhatsAppAutomation()
+    expect(sendCountFor('payment_due_reminder')).toBe(1)
   })
 })

@@ -37,19 +37,6 @@ export type SendResult =
 export const ACTIVATION_LANDING_PATH = '/activate/verifying'
 
 /**
- * Canonical public origin for member-facing links.
- *
- * After the unified-app migration the member experience is served from
- * `app.thegymflow.in/m/*`, not `member.thegymflow.in`. `NEXT_PUBLIC_APP_URL` is
- * the single source of truth; `NEXT_PUBLIC_MEMBER_APP_URL` is still read first
- * so an existing deployment that sets it keeps working, but it should be
- * removed once `member.thegymflow.in` is retired.
- */
-export function getMemberAppUrl(): string {
-  return memberAppOrigin()
-}
-
-/**
  * Supabase enforces a minimum interval between OTP/magic-link emails per
  * address (60s by default) plus an hourly cap. Those come back as a generic
  * error string, which the old code surfaced verbatim as
@@ -97,7 +84,7 @@ export async function sendVerificationEmail(email: string): Promise<SendResult> 
     type: 'magiclink',
     email,
     options: {
-      redirectTo: `${getMemberAppUrl()}${ACTIVATION_LANDING_PATH}`,
+      redirectTo: `${memberAppOrigin()}${ACTIVATION_LANDING_PATH}`,
     },
   })
 
@@ -116,7 +103,7 @@ export async function sendVerificationEmail(email: string): Promise<SendResult> 
   // fragment (a fragment is never sent in an HTTP request, so mail scanners
   // cannot consume the one-time token). Keep that exact shape.
   const actionUrl =
-    `${getMemberAppUrl()}${ACTIVATION_LANDING_PATH}` +
+    `${memberAppOrigin()}${ACTIVATION_LANDING_PATH}` +
     `#token_hash=${encodeURIComponent(hashedToken)}&type=magiclink`
 
   const sent = await sendConfirmEmail(email, actionUrl)

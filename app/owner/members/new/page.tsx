@@ -81,8 +81,6 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
   const [numError, setNumError] = useState('')
   const [checkingNum, setCheckingNum] = useState(false)
   const [gymId, setGymId] = useState<string | null>(null)
-  // Issue C fix: cache onboarding_data in state so handleSaveNewPlan never needs a gyms re-fetch.
-  const [gymOnboardingData, setGymOnboardingData] = useState<Record<string, any>>({})
   const [gymPlans, setGymPlans] = useState<MembershipPlan[]>([])
   const [showPlanModal, setShowPlanModal] = useState(false)
   const [newPlan, setNewPlan] = useState<MembershipPlan>({
@@ -137,7 +135,6 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
       if (!gymRes.ok || !gymJson.data) return
       const gym = gymJson.data
       setGymId(gym.id)
-      setGymOnboardingData((gym.onboarding_data as Record<string, any>) ?? {})
 
       // Fetch next member number via API
       const numRes = await fetch('/api/members/next-number')
@@ -392,8 +389,6 @@ function NewMemberForm({ onCapHit, onMemberSaved }: { onCapHit: () => void; onMe
         const updatedPlans = [...gymPlans, added]
         await api.patch('/api/account/gym', { onboarding_data: { plans: updatedPlans } })
         setGymPlans(updatedPlans)
-        // Keep the local copy in step so a second plan save does not use the stale original.
-        setGymOnboardingData({ ...gymOnboardingData, plans: updatedPlans })
       },
       onSuccess: () => toast.success('Plan added successfully!'),
       onRollback: (err) => {

@@ -4,15 +4,6 @@
  * Static array of all achievements. The evaluator matches member stats against
  * these requirements to determine unlock state and progress.
  *
- * Badge images live in /public/badges/ (copied from gymflow-member/public/badge).
- *
- * ── BADGE SIZE CONTROL ──────────────────────────────────────────────────────
- * Each achievement has a `badgeScale` number that controls its rendered size.
- * The base is 65
-px. Scale 1.0 = 65
-px, 1.2 = 62px, 1.5 = 78px, etc.
- * Adjust each value individually until all badges look visually uniform.
- *
  * IMPORTANT: `pendingBackend: true` means the underlying data source does not
  * exist in the database yet. These achievements are hidden from the UI until
  * the backend is ready.
@@ -35,9 +26,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'common',
     requirement: 0,
-    icon: '👋',
-    badgeImage: '/badges/welcome_aboard.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-first-checkin',
@@ -46,9 +34,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'common',
     requirement: 1,
-    icon: '✅',
-    badgeImage: '/badges/first_checkin.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-week-warrior',
@@ -57,9 +42,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'rare',
     requirement: 5,
-    icon: '⚡',
-    badgeImage: '/badges/week_warrior_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-month-hustler',
@@ -68,9 +50,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'rare',
     requirement: 10,
-    icon: '🔥',
-    badgeImage: '/badges/month_hustler_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-consistency-king',
@@ -79,9 +58,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'epic',
     requirement: 50,
-    icon: '👑',
-    badgeImage: '/badges/consistency_king_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-century-club',
@@ -90,9 +66,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'legendary',
     requirement: 100,
-    icon: '💯',
-    badgeImage: '/badges/century_club_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'att-iron-veteran',
@@ -101,9 +74,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'attendance',
     rarity: 'mythic',
     requirement: 250,
-    icon: '🏛️',
-    badgeImage: '/badges/iron_veteran_v2.webp',
-    badgeSize: 65,
   },
 
   // ─── Streak ─────────────────────────────────────────────────────────────────
@@ -114,9 +84,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'streak',
     rarity: 'common',
     requirement: 3,
-    icon: '⚡',
-    badgeImage: '/badges/three_day_spark.webp',
-    badgeSize: 65,
   },
   {
     id: 'str-7day',
@@ -125,9 +92,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'streak',
     rarity: 'rare',
     requirement: 7,
-    icon: '🔥',
-    badgeImage: '/badges/seven_day_fire.webp',
-    badgeSize: 65,
   },
   {
     id: 'str-14day',
@@ -136,9 +100,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'streak',
     rarity: 'epic',
     requirement: 14,
-    icon: '💪',
-    badgeImage: '/badges/fourteen_day_unstoppable.webp',
-    badgeSize: 65,
   },
   {
     id: 'str-30day',
@@ -147,9 +108,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'streak',
     rarity: 'legendary',
     requirement: 30,
-    icon: '🦁',
-    badgeImage: '/badges/thirty_day_beast.webp',
-    badgeSize: 65,
   },
   {
     id: 'str-90day',
@@ -158,9 +116,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'streak',
     rarity: 'mythic',
     requirement: 90,
-    icon: '🏆',
-    badgeImage: '/badges/ninety_day_legend.webp',
-    badgeSize: 65,
   },
 
   // ─── Workout (pendingBackend — no workout sessions table yet) ───────────────
@@ -171,9 +126,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'workout',
     rarity: 'common',
     requirement: 1,
-    icon: '🏋️',
-    badgeImage: '/badges/first_workout.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -183,9 +135,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'workout',
     rarity: 'rare',
     requirement: 25,
-    icon: '⚔️',
-    badgeImage: '/badges/workout_warrior.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -195,9 +144,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'workout',
     rarity: 'epic',
     requirement: 50,
-    icon: '🤖',
-    badgeImage: '/badges/training_machine.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -207,9 +153,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'workout',
     rarity: 'legendary',
     requirement: 100,
-    icon: '🌟',
-    badgeImage: '/badges/workout_legend.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -219,9 +162,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'workout',
     rarity: 'mythic',
     requirement: 250,
-    icon: '💎',
-    badgeImage: '/badges/club_250.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
 
@@ -233,9 +173,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'membership',
     rarity: 'common',
     requirement: 0,
-    icon: '🎉',
-    badgeImage: '/badges/member_card.webp',
-    badgeSize: 65,
   },
   {
     id: 'mem-first-renewal',
@@ -244,9 +181,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'membership',
     rarity: 'rare',
     requirement: 1,
-    icon: '🔄',
-    badgeImage: '/badges/first_renewal.webp',
-    badgeSize: 65,
   },
   {
     id: 'mem-committed',
@@ -255,9 +189,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'membership',
     rarity: 'epic',
     requirement: 3,
-    icon: '🤝',
-    badgeImage: '/badges/committed_member_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'mem-loyalist',
@@ -266,9 +197,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'membership',
     rarity: 'legendary',
     requirement: 6,
-    icon: '🏅',
-    badgeImage: '/badges/gym_loyalist_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'mem-one-year',
@@ -277,9 +205,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'membership',
     rarity: 'mythic',
     requirement: 365,
-    icon: '🎂',
-    badgeImage: '/badges/one_year_strong_v2.webp',
-    badgeSize: 65,
   },
 
   // ─── XP ─────────────────────────────────────────────────────────────────────
@@ -290,9 +215,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'xp',
     rarity: 'common',
     requirement: 100,
-    icon: '⭐',
-    badgeImage: '/badges/getting_started.webp',
-    badgeSize: 65,
   },
   {
     id: 'xp-rising',
@@ -301,9 +223,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'xp',
     rarity: 'rare',
     requirement: 250,
-    icon: '📈',
-    badgeImage: '/badges/rising_strong.webp',
-    badgeSize: 65,
   },
   {
     id: 'xp-power',
@@ -312,9 +231,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'xp',
     rarity: 'epic',
     requirement: 1000,
-    icon: '💥',
-    badgeImage: '/badges/power_player.webp',
-    badgeSize: 65,
   },
   {
     id: 'xp-elite',
@@ -323,9 +239,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'xp',
     rarity: 'legendary',
     requirement: 2500,
-    icon: '🏆',
-    badgeImage: '/badges/elite_member_v2.webp',
-    badgeSize: 65,
   },
   {
     id: 'xp-hall',
@@ -334,9 +247,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'xp',
     rarity: 'mythic',
     requirement: 10000,
-    icon: '🏛️',
-    badgeImage: '/badges/hall_of_fame_v2.webp',
-    badgeSize: 65,
   },
 
   // ─── Special ────────────────────────────────────────────────────────────────
@@ -347,9 +257,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'special',
     rarity: 'rare',
     requirement: 10,
-    icon: '🌅',
-    badgeImage: '/badges/early_bird.webp',
-    badgeSize: 65,
   },
   {
     id: 'spc-perfect-week',
@@ -358,9 +265,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'special',
     rarity: 'epic',
     requirement: 1,
-    icon: '🎯',
-    badgeImage: '/badges/perfect_week_v2.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -370,9 +274,6 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'special',
     rarity: 'legendary',
     requirement: 1,
-    icon: '🥇',
-    badgeImage: '/badges/challenge_champion_v2.webp',
-    badgeSize: 65,
     pendingBackend: true,
   },
   {
@@ -382,8 +283,5 @@ export const ACHIEVEMENT_DEFINITIONS: AchievementDef[] = [
     category: 'special',
     rarity: 'mythic',
     requirement: 180,
-    icon: '🛡️',
-    badgeImage: '/badges/unbreakable_v2.webp',
-    badgeSize: 65,
   },
 ]

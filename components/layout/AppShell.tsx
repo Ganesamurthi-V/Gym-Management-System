@@ -95,7 +95,7 @@ export default async function AppShell({ children }: { children: React.ReactNode
   done()
 
   return (
-    <ShellGuard initialUser={user} shellData={shellData} memberCappedPromise={memberCappedPromise} initialUnreadCount={null}>
+    <ShellGuard initialUser={user} shellData={shellData} memberCappedPromise={memberCappedPromise}>
       <Suspense fallback={<GenericPageSkeleton />}>
         <AccessGate shellData={shellData}>{children}</AccessGate>
       </Suspense>

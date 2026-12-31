@@ -5,7 +5,7 @@
  * `subscription_status = 'expired'`.
  *
  * No cache invalidation is needed — subscription fields are no longer cached.
- * getGymSubscription() always fetches a fresh row from Postgres, so the DB
+ * getGymCore() always fetches a fresh row from Postgres, so the DB
  * write here is immediately visible on the next page render.
  *
  * Security: x-cron-secret header or Bearer token (same as /api/cron/whatsapp).

@@ -342,7 +342,7 @@ export async function middleware(request: NextRequest) {
    * route, before any page content is sent — so the protection is equivalent.
    *
    * `x-pathname` is forwarded above so the layout can apply the same
-   * conditions this block used, via the shared `needsSubscriptionGuard()`.
+   * conditions this block used, via the shared `decideShellGuard()`.
    */
 
   // Propagate the request ID to the response so it appears in browser devtools

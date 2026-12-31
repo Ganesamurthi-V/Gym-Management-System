@@ -6,6 +6,7 @@ import { getMemberStatus } from '@/lib/utils'
 import { formatMemberId } from '@/types'
 import { gymIsWritable } from '@/lib/subscription-utils'
 import { SUBSCRIPTION_ENDED_MESSAGE } from '@/lib/subscriptionGuard'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 // Columns gymIsWritable needs (same set as getOwnerGymRow in member-app/actions.ts).
 const GYM_GATE_COLUMNS = 'id, is_active, subscription_status, plan_type, trial_ends_at, subscription_ends_at'
@@ -39,9 +40,9 @@ export async function exportMembersToExcelAction(
     // tenant data through this public action endpoint.
     if (!gymIsWritable(gym)) throw new Error(SUBSCRIPTION_ENDED_MESSAGE)
 
-    // Fetch ALL members for the gym (no limit)
+    // Paged, because one request returns at most 1000 rows.
     // We only need fields for export
-    const { data: members, error } = await supabase
+    const members = await fetchAllRows<any>((from, to) => supabase
       .from('members')
       .select(`
         id, gym_id, member_number, name, phone, gender, age, area, pending_amount, created_at, legacy_member_id,
@@ -50,11 +51,12 @@ export async function exportMembersToExcelAction(
         )
       `)
       .eq('gym_id', gym.id)
-
-    if (error) throw error
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to))
 
     // Transform and map status
-    let mapped = (members ?? []).map((m: any) => {
+    let mapped = members.map((m: any) => {
       const memberships = m.memberships ?? []
       const sortedByCreated = [...memberships].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       const latest = sortedByCreated[0] ?? null
@@ -81,15 +83,10 @@ export async function exportMembersToExcelAction(
       mapped = mapped.filter(m => m.status === statusFilter)
     }
 
-    if (dateFrom && dateTo) {
-      const fromD = new Date(dateFrom)
-      const toD = new Date(dateTo)
-      mapped = mapped.filter(m => {
-        if (!m.join_date) return false
-        const [y, mo, d] = m.join_date.split('-').map(Number)
-        const jd = new Date(y, mo - 1, d)
-        return jd >= fromD && jd <= toD
-      })
+    // All three are 'YYYY-MM-DD', so they compare as strings. Either end may be left blank.
+    if (dateFrom || dateTo) {
+      mapped = mapped.filter(m =>
+        m.join_date && (!dateFrom || m.join_date >= dateFrom) && (!dateTo || m.join_date <= dateTo))
     }
 
     // Generate Excel

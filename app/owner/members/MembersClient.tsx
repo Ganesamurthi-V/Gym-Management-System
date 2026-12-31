@@ -885,7 +885,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
               <button onClick={() => setShowExportModal(false)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5"/></button>
             </div>
             <div className="p-5 space-y-5">
-              <p className="text-sm text-slate-500">Choose a custom joined date range or member status. Leave blank to export all {filtered.length} currently filtered members.</p>
+              <p className="text-sm text-slate-500">Choose a member status or a joined date range. Leave them blank to export all your members.</p>
               
               <div>
                 <label className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-1.5 block">Member Status</label>

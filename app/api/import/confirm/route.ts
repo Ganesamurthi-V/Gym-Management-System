@@ -16,7 +16,7 @@ import { passesCsrfCheck } from '@/lib/api/withAuth'
 import { recordOwnerAction } from '@/lib/activity/record'
 import { applyGymPlans, gymPlansFromOnboarding } from '@/lib/import/gymPlans'
 import { assertGymWritable } from '@/lib/subscriptionGuard'
-import { syncMemberToDevices } from '@/lib/devices/commands'
+import { syncMembersToDevices } from '@/lib/devices/commands'
 import { claimIdempotencyKey } from '@/lib/api/idempotency'
 import { personKey, repeatedRows } from '@/lib/import/existing'
 import { loadMemberKeys } from '@/lib/import/existing-members'
@@ -302,7 +302,7 @@ export async function POST(req: NextRequest) {
     ])
 
     // Queue the new members onto the gym's devices. Each device holds at most 100 pending commands, so more is pointless.
-    for (const id of memberIds.slice(0, 100)) await syncMemberToDevices(gym.id, id, 'add')
+    await syncMembersToDevices(gym.id, memberIds.slice(0, 100), 'add')
 
     recordOwnerAction(supabase, req, 'IMPORT_CONFIRM')
     return NextResponse.json({

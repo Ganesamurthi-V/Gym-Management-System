@@ -40,16 +40,20 @@ async function postDecision(path: string, body?: unknown): Promise<Outcome> {
   }
 }
 
+// Built once: building costs far more than formatting, and these run for every row.
+const timestampFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+})
+const dayFormat = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+})
+
 function fmtTimestamp(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  }).format(new Date(iso))
+  return timestampFormat.format(new Date(iso))
 }
 
 function fmtDay(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
-  }).format(new Date(iso))
+  return dayFormat.format(new Date(iso))
 }
 
 // Same rule as the server: start + months, formatted yyyy-MM-dd.

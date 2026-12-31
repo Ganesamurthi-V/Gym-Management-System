@@ -14,6 +14,8 @@ const CLAIM_BATCH = 5
 const RESEND_AFTER_MS = 60_000
 const MAX_ATTEMPTS = 5
 const PIN_RE = /^[0-9]{1,9}$/
+/** Ids per .in() filter: they travel in the request URL, which has a length limit. */
+const ID_CHUNK = 100
 
 export async function enqueueDeviceCommand(
   db: SupabaseClient,
@@ -38,7 +40,7 @@ export async function enqueueDeviceCommand(
   return { queued: true }
 }
 
-type MapLite = { device_id: string; pin: string }
+type MapLite = { device_id: string; pin: string; member_id: string }
 
 /**
  * Queues add (to every active device that does not already know the member) or remove (the member's number and
@@ -47,69 +49,133 @@ type MapLite = { device_id: string; pin: string }
 export async function enqueueMemberDeviceSync(
   db: SupabaseClient, a: { gymId: string; memberId: string; action: 'add' | 'remove' },
 ): Promise<{ queued: number }> {
+  return enqueueMembersDeviceSync(db, { gymId: a.gymId, memberIds: [a.memberId], action: a.action })
+}
+
+/**
+ * The same for many members, with a fixed number of queries per device instead of several per member (imports and
+ * bulk delete handle hundreds). The result matches syncing them one by one in the given order. Never throws.
+ */
+export async function enqueueMembersDeviceSync(
+  db: SupabaseClient, a: { gymId: string; memberIds: string[]; action: 'add' | 'remove' },
+): Promise<{ queued: number }> {
+  let queued = 0
   try {
+    // Postgres returns uuids in lower case; the lookups below are by exact string.
+    const ids = [...new Set(a.memberIds.map(id => id.toLowerCase()))]
+    if (ids.length === 0) return { queued }
+
     // Cheapest check first: most gyms have no device, and this runs on every member create/delete.
     const { data: devices, error: devError } = await db
       .from('attendance_devices').select('id').eq('gym_id', a.gymId).eq('is_active', true)
     if (devError) throw new Error(devError.message)
-    if (!devices || devices.length === 0) return { queued: 0 }
+    if (!devices || devices.length === 0) return { queued }
 
-    const { data: member, error: memberError } = await db
-      .from('members').select('id, member_number').eq('id', a.memberId).eq('gym_id', a.gymId).maybeSingle()
-    if (memberError) throw new Error(memberError.message)
-    if (!member) return { queued: 0 }
+    const numberPins = new Map<string, string | null>()
+    const mapped: MapLite[] = []
+    for (let i = 0; i < ids.length; i += ID_CHUNK) {
+      const chunk = ids.slice(i, i + ID_CHUNK)
+      const [members, maps] = await Promise.all([
+        db.from('members').select('id, member_number').eq('gym_id', a.gymId).in('id', chunk),
+        fetchAllRows<MapLite>((from, to) => db
+          .from('device_user_map').select('device_id, pin, member_id').eq('gym_id', a.gymId).in('member_id', chunk)
+          .order('device_id').order('pin').range(from, to)),
+      ])
+      if (members.error) throw new Error(members.error.message)
+      for (const m of members.data ?? []) numberPins.set(m.id, m.member_number == null ? null : String(m.member_number))
+      mapped.push(...maps)
+    }
 
-    const { data: maps, error: mapError } = await db
-      .from('device_user_map').select('device_id, pin').eq('gym_id', a.gymId).eq('member_id', a.memberId)
-    if (mapError) throw new Error(mapError.message)
-    const mapped = (maps ?? []) as MapLite[]
-
-    const numberPin = member.member_number == null ? null : String(member.member_number)
-    let queued = 0
     for (const device of devices as { id: string }[]) {
-      const myMaps = mapped.filter(m => m.device_id === device.id)
-      if (a.action === 'add') {
-        if (!numberPin || myMaps.length > 0) continue
-        const r = await enqueueDeviceCommand(db, {
-          gymId: a.gymId, deviceId: device.id, memberId: a.memberId, kind: 'add_user', pin: numberPin,
-        })
-        if (r.queued) queued++
-        // Pre-map the pin so the member's first punch resolves; never overwrites an existing pin owner.
-        if (r.queued || r.reason === 'duplicate') {
-          const { error } = await db.from('device_user_map').upsert(
-            { gym_id: a.gymId, device_id: device.id, pin: numberPin, member_id: a.memberId },
-            { onConflict: 'device_id,pin', ignoreDuplicates: true },
-          )
-          if (error) log.error('device pin pre-map failed', error)
-        }
-      } else {
-        const pins = new Set<string>(myMaps.map(m => m.pin))
-        if (numberPin) pins.add(numberPin)
-        let allQueued = true
-        for (const pin of pins) {
-          if (!PIN_RE.test(pin)) continue
-          const r = await enqueueDeviceCommand(db, { gymId: a.gymId, deviceId: device.id, memberId: a.memberId, kind: 'remove_user', pin })
-          if (r.queued) queued++
-          else if (r.reason === 'cap') allQueued = false
-        }
-        // Keep the map row when the queue is full, so a later run can still remove the user.
-        if (allQueued && myMaps.length > 0) {
-          const { error } = await db.from('device_user_map').delete().eq('device_id', device.id).eq('member_id', a.memberId)
-          if (error) log.error('device map cleanup failed', error)
-        }
+      try {
+        queued += await syncDevice(db, { gymId: a.gymId, deviceId: device.id, action: a.action, ids, numberPins, mapped })
+      } catch (err) {
+        log.error('member device sync failed', err)
       }
     }
-    return { queued }
   } catch (err) {
     log.error('member device sync failed', err)
-    return { queued: 0 }
   }
+  return { queued }
+}
+
+/** One device's share of the batch: read its queue once, decide in memory, write once. */
+async function syncDevice(db: SupabaseClient, a: {
+  gymId: string; deviceId: string; action: 'add' | 'remove'
+  ids: string[]; numberPins: Map<string, string | null>; mapped: MapLite[]
+}): Promise<number> {
+  const pending = await fetchAllRows<{ kind: CommandKind; pin: string }>((from, to) => db
+    .from('device_commands').select('kind, pin')
+    .eq('device_id', a.deviceId).in('state', ['queued', 'sent']).order('id').range(from, to))
+  const known = new Set(pending.map(c => `${c.kind}:${c.pin}`))
+  let count = pending.length
+
+  const inserts: { gym_id: string; device_id: string; member_id: string; kind: CommandKind; pin: string }[] = []
+  // Same rules and order as enqueueDeviceCommand: a duplicate counts as done, then the cap applies.
+  const enqueue = (memberId: string, kind: CommandKind, pin: string): boolean => {
+    if (known.has(`${kind}:${pin}`)) return true
+    if (count >= MAX_PENDING_PER_DEVICE) return false
+    known.add(`${kind}:${pin}`)
+    count++
+    inserts.push({ gym_id: a.gymId, device_id: a.deviceId, member_id: memberId, kind, pin })
+    return true
+  }
+
+  const myMaps = new Map<string, string[]>()
+  for (const m of a.mapped) {
+    if (m.device_id === a.deviceId) myMaps.set(m.member_id, [...(myMaps.get(m.member_id) ?? []), m.pin])
+  }
+
+  const preMaps: { gym_id: string; device_id: string; pin: string; member_id: string }[] = []
+  const unmap: string[] = []
+  for (const id of a.ids) {
+    const numberPin = a.numberPins.get(id)
+    if (numberPin === undefined) continue // not a member of this gym
+    const mine = myMaps.get(id) ?? []
+    if (a.action === 'add') {
+      if (!numberPin || mine.length > 0) continue
+      if (enqueue(id, 'add_user', numberPin)) preMaps.push({ gym_id: a.gymId, device_id: a.deviceId, pin: numberPin, member_id: id })
+    } else {
+      const pins = new Set(mine)
+      if (numberPin) pins.add(numberPin)
+      let allQueued = true
+      for (const pin of pins) {
+        if (PIN_RE.test(pin) && !enqueue(id, 'remove_user', pin)) allQueued = false
+      }
+      // Keep the map row when the queue is full, so a later run can still remove the user.
+      if (allQueued && mine.length > 0) unmap.push(id)
+    }
+  }
+
+  if (inserts.length > 0) {
+    const { error } = await db.from('device_commands').insert(inserts)
+    if (error) throw new Error(`device command insert failed: ${error.message}`)
+  }
+  // Pre-map the pin so the member's first punch resolves; never overwrites an existing pin owner.
+  if (preMaps.length > 0) {
+    const { error } = await db.from('device_user_map').upsert(preMaps, { onConflict: 'device_id,pin', ignoreDuplicates: true })
+    if (error) log.error('device pin pre-map failed', error)
+  }
+  for (let i = 0; i < unmap.length; i += ID_CHUNK) {
+    const { error } = await db.from('device_user_map').delete().eq('device_id', a.deviceId).in('member_id', unmap.slice(i, i + ID_CHUNK))
+    if (error) log.error('device map cleanup failed', error)
+  }
+  return inserts.length
 }
 
 /** Convenience for route hooks: builds the admin client inside the try so a missing env can never fail the caller. */
 export async function syncMemberToDevices(gymId: string, memberId: string, action: 'add' | 'remove'): Promise<void> {
   try {
     await enqueueMemberDeviceSync(createAdminClient(), { gymId, memberId, action })
+  } catch (err) {
+    log.error('member device sync failed', err)
+  }
+}
+
+/** syncMemberToDevices for a batch, in one pass. */
+export async function syncMembersToDevices(gymId: string, memberIds: string[], action: 'add' | 'remove'): Promise<void> {
+  try {
+    await enqueueMembersDeviceSync(createAdminClient(), { gymId, memberIds, action })
   } catch (err) {
     log.error('member device sync failed', err)
   }

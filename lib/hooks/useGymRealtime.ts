@@ -10,7 +10,8 @@ import { useRealtimeChannel, type ChannelSubscription } from './useRealtimeChann
  * ─── WHAT CHANGED (Phase 4) ─────────────────────────────────────────────────
  * Previously subscribed to Supabase Realtime `postgres_changes` and called
  * `router.refresh()` on every row event. Now it polls via `useRealtimeChannel`,
- * which calls `onResync` (= `router.refresh()`) on an interval + foreground.
+ * which calls `onResync` (= `router.refresh()`) on an interval while the tab is
+ * visible, and on return to it.
  *
  * The `tables` and `gymId` args are kept for call-site compatibility; they are
  * semantically inert because the refresh loads whatever the Server Component

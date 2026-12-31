@@ -5,7 +5,10 @@ import {
 import { pick, keepLocalCopy, types as pickerTypes, isErrorWithCode, errorCodes } from '@react-native-documents/picker';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
+import { optimistic } from '@/lib/cache';
+import { replyQueued, type UnsentEmail, type UnsentReply } from '@/lib/email-optimistic';
 import { refreshEmailInbox } from '@/lib/email-sync';
+import { dropUnsent, keepUnsent, useUnsent } from '@/lib/unsent';
 import {
   replyToEmailThread, sendNewEmail, searchEmailContacts, aiComposeEmail,
   type LocalAttachment, type EmailContact,
@@ -65,7 +68,8 @@ const BARE_INPUT = 'flex-1 border-0 bg-transparent px-0 shadow-none dark:bg-tran
  * Below the fields: the message, files attached as chips, and a formatting bar (bold,
  * italic, underline, bullets, numbers, link) above the keyboard. "Write with AI" lets the
  * admin describe the email and have it written into the editor, to read and change before
- * sending. Send and Attach live in the header.
+ * sending. Send and Attach live in the header. Send closes the screen at once; if it then
+ * fails, what was written is kept (lib/unsent.ts) and reopened here from its "Not sent" card.
  *
  * Formatting is written as light markers (see lib/email-markup.ts); Preview shows them as
  * real bold and lists, and the server turns the same markers into the HTML email.
@@ -77,17 +81,24 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
   const { colors } = useAppTheme();
   const confirm = useConfirm();
 
+  // A send that failed earlier and is being reopened: a new email, or this reply's text.
+  // It stays stored while it is edited here, and closing the screen saves the edits to it.
+  const unsentKind = isNew ? 'email' : `reply:${threadId}`;
+  const unsent = useUnsent<Partial<UnsentEmail>>(unsentKind);
+  // Read once: a later change to the list must not replace what is being typed.
+  const [restored] = useState(() => unsent.find(u => u.id === p.unsentId));
+  const startText = restored?.body ?? initialText;
+
   const [contact, setContact] = useState<EmailContact | null>(
-    p.toEmail ? { email: p.toEmail, name: p.toName ?? null, gymName: null, lastAt: '' } : null,
+    restored?.contact ?? (p.toEmail ? { email: p.toEmail, name: p.toName ?? null, gymName: null, lastAt: '' } : null),
   );
-  const [subject, setSubject] = useState(p.subject ?? '');
-  const [body, setBody] = useState(initialText);
-  const [sel, setSel] = useState<Selection>({ start: initialText.length, end: initialText.length });
+  const [subject, setSubject] = useState(restored?.subject ?? p.subject ?? '');
+  const [body, setBody] = useState(startText);
+  const [sel, setSel] = useState<Selection>({ start: startText.length, end: startText.length });
   // Set only when a toolbar button moves the cursor; otherwise the box manages its own.
   const [forcedSel, setForcedSel] = useState<Selection | undefined>();
-  const [files, setFiles] = useState<LocalAttachment[]>([]);
+  const [files, setFiles] = useState<LocalAttachment[]>(restored?.files ?? []);
   const [preview, setPreview] = useState(false);
-  const [sending, setSending] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkLabel, setLinkLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
@@ -104,15 +115,30 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
   const lift = useDialogKeyboardLift(linkOpen || aiOpen);
 
   const canSend =
-    body.trim().length > 0 && !sending && (!isNew || (!!contact && subject.trim().length > 0));
+    body.trim().length > 0 && (!isNew || (!!contact && subject.trim().length > 0));
   const dirty = isNew
     ? !!contact || subject.trim() !== '' || body.trim() !== '' || files.length > 0
     : body.trim() !== initialText.trim() || files.length > 0;
 
+  /** Closing a reopened email loses nothing, so it does not ask; its card has the discard button. */
+  const saveRestored = () => {
+    if (!restored) return;
+    keepUnsent(unsentKind, {
+      ...restored, body, files, ...(isNew ? { contact, subject } : { retryMessageId }),
+    });
+  };
+  const saveRestoredRef = useRef(saveRestored);
+  saveRestoredRef.current = saveRestored;
+
   // ── leaving with unsent work asks first ────────────────────────────────────────────────
   useEffect(() => {
     return navigation.addListener('beforeRemove', e => {
-      if (sentRef.current || !dirty || sending) return;
+      if (sentRef.current) return;
+      if (restored) {
+        saveRestoredRef.current();
+        return;
+      }
+      if (!dirty) return;
       e.preventDefault();
       confirm({
         title: 'Discard this email?',
@@ -124,7 +150,7 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
         if (ok) navigation.dispatch(e.data.action);
       });
     });
-  }, [navigation, dirty, sending, confirm]);
+  }, [navigation, dirty, confirm, restored]);
 
   // ── toolbar ──────────────────────────────────────────────────────────────────────────────
   const apply = useCallback((edit: { text: string; selection: Selection }) => {
@@ -190,44 +216,58 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
   }, [files]);
 
   // ── send ────────────────────────────────────────────────────────────────────────────────
-  const send = useCallback(async () => {
-    if (!canSend) return;
-    setSending(true);
-    try {
-      if (isNew) {
-        await sendNewEmail({ to: contact!.email, toName: contact!.name, subject: subject.trim(), text: body.trim(), attachments: files });
-      } else {
-        await replyToEmailThread(threadId!, body.trim(), retryMessageId, files);
-      }
-      sentRef.current = true;
-      refreshEmailInbox();
-      navigation.goBack();
-    } catch (e) {
-      // The text and files stay on screen, so nothing is lost and Send can simply be pressed again.
-      toast.show(`Could not send: ${errMessage(e, 'Please try again.')}`, 'error');
-    } finally {
-      setSending(false);
+  const send = useCallback(() => {
+    // The ref also stops a second tap before the screen has closed.
+    if (!canSend || sentRef.current) return;
+    sentRef.current = true;
+    const text = body.trim();
+    const sentAt = Date.now();
+    const failed = (e: unknown) => toast.show(`Could not send: ${errMessage(e, 'Please try again.')}`, 'error');
+    // Removed as the send starts; a failure keeps it again under the same id.
+    const id = restored?.id;
+    if (id) dropUnsent(unsentKind, id);
+
+    if (isNew) {
+      const email: UnsentEmail = { contact, subject: subject.trim(), body: text, files };
+      toast.show('Sending email...', 'pending');
+      sendNewEmail({ to: contact!.email, toName: contact!.name, subject: email.subject, text, attachments: files })
+        .then(() => {
+          toast.show('Email sent');
+          refreshEmailInbox();
+        })
+        .catch(e => {
+          keepUnsent<UnsentEmail>(unsentKind, { ...email, id });
+          failed(e);
+        });
+    } else {
+      optimistic(
+        replyQueued({ threadId: threadId!, text, files, retryMessageId }),
+        () => replyToEmailThread(threadId!, text, retryMessageId, files),
+        `email-reply:${threadId}`,
+      ).catch(e => {
+        keepUnsent<UnsentReply>(unsentKind, { id, body: text, files, retryMessageId, sentAt });
+        failed(e);
+      });
     }
-  }, [canSend, isNew, contact, subject, body, threadId, retryMessageId, files, navigation]);
+    navigation.goBack();
+  }, [canSend, isNew, contact, subject, body, threadId, retryMessageId, files, restored, unsentKind, navigation]);
 
   useEffect(() => {
     navigation.setOptions({
       headerTitle: isNew ? 'New message' : 'Reply',
-      // eslint-disable-next-line react/no-unstable-nested-components -- navigation header options must be rebuilt with live state (sending/canSend)
+      // eslint-disable-next-line react/no-unstable-nested-components -- navigation header options must be rebuilt with live state (canSend)
       headerRight: () => (
         <View className="mr-2 flex-row items-center">
-          <Button variant="ghost" size="icon" onPress={() => { attach(); }} hitSlop={10} accessibilityLabel="Attach files" disabled={sending}>
+          <Button variant="ghost" size="icon" onPress={() => { attach(); }} hitSlop={10} accessibilityLabel="Attach files">
             <Icon name="paperclip" size={21} />
           </Button>
-          <Button variant="ghost" size="icon" onPress={() => { send(); }} hitSlop={10} accessibilityLabel="Send" disabled={!canSend}>
-            {sending
-              ? <ActivityIndicator size="small" color={colors.mutedForeground} />
-              : <Icon name="send" size={21} />}
+          <Button variant="ghost" size="icon" onPress={send} hitSlop={10} accessibilityLabel="Send" disabled={!canSend}>
+            <Icon name="send" size={21} />
           </Button>
         </View>
       ),
     });
-  }, [navigation, isNew, attach, send, canSend, sending, colors.mutedForeground]);
+  }, [navigation, isNew, attach, send, canSend]);
 
   // ── write with AI ───────────────────────────────────────────────────────────────────────
   const runAi = useCallback(async () => {
@@ -273,7 +313,7 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
         </View>
 
         {isNew ? (
-          <ContactPicker value={contact} onChange={setContact} disabled={sending} />
+          <ContactPicker value={contact} onChange={setContact} />
         ) : (
           <View className="min-h-12 flex-row items-center gap-3 border-b-hairline border-border px-4 py-2">
             <Text className="w-14 text-sm text-muted-foreground">To</Text>
@@ -293,7 +333,6 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
               onChangeText={setSubject}
               placeholder="Subject"
               maxLength={200}
-              editable={!sending}
               returnKeyType="next"
             />
           ) : (
@@ -307,7 +346,6 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
             size="sm"
             className="h-8 rounded-full"
             onPress={() => setAiOpen(true)}
-            disabled={sending}
             accessibilityRole="button"
             accessibilityLabel="Write with AI"
           >
@@ -331,7 +369,6 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
             placeholder="Compose email"
             multiline
             maxLength={MAX_CHARS}
-            editable={!sending}
             textAlignVertical="top"
           />
         )}
@@ -346,7 +383,6 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
                 <Pressable
                   onPress={() => setFiles(prev => prev.filter(x => x.uri !== f.uri))}
                   hitSlop={10}
-                  disabled={sending}
                   accessibilityLabel={`Remove ${f.name}`}
                 >
                   <Icon name="x" size={15} className="text-muted-foreground" />
@@ -480,8 +516,8 @@ export default function EmailComposeScreen({ route, navigation }: Props) {
  * the list. The list comes from the server, which is also what refuses any other address.
  */
 function ContactPicker({
-  value, onChange, disabled,
-}: { value: EmailContact | null; onChange: (c: EmailContact | null) => void; disabled?: boolean }) {
+  value, onChange,
+}: { value: EmailContact | null; onChange: (c: EmailContact | null) => void }) {
   const { colors } = useAppTheme();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -532,7 +568,7 @@ function ContactPicker({
         <Badge variant="outline" className="shrink gap-2 py-0.5 pl-0.5 pr-3">
           <SenderAvatar name={name} size={22} />
           <Text className="shrink text-[13px]" numberOfLines={1}>{name}</Text>
-          <Pressable onPress={() => onChange(null)} hitSlop={10} disabled={disabled} accessibilityLabel="Change recipient">
+          <Pressable onPress={() => onChange(null)} hitSlop={10} accessibilityLabel="Change recipient">
             <Icon name="x" size={15} className="text-muted-foreground" />
           </Pressable>
         </Badge>
@@ -555,7 +591,6 @@ function ContactPicker({
           placeholder="Name, gym or email address"
           autoCapitalize="none"
           autoCorrect={false}
-          editable={!disabled}
         />
         {loading && <ActivityIndicator size="small" color={colors.mutedForeground} />}
         {open && !loading && (

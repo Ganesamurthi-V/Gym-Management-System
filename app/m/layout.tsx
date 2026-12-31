@@ -11,7 +11,6 @@ import { OWNER_HOME } from '@/lib/protected-routes'
 import { MEMBER_SUSPENDED_LOGIN } from '@/lib/member/redirect'
 import { PushSync } from '@/components/member/PushSync'
 import { isPushConfigured } from '@/lib/push/config'
-import { ClarityScript } from '@/components/analytics/ClarityScript'
 import { PostHogProvider } from '@/components/analytics/PostHogProvider'
 import { isRecordingExcludedGym } from '@/lib/analytics-exclusions'
 import { formatMemberId } from '@/types'
@@ -127,7 +126,6 @@ export default async function MemberLayout({
       <SessionLifecycle />
       {isPushConfigured() && <PushSync />}
       <MemberShell memberId={user?.id}>{children}</MemberShell>
-      {!testAccount && <ClarityScript app="member" />}
       <PostHogProvider
         app="member"
         userId={user?.id}

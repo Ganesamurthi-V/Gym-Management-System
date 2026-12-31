@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
-  hydrate, isFresh, peek, revalidate, subscribe,
+  hydrate, isFresh, peek, registerFetcher, revalidate, subscribe,
 } from './cache';
 
 type Options<T> = {
@@ -30,6 +30,19 @@ type Result<T> = {
 };
 
 /**
+ * The cached value for a key, re-read on every write or optimistic change to it, so a
+ * change made on one screen updates every other without either knowing about the other.
+ * Read during render, so the first frame (and the first one after `key` changes) already
+ * has the right value.
+ */
+export function useCacheValue<T>(key: string): T | undefined {
+  return useSyncExternalStore(
+    useCallback(fn => subscribe(key, fn), [key]),
+    () => peek<T>(key)?.data,
+  );
+}
+
+/**
  * Cache-first data for a screen.
  *
  * The important difference from the previous `useFocusEffect(load)` pattern is
@@ -38,18 +51,20 @@ type Result<T> = {
  * the navigator animates it in. Only a genuine cache miss shows a loading state.
  */
 export function useCachedQuery<T>({ key, fetcher, ttlMs = 30_000, enabled = true }: Options<T>): Result<T> {
-  // Seeded from the cache during the first render, not in an effect — an effect
-  // would paint one empty frame first, which is the flash this is meant to remove.
-  const [data, setData] = useState<T | undefined>(() => peek<T>(key)?.data);
+  const data = useCacheValue<T>(key);
   const [validating, setValidating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Remembers its key, so an error loading one key is not shown against the next.
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const error = failure?.key === key ? failure.message : null;
 
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
-  // Re-read on every notification for this key, so a write from another screen
-  // (or a mutation) updates this one without either knowing about the other.
-  useEffect(() => subscribe(key, () => setData(peek<T>(key)?.data)), [key]);
+  // Lets an optimistic change reload this key once the server has answered.
+  useEffect(() => {
+    if (!enabled) return;
+    return registerFetcher(key, () => fetcherRef.current());
+  }, [key, enabled]);
 
   // Adopt any value left on disk by a previous app run. Only matters on cold
   // start; once memory has the key this is a no-op.
@@ -65,11 +80,11 @@ export function useCachedQuery<T>({ key, fetcher, ttlMs = 30_000, enabled = true
     setValidating(true);
     try {
       await revalidate(key, () => fetcherRef.current(), force);
-      setError(null);
+      setFailure(null);
     } catch (e: any) {
       // Keep whatever is displayed. A failed background refresh should surface as
       // a banner, not as a screen that empties itself.
-      setError(e?.message ?? 'Something went wrong');
+      setFailure({ key, message: e?.message ?? 'Something went wrong' });
     } finally {
       setValidating(false);
     }

@@ -303,27 +303,29 @@ export default function SubscriptionPanel({ gymId, gymName }: Props) {
           </CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Activate Plan */}
-          <div className="bg-muted/30 space-y-3 rounded-lg border p-4">
-            <Label className="text-muted-foreground text-xs uppercase">Activate Plan</Label>
-            <div className="flex items-center gap-2">
-              <PlanSelect value={activatePlan} onChange={setActivatePlan} />
-              <ConfirmDialog
-                trigger={
-                  <Button size="sm" disabled={!!actionLoading}>
-                    {actionLoading === 'activate' ? <Loader2 className="animate-spin" /> : 'Activate'}
-                  </Button>
-                }
-                title={`Activate ${activatePlan} plan`}
-                description={activatePlan === 'lifetime'
-                  ? `Grant permanent lifetime access to "${gymName}"? This cannot be automatically reversed.`
-                  : `Activate the ${activatePlan} plan for "${gymName}" (${activatePlan === 'yearly' ? 365 : 30} days, added to any time remaining on a running paid plan)?`}
-                confirmLabel="Activate"
-                destructive={false}
-                onConfirm={() => callAction('activate', { plan: activatePlan }, `${activatePlan} plan activated!`)}
-              />
+          {/* Activate Plan: hidden on an active lifetime gym, the activate route refuses to downgrade it */}
+          {!(gym.plan_type === 'lifetime' && gym.subscription_status === 'active') && (
+            <div className="bg-muted/30 space-y-3 rounded-lg border p-4">
+              <Label className="text-muted-foreground text-xs uppercase">Activate Plan</Label>
+              <div className="flex items-center gap-2">
+                <PlanSelect value={activatePlan} onChange={setActivatePlan} />
+                <ConfirmDialog
+                  trigger={
+                    <Button size="sm" disabled={!!actionLoading}>
+                      {actionLoading === 'activate' ? <Loader2 className="animate-spin" /> : 'Activate'}
+                    </Button>
+                  }
+                  title={`Activate ${activatePlan} plan`}
+                  description={activatePlan === 'lifetime'
+                    ? `Grant permanent lifetime access to "${gymName}"? This cannot be automatically reversed.`
+                    : `Activate the ${activatePlan} plan for "${gymName}" (${activatePlan === 'yearly' ? 365 : 30} days, added to any time remaining on a running paid plan)?`}
+                  confirmLabel="Activate"
+                  destructive={false}
+                  onConfirm={() => callAction('activate', { plan: activatePlan }, `${activatePlan} plan activated!`)}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Trial Management: hidden on paid plans, the trial route refuses them (would downgrade the gym) */}
           {!isPaidPlan(gym.plan_type) && (

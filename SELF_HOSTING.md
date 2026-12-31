@@ -401,13 +401,10 @@ it. Still, replace the ID (and the hostname check) with your own. Microsoft Clar
 
 **Analytics in the app**
 
-The owner console and the member app load Microsoft Clarity session recording in production builds.
-Its project ID is hard-coded in `components/analytics/ClarityScript.tsx` and belongs to thegymflow.in.
-Replace it with your own, or remove `<ClarityScript>` from `app/owner/layout.tsx` and
-`app/m/layout.tsx`. The script masks all page text before Clarity loads, and its hosts are allowed in
-the CSP in `next.config.mjs`.
+The owner console and the member app use PostHog for analytics and session recording, with all page text
+masked. It is off unless `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` and `NEXT_PUBLIC_POSTHOG_HOST` are set.
 
-Clarity and PostHog do not record sessions on localhost or on `*.vercel.app` hosts. To leave out your own test
+PostHog does not record sessions on localhost or on `*.vercel.app` hosts. To leave out your own test
 gyms as well, list their ids, comma-separated, in `RECORDING_EXCLUDED_GYM_IDS`.
 
 **Branding**

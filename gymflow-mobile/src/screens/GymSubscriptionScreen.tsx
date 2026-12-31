@@ -1,7 +1,6 @@
 import React, {
   useState,
   useEffect,
-  useCallback,
   useRef,
 } from 'react';
 import {
@@ -23,14 +22,18 @@ import {
   approvePayment,
   rejectPayment,
   saveAdminNotes,
-  updateSubscriptionDates,
   executeDangerAction,
   fetchGymActivityLogs,
   fetchGymFeedback,
   type SubscriptionDetailResponse,
   type GymActivityEvent,
   type SupportTicket,
+  type Gym,
+  type GymDetail,
 } from '@/lib/api';
+import { CacheKeys, optimistic, patch } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
+import { dropUnsent, keepUnsent, useUnsent } from '@/lib/unsent';
 import { openHttpsUrl } from '@/lib/safe-link';
 import { isPaidPlan } from '@/lib/plan';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
@@ -53,6 +56,7 @@ import { Text } from '@/components/ui/text';
 import { Textarea } from '@/components/ui/textarea';
 import {
   approveMessage,
+  daysLeftRatio,
   errMsg,
   fmtDate,
   fmtDateTime,
@@ -60,6 +64,7 @@ import {
   resolveRequestedPlan,
   statusTone,
 } from './gym-subscription/helpers';
+import * as predict from './gym-subscription/optimistic';
 import {
   ActivityLogs,
   InputDialog,
@@ -96,9 +101,9 @@ const FLAG_ROWS = [
 const SCROLL_CONTENT = 'gap-4 p-4';
 const SCROLL_CONTENT_WITH_BAR = 'gap-4 p-4 pb-28';
 
-// initial: first load, may block with a spinner. manual: user/action driven, reports errors.
-// silent: realtime / app-resume reload behind data already on screen, never visible.
-type LoadMode = 'initial' | 'manual' | 'silent';
+// Saves started per gym, so a failed one is not kept over a later one, even when that
+// came from a later visit to this screen.
+const saveCounts = new Map<string, number>();
 
 // ─── MAIN SCREEN ──────────────────────────────────────────────────────────────
 
@@ -111,12 +116,34 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
   );
 
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [data, setData] = useState<SubscriptionDetailResponse | null>(null);
+
+  // Cache-first: re-opening paints what was here last time while it reloads behind.
+  const detail = useCachedQuery<SubscriptionDetailResponse>({
+    key: CacheKeys.subscription(gymId),
+    fetcher: () => fetchSubscriptionDetail(gymId),
+    ttlMs: 0,
+  });
+  const data = detail.data;
+
+  // Gym-wise owner feedback (support_tickets, type='feedback', with a star rating).
+  // A failure is non-fatal: the card just shows its empty state.
+  const feedbackQuery = useCachedQuery<SupportTicket[]>({
+    key: CacheKeys.gymFeedback(gymId),
+    fetcher: () => fetchGymFeedback(gymId),
+    ttlMs: 0,
+  });
+  const feedback = feedbackQuery.data ?? [];
+
+  const [logsOpened, setLogsOpened] = useState(false);
+  const logs = useCachedQuery<GymActivityEvent[]>({
+    key: CacheKeys.gymLogs(gymId),
+    fetcher: () => fetchGymActivityLogs(gymId, 60).then(res => res.events),
+    ttlMs: 0,
+    enabled: logsOpened,
+  });
 
   const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const [adminNotes, setAdminNotes] = useState('');
   const [editingNotes, setEditingNotes] = useState(false);
@@ -130,12 +157,6 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
     lifetime_offer: false,
   });
 
-  const [subStartDate, setSubStartDate] = useState<Date | null>(null);
-  const [subEndDate, setSubEndDate] = useState<Date | null>(null);
-  const [trialStartDate, setTrialStartDate] = useState<Date | null>(null);
-  const [trialEndDate, setTrialEndDate] = useState<Date | null>(null);
-  const [datesChanged, setDatesChanged] = useState(false);
-
   // Only dialogs that need typed input live here; plain confirms go through useConfirm.
   const [confirmDialog, setConfirmDialog] = useState<InputDialogState>({
     visible: false, title: '', message: '', onConfirm: () => {},
@@ -144,117 +165,85 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
   const dialogInputRef = useRef('');
   const [actionLoading, setActionLoading] = useState(false);
 
-  const [activityLogs, setActivityLogs] = useState<GymActivityEvent[]>([]);
-  const [logsLoading, setLogsLoading] = useState(false);
-  const [logsError, setLogsError] = useState<string | null>(null);
-
-  // Gym-wise owner feedback (support_tickets, type='feedback', with a star rating).
-  const [feedback, setFeedback] = useState<SupportTicket[]>([]);
-  const [feedbackLoading, setFeedbackLoading] = useState(true);
-
-  // feedbackLoading starts true, so only the first load shows the spinner; refreshes are silent.
-  const loadFeedback = useCallback(async () => {
-    try {
-      const rows = await fetchGymFeedback(gymId);
-      setFeedback(rows);
-    } catch {
-      // Non-fatal: the feedback card just shows an empty state on failure.
-    } finally {
-      setFeedbackLoading(false);
-    }
-  }, [gymId]);
-
-  useEffect(() => { loadFeedback(); }, [loadFeedback]);
-
-  // Silent: a reload behind data already shown must not flash the spinner or swallow an error banner.
-  // Refresh (pull): no spinner of its own (RefreshControl shows it) but errors are reported.
-  const loadActivityLogs = useCallback(async (mode: 'initial' | 'refresh' | 'silent' = 'initial') => {
-    if (mode === 'initial') setLogsLoading(true);
-    if (mode !== 'silent') setLogsError(null);
-    try {
-      const res = await fetchGymActivityLogs(gymId, 60);
-      setActivityLogs(res.events);
-      setLogsError(null);
-    } catch (e) {
-      if (mode !== 'silent') setLogsError(errMsg(e, 'Failed to load activity logs'));
-    } finally {
-      setLogsLoading(false);
-    }
-  }, [gymId]);
-
-  const logsLoadedRef = useRef(false);
-
-  // Mirrors of the edit flags so a background reload (stable callback) can see them.
+  // Mirror of the edit flag so effects and async callbacks can see it.
   const dirtyRef = useRef(false);
-  const datesChangedRef = useRef(false);
   dirtyRef.current = dirty;
-  datesChangedRef.current = datesChanged;
 
-  const loadData = useCallback(async (mode: LoadMode = 'manual') => {
-    try {
-      if (mode === 'initial') setLoading(true);
-      const result = await fetchSubscriptionDetail(gymId);
-      setData(result);
-      const gym = result.gym;
-      // Never overwrite what the admin is typing: the read-only `data` above is always
-      // refreshed, but edited form fields keep the user's values until saved or discarded.
-      if (!dirtyRef.current) {
-        setAdminNotes(gym.admin_notes || '');
-        setFlags({
-          is_vip: gym.is_vip,
-          is_payment_verified: gym.is_payment_verified,
-          whatsapp_enabled: gym.whatsapp_enabled,
-          priority_support: gym.priority_support,
-          auto_renewal_eligible: gym.auto_renewal_eligible,
-          lifetime_offer: gym.lifetime_offer,
-        });
-      }
-      if (!datesChangedRef.current) {
-        setSubStartDate(gym.subscription_started_at ? new Date(gym.subscription_started_at) : null);
-        setSubEndDate(gym.subscription_ends_at ? new Date(gym.subscription_ends_at) : null);
-        setTrialStartDate(gym.trial_started_at ? new Date(gym.trial_started_at) : null);
-        setTrialEndDate(gym.trial_ends_at ? new Date(gym.trial_ends_at) : null);
-      }
-    } catch (e) {
-      if (mode === 'initial') {
-        toast.show(errMsg(e, 'Failed to load subscription details'), 'error');
-        navigation.goBack();
-      } else if (mode === 'manual') {
-        toast.show(errMsg(e, 'Failed to refresh subscription details'), 'error');
-      }
-    } finally {
-      if (mode === 'initial') setLoading(false);
+  // Never overwrite what the admin is typing: `data` is always current, but edited
+  // form fields keep the user's values until saved or discarded.
+  useEffect(() => {
+    if (!data) return;
+    const g = data.gym;
+    if (!dirtyRef.current) {
+      setAdminNotes(g.admin_notes || '');
+      setFlags({
+        is_vip: g.is_vip,
+        is_payment_verified: g.is_payment_verified,
+        whatsapp_enabled: g.whatsapp_enabled,
+        priority_support: g.priority_support,
+        auto_renewal_eligible: g.auto_renewal_eligible,
+        lifetime_offer: g.lifetime_offer,
+      });
     }
-  }, [gymId, navigation]);
+  }, [data]);
 
-  useEffect(() => { loadData('initial'); }, [loadData]);
+  // A failed save is kept on disk and comes back as unsaved changes, unless newer edits
+  // are in the form. It stays kept until it is saved again or discarded.
+  const unsent = useUnsent<{ adminNotes: string; flags: typeof flags }>('gym-notes').find(u => u.id === gymId);
+  useEffect(() => {
+    if (!unsent || !data || dirtyRef.current) return;
+    dirtyRef.current = true;
+    setAdminNotes(unsent.adminNotes);
+    setFlags(unsent.flags);
+    setDirty(true);
+  }, [unsent, data]);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // A first load with nothing cached has nothing to show, so report it and leave.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    if (data || !detail.error || leftRef.current) return;
+    leftRef.current = true;
+    toast.show(detail.error, 'error');
+    navigation.goBack();
+  }, [data, detail.error, navigation]);
 
   // Pull-to-refresh: everything this screen shows, whichever tab is open.
-  const onRefresh = useCallback(async () => {
+  const pulledRef = useRef(false);
+  async function onRefresh() {
+    pulledRef.current = true;
     setRefreshing(true);
     try {
-      await Promise.all([
-        loadData('manual'),
-        loadFeedback(),
-        logsLoadedRef.current ? loadActivityLogs('refresh') : Promise.resolve(),
-      ]);
+      await Promise.all([detail.refresh(), feedbackQuery.refresh(), logs.refresh()]);
     } finally {
       setRefreshing(false);
     }
-  }, [loadData, loadFeedback, loadActivityLogs]);
+  }
 
-  // The screen already loads on mount, so subscribing must not reload again; every
-  // realtime/app-resume reload is silent (no spinner, no goBack, no overwritten edits).
+  // The queries report failures as state, so a pulled refresh is checked once it ends.
+  const refreshError = detail.error ?? logs.error;
+  useEffect(() => {
+    if (refreshing || !pulledRef.current) return;
+    pulledRef.current = false;
+    if (refreshError) toast.show(refreshError, 'error');
+  }, [refreshing, refreshError]);
+
+  // The queries already load on focus, so subscribing must not reload again.
   useRealtimeInvalidation({
     channelName: 'admin:gyms',
-    onInvalidate: () => loadData('silent'),
+    onInvalidate: detail.refresh,
     refetchOnSubscribe: false,
   });
   useRealtimeInvalidation({
     channelName: 'admin:activity',
     onInvalidate: async () => {
-      await loadData('silent');
-      if (logsLoadedRef.current) await loadActivityLogs('silent');
+      await detail.refresh();
+      await logs.refresh();
     },
     refetchOnSubscribe: false,
   });
@@ -262,33 +251,28 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
   const autoRefreshFiredRef = React.useRef(false);
 
   async function handleSave() {
-    setSaving(true);
+    const submitted = { adminNotes, flags };
+    const saveNumber = (saveCounts.get(gymId) ?? 0) + 1;
+    saveCounts.set(gymId, saveNumber);
+    const gymValues: Partial<SubscriptionDetailResponse['gym']> = { admin_notes: adminNotes, ...flags };
+    dropUnsent('gym-notes', gymId);
+
+    // Ref too: the form-sync effect reads it before the next render would update it.
+    dirtyRef.current = false;
+    setDirty(false);
+    setEditingNotes(false);
+
     try {
-      const promises: Promise<void>[] = [];
-      promises.push(saveAdminNotes(gymId, { admin_notes: adminNotes, ...flags }));
-      if (datesChanged) {
-        promises.push(updateSubscriptionDates(gymId, {
-          subscription_started_at: subStartDate?.toISOString() ?? null,
-          subscription_ends_at: subEndDate?.toISOString() ?? null,
-          // Server refuses trial dates for paid gyms, so they are not sent.
-          ...(isPaidPlan(data?.gym.plan_type) ? {} : {
-            trial_started_at: trialStartDate?.toISOString() ?? null,
-            trial_ends_at: trialEndDate?.toISOString() ?? null,
-          }),
-        }));
-      }
-      await Promise.all(promises);
-      // Refs too: loadData reads them before the next render would update them.
-      dirtyRef.current = false;
-      datesChangedRef.current = false;
-      setDirty(false);
-      setDatesChanged(false);
+      await optimistic(
+        [patch<SubscriptionDetailResponse>(CacheKeys.subscription(gymId), c => ({ ...c, gym: { ...c.gym, ...gymValues } }))],
+        () => saveAdminNotes(gymId, { admin_notes: submitted.adminNotes, ...submitted.flags }),
+        `gym:${gymId}`,
+      );
       toast.show('Changes saved successfully', 'success');
-      await loadData('manual');
     } catch (e) {
       toast.show(errMsg(e, 'Failed to save changes'), 'error');
-    } finally {
-      setSaving(false);
+      // A later save replaces these values, so only the latest one is kept.
+      if (saveNumber === saveCounts.get(gymId)) keepUnsent('gym-notes', { ...submitted, id: gymId });
     }
   }
 
@@ -304,12 +288,9 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       auto_renewal_eligible: gym.auto_renewal_eligible,
       lifetime_offer: gym.lifetime_offer,
     });
-    setSubStartDate(gym.subscription_started_at ? new Date(gym.subscription_started_at) : null);
-    setSubEndDate(gym.subscription_ends_at ? new Date(gym.subscription_ends_at) : null);
-    setTrialStartDate(gym.trial_started_at ? new Date(gym.trial_started_at) : null);
-    setTrialEndDate(gym.trial_ends_at ? new Date(gym.trial_ends_at) : null);
+    // Dropped before the form counts as clean, or the restore effect would bring it back.
+    dropUnsent('gym-notes', gymId);
     setDirty(false);
-    setDatesChanged(false);
   }
 
   async function confirmAction(opts: {
@@ -341,12 +322,74 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   function closeDialog() { setConfirmDialog(prev => ({ ...prev, visible: false })); }
 
-  async function doAction(fn: () => Promise<void>) {
-    setActionLoading(true);
+  /*
+    The result shows at once. actionLoading still blocks the buttons until the server
+    confirms, because activating twice would add the time twice.
+  */
+  async function doAction(
+    change: ReturnType<typeof predict.expire>,
+    request: () => Promise<void>,
+    done: string,
+  ) {
+    if (!data) return;
     closeDialog();
+    setActionLoading(true);
+    const patches = [patch<SubscriptionDetailResponse>(CacheKeys.subscription(gymId), change)];
+    const after = change(data).gym;
+    if (after !== data.gym) {
+      patches.push(patch<GymDetail>(CacheKeys.gymDetail(gymId), predict.toGymDetail(after)));
+    }
     try {
-      await fn();
-      await loadData('manual');
+      await optimistic(patches, request, `gym:${gymId}`);
+      toast.show(done, 'success');
+    } catch (e) {
+      toast.show(errMsg(e, 'Action failed'), 'error');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  function handleActivate(plan: 'monthly' | 'yearly' | 'lifetime') {
+    if (!data) return;
+    doAction(predict.activate(data, plan, new Date()), () => activateSubscription(gymId, plan), 'Subscription activated');
+  }
+
+  function handleTrial(action: 'extend' | 'reset' | 'custom', length?: number) {
+    if (!data) return;
+    doAction(
+      predict.trial(data, action, length, new Date()),
+      () => extendTrial(gymId, action, length),
+      action === 'reset' ? 'Trial reset' : 'Trial extended',
+    );
+  }
+
+  function handleExpire() {
+    if (!data) return;
+    doAction(predict.expire(data, new Date()), () => expireSubscription(gymId, 'Admin forced expiry'), 'Subscription expired');
+  }
+
+  function handleReject(requestId: string, reason: string) {
+    if (!data) return;
+    doAction(predict.reject(data, requestId, new Date()), () => rejectPayment(gymId, requestId, reason), 'Payment rejected');
+  }
+
+  // Irreversible, so this screen stays until the server confirms; only the list updates early.
+  async function handleDelete(typedName: string) {
+    closeDialog();
+    setActionLoading(true);
+    try {
+      await optimistic(
+        [
+          patch<Gym[]>(CacheKeys.gyms, gyms => (gyms.some(g => g.id === gymId) ? gyms.filter(g => g.id !== gymId) : gyms)),
+          // Changes nothing on screen: it only makes the dashboard reload its counts once saved.
+          patch<unknown>(CacheKeys.dashboard, d => d),
+        ],
+        () => executeDangerAction(gymId, 'delete_gym', undefined, typedName),
+        `gym:${gymId}`,
+      );
+      toast.show('Gym deleted', 'success');
+      // Not goBack: that is the detail screen of a gym that no longer exists.
+      if (mountedRef.current) navigation.popToTop();
     } catch (e) {
       toast.show(errMsg(e, 'Action failed'), 'error');
     } finally {
@@ -356,7 +399,8 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   // ─────────────────────────────────────────────────────────────────
 
-  if (loading) {
+  if (!data) {
+    if (!detail.loading) return null;
     return (
       <View className="bg-background flex-1 items-center justify-center gap-3">
         {statusBar}
@@ -365,8 +409,6 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       </View>
     );
   }
-
-  if (!data) return null;
 
   const { gym, owner, pendingRequest, timeline, usageStats } = data;
 
@@ -399,13 +441,10 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
 
   if (isExpired && gym.subscription_status !== 'expired' && !autoRefreshFiredRef.current) {
     autoRefreshFiredRef.current = true;
-    setTimeout(() => loadData('silent'), 0);
+    setTimeout(() => detail.refresh(), 0);
   }
 
-  // Compute trial duration for progress bar (14 days default)
-  const TRIAL_DAYS = 14;
-  const totalDays = effectiveStatus === 'trial' ? TRIAL_DAYS : (days ?? TRIAL_DAYS);
-  const progressRatio = days !== null ? Math.max(0, Math.min(1, days / totalDays)) : 1;
+  const progressRatio = daysLeftRatio(days, effectiveStatus === 'trial' ? 'trial' : gym.plan_type);
 
   const renewalHistory = timeline.filter(l =>
     l.new_plan && l.new_plan !== 'trial' && l.action.toLowerCase().includes('activat')
@@ -444,7 +483,10 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       title: 'Approve Payment?',
       message: approveMessage(plan, gym.name, req.expected_amount_inr),
       confirmLabel: 'Approve',
-      onConfirm: () => doAction(() => approvePayment(gymId, req.id, plan)),
+      onConfirm: () => {
+        if (!data) return;
+        doAction(predict.approve(data, req, plan, new Date()), () => approvePayment(gymId, req.id, plan), 'Payment approved');
+      },
     });
   }
 
@@ -539,10 +581,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
           onValueChange={v => {
             const key = v as TabKey;
             setActiveTab(key);
-            if (key === 'logs' && !logsLoadedRef.current) {
-              logsLoadedRef.current = true;
-              loadActivityLogs('initial');
-            }
+            if (key === 'logs') setLogsOpened(true);
           }}>
           <TabsList className="w-full">
             {TABS.map(tab => (
@@ -582,22 +621,27 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
             {actionLoading && (
               <View className="mb-3 flex-row items-center gap-2">
                 <ActivityIndicator color={colors.mutedForeground} size="small" />
-                <Text className="text-muted-foreground text-xs">Processing...</Text>
+                <Text className="text-muted-foreground text-xs">Saving...</Text>
               </View>
             )}
             <View className="flex-row flex-wrap justify-between gap-y-3">
+              {/* Hidden on a running Lifetime plan: the server refuses them with 409, as they would downgrade it. */}
+              {!(gym.plan_type === 'lifetime' && gym.subscription_status === 'active') && (
+                <>
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
+                    onPress={() => confirmAction({ title: 'Activate Monthly Subscription?', message: 'This will activate the Monthly plan for 30 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('monthly') })}>
+                    <Icon name="award" size={16} />
+                    <Text>Activate Monthly</Text>
+                  </Button>
+                  <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
+                    onPress={() => confirmAction({ title: 'Activate Yearly Subscription?', message: 'This will activate the Yearly plan for 365 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => handleActivate('yearly') })}>
+                    <Icon name="calendar" size={16} />
+                    <Text>Activate Yearly</Text>
+                  </Button>
+                </>
+              )}
               <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Activate Monthly Subscription?', message: 'This will activate the Monthly plan for 30 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'monthly')) })}>
-                <Icon name="award" size={16} />
-                <Text>Activate Monthly</Text>
-              </Button>
-              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Activate Yearly Subscription?', message: 'This will activate the Yearly plan for 365 days, added to any time remaining on a running paid plan.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'yearly')) })}>
-                <Icon name="calendar" size={16} />
-                <Text>Activate Yearly</Text>
-              </Button>
-              <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Activate Lifetime Subscription?', message: 'This will grant permanent lifetime access. This cannot be automatically reversed.', confirmLabel: 'Activate', onConfirm: () => doAction(() => activateSubscription(gymId, 'lifetime')) })}>
+                onPress={() => confirmAction({ title: 'Activate Lifetime Subscription?', message: 'This will grant permanent lifetime access. This cannot be automatically reversed.', confirmLabel: 'Activate', onConfirm: () => handleActivate('lifetime') })}>
                 <Icon name="hexagon" size={16} />
                 <Text>Activate Lifetime</Text>
               </Button>
@@ -605,19 +649,19 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
               {!isPaidPlan(gym.plan_type) && (
                 <>
                   <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                    onPress={() => confirmAction({ title: 'Extend Trial by 7 Days?', message: 'This will add 7 more days to the current trial expiry.', confirmLabel: 'Extend', onConfirm: () => doAction(() => extendTrial(gymId, 'extend', 7)) })}>
+                    onPress={() => confirmAction({ title: 'Extend Trial by 7 Days?', message: 'This will add 7 more days to the current trial expiry.', confirmLabel: 'Extend', onConfirm: () => handleTrial('extend', 7) })}>
                     <Icon name="clock" size={16} />
                     <Text>Extend Trial</Text>
                   </Button>
                   <Button variant="outline" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                    onPress={() => confirmAction({ title: 'Reset Trial?', message: 'This will reset the trial to a fresh 14-day trial starting today.', confirmLabel: 'Reset', onConfirm: () => doAction(() => extendTrial(gymId, 'reset')) })}>
+                    onPress={() => confirmAction({ title: 'Reset Trial?', message: 'This will reset the trial to a fresh 14-day trial starting today.', confirmLabel: 'Reset', onConfirm: () => handleTrial('reset') })}>
                     <Icon name="refresh-cw" size={16} />
                     <Text>Reset Trial</Text>
                   </Button>
                 </>
               )}
               <Button variant="destructive" className="h-auto min-h-9 w-[48%] py-2" disabled={actionLoading}
-                onPress={() => confirmAction({ title: 'Expire Subscription Now?', message: 'This will immediately mark the subscription as expired. The gym owner will lose access.', confirmLabel: 'Expire Now', destructive: true, onConfirm: () => doAction(() => expireSubscription(gymId, 'Admin forced expiry')) })}>
+                onPress={() => confirmAction({ title: 'Expire Subscription Now?', message: 'This will immediately mark the subscription as expired. The gym owner will lose access.', confirmLabel: 'Expire Now', destructive: true, onConfirm: () => handleExpire() })}>
                 <Icon name="x-circle" size={16} />
                 <Text>Expire Now</Text>
               </Button>
@@ -677,7 +721,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                     <Text>Approve</Text>
                   </Button>
                   <Button variant="destructive" className="flex-1" disabled={actionLoading}
-                    onPress={() => confirmAction({ title: 'Reject Payment?', message: 'Please provide a reason for rejection. This will be visible to the gym owner.', confirmLabel: 'Reject', destructive: true, inputPlaceholder: 'Rejection reason (required)...', inputValue: '', onConfirm: () => { const reason = dialogInputRef.current.trim(); if (!reason) { toast.show('Please enter a rejection reason', 'error'); return; } doAction(() => rejectPayment(gymId, pendingRequest.id, reason)); } })}>
+                    onPress={() => confirmAction({ title: 'Reject Payment?', message: 'Please provide a reason for rejection. This will be visible to the gym owner.', confirmLabel: 'Reject', destructive: true, inputPlaceholder: 'Rejection reason (required)...', inputValue: '', onConfirm: () => { const reason = dialogInputRef.current.trim(); if (!reason) { toast.show('Please enter a rejection reason', 'error'); return; } handleReject(pendingRequest.id, reason); } })}>
                     <Icon name="x" size={14} />
                     <Text>Reject</Text>
                   </Button>
@@ -700,7 +744,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                 <Text className="text-muted-foreground text-xs">({ratedFeedback.length})</Text>
               </View>
             ) : undefined}>
-            {feedbackLoading ? (
+            {feedbackQuery.loading ? (
               <ActivityIndicator color={colors.mutedForeground} size="small" className="py-4" />
             ) : feedback.length === 0 ? (
               <Text className="text-muted-foreground py-2 text-center text-sm">No feedback submitted by this gym yet.</Text>
@@ -747,11 +791,11 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
           <SectionCard title="Subscription Dates">
             <DetailList
               items={[
-                { label: 'Subscription Started', value: subStartDate ? fmtDate(subStartDate.toISOString()) : 'Not Set' },
-                { label: 'Subscription Ends', value: subEndDate ? fmtDate(subEndDate.toISOString()) : 'Not Set' },
+                { label: 'Subscription Started', value: fmtDate(gym.subscription_started_at, 'Not Set') },
+                { label: 'Subscription Ends', value: fmtDate(gym.subscription_ends_at, 'Not Set') },
                 ...(!isPaidPlan(gym.plan_type) ? [
-                  { label: 'Trial Started', value: trialStartDate ? fmtDate(trialStartDate.toISOString()) : 'Not Set' },
-                  { label: 'Trial Ends', value: trialEndDate ? fmtDate(trialEndDate.toISOString()) : 'Not Set' },
+                  { label: 'Trial Started', value: fmtDate(gym.trial_started_at, 'Not Set') },
+                  { label: 'Trial Ends', value: fmtDate(gym.trial_ends_at, 'Not Set') },
                 ] : []),
               ]}
             />
@@ -770,12 +814,12 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                 <View className="flex-row gap-2">
                   {[3, 7, 14].map(d => (
                     <Button key={d} variant="outline" size="sm" className="flex-1" disabled={actionLoading}
-                      onPress={() => confirmAction({ title: `Extend Trial by ${d} Days?`, message: `This will add ${d} days to the current trial expiry date.`, confirmLabel: `+${d} Days`, onConfirm: () => doAction(() => extendTrial(gymId, 'extend', d)) })}>
+                      onPress={() => confirmAction({ title: `Extend Trial by ${d} Days?`, message: `This will add ${d} days to the current trial expiry date.`, confirmLabel: `+${d} Days`, onConfirm: () => handleTrial('extend', d) })}>
                       <Text>+{d}d</Text>
                     </Button>
                   ))}
                   <Button variant="outline" size="sm" className="flex-1" disabled={actionLoading}
-                    onPress={() => confirmAction({ title: 'Extend Trial by Custom Days?', message: 'Enter number of days to extend the trial.', confirmLabel: 'Extend', inputPlaceholder: 'Number of days (e.g. 10)', inputValue: '', inputKeyboardType: 'number-pad', onConfirm: () => { const d = parseInt(dialogInputRef.current, 10); if (!Number.isFinite(d) || d <= 0 || d > 365) { toast.show('Enter a number of days between 1 and 365', 'error'); return; } doAction(() => extendTrial(gymId, 'custom', d)); } })}>
+                    onPress={() => confirmAction({ title: 'Extend Trial by Custom Days?', message: 'Enter number of days to extend the trial.', confirmLabel: 'Extend', inputPlaceholder: 'Number of days (e.g. 10)', inputValue: '', inputKeyboardType: 'number-pad', onConfirm: () => { const d = parseInt(dialogInputRef.current, 10); if (!Number.isFinite(d) || d <= 0 || d > 365) { toast.show('Enter a number of days between 1 and 365', 'error'); return; } handleTrial('custom', d); } })}>
                     <Text>Custom</Text>
                   </Button>
                 </View>
@@ -829,7 +873,13 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
           className="flex-1"
           contentContainerClassName={scrollContent}
           refreshControl={refresh}>
-          <ActivityLogs events={activityLogs} loading={logsLoading} error={logsError} onRetry={() => loadActivityLogs('initial')} />
+          {/* Cached events stay up through a failed reload; the spinner and error are for none. */}
+          <ActivityLogs
+            events={logs.data ?? []}
+            loading={!logs.data && (logs.loading || logs.validating)}
+            error={logs.data ? null : logs.error}
+            onRetry={logs.refresh}
+          />
         </ScrollView>
       )}
 
@@ -911,7 +961,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
                     toast.show('The name you typed does not match the gym name. Deletion cancelled.', 'error');
                     return;
                   }
-                  doAction(async () => { await executeDangerAction(gymId, 'delete_gym', undefined, dialogInputRef.current.trim()); navigation.goBack(); });
+                  handleDelete(dialogInputRef.current.trim());
                 },
               })}>
               <Icon name="x-octagon" size={14} />
@@ -922,7 +972,7 @@ export default function GymSubscriptionScreen({ route, navigation }: Props) {
       )}
 
       {/* ─── Unsaved-changes bar ──── */}
-      {dirty && <SaveBar saving={saving} onSave={handleSave} onCancel={handleDiscard} />}
+      {dirty && <SaveBar onSave={handleSave} onCancel={handleDiscard} />}
 
       {/* ─── Typed-input dialog ──────────────────────────── */}
       <InputDialog state={confirmDialog} onCancel={closeDialog} />

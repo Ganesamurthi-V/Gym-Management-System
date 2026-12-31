@@ -4,7 +4,7 @@ import { TouchableOpacity } from 'react-native';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
-import { CacheKeys, hydrate, peek, revalidate, subscribe } from '@/lib/cache';
+import { CacheKeys, hydrate, peek, registerFetcher, revalidate, subscribe } from '@/lib/cache';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
 import { fetchNotifications, type NotificationsResponse } from '@/lib/api';
 
@@ -25,6 +25,9 @@ function useUnreadCount() {
 
   // Re-render whenever anything writes this key (the screen marking items read).
   useEffect(() => subscribe(key, () => setData(peek<NotificationsResponse>(key)?.data)), [key]);
+
+  // Always mounted, so marking items read or deleting them reloads from here.
+  useEffect(() => registerFetcher(key, fetchNotifications), [key]);
 
   const refresh = useCallback(async () => {
     try {

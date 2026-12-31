@@ -19,7 +19,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { Icon } from '@/components/ui/icon';
 import { ConfirmProvider, useConfirm } from '@/components/dashboard/ConfirmDialog';
 import { ToastHost } from '@/components/dashboard/Toast';
-import { isAuthenticated, clearToken, setSessionExpiredHandler } from '@/lib/auth';
+import { isAuthenticated, clearToken, getToken, setSessionExpiredHandler } from '@/lib/auth';
 import { invalidate } from '@/lib/cache';
 import {
   initPushNotifications, attachPushListeners, setNotificationDeepLinkHandler,
@@ -299,12 +299,8 @@ function AppContent() {
   }, [authed]);
 
   async function handleLogout() {
-    /*
-      Unregister the device BEFORE the auth token goes away — the endpoint is
-      authenticated. Skipping this left the phone in device_push_tokens, so a
-      signed-out device kept receiving admin alerts with no way to revoke them.
-    */
-    await unregisterPushDevice();
+    // Kept for the unregister call below, which is authenticated.
+    const authToken = await getToken();
 
     // Clear cached API data alongside the token. It is persisted to AsyncStorage,
     // so without this the next person to sign in on this device would briefly see
@@ -312,6 +308,13 @@ function AppContent() {
     invalidate();
     await clearToken();
     setAuthed(false);
+
+    /*
+      Unregister the device too, or a signed-out phone stays in device_push_tokens
+      and keeps receiving admin alerts. In the background: on a bad connection this
+      held the sign-out for up to 30 seconds.
+    */
+    if (authToken) unregisterPushDevice(authToken);
   }
 
   function handleLoginSuccess() {

@@ -51,12 +51,43 @@ const inflight = new Map<string, Promise<unknown>>();
 /** Per-key subscribers, so every mounted screen sharing a key re-renders together. */
 const listeners = new Map<string, Set<Listener>>();
 
+/**
+ * Optimistic changes, stacked per key on top of the server value in `memory`.
+ *
+ * `memory` only ever holds what the server said; a change the admin just made is a
+ * function applied over it when it is read. So a background refresh that lands while a
+ * save is still running cannot undo the change on screen, and rolling back is simply
+ * dropping the function, without touching any other change still in flight.
+ */
+type Layer = {
+  apply: (data: unknown) => unknown;
+  /** `clock` value when the server accepted the change; null while the request runs. */
+  settledAt: number | null;
+};
+const layers = new Map<string, Layer[]>();
+
+/** `memory` with its layers applied. Kept so repeated reads return the same object. */
+const views = new Map<string, Entry<unknown>>();
+
+/** Orders fetch starts against saves finishing. A counter, so it cannot tie or go back. */
+let clock = 0;
+
+/** Bumped on sign-out, so a response still in flight cannot refill the cleared cache. */
+let session = 0;
+
+/** How to reload a key, supplied by the mounted screens that show it. */
+const fetchers = new Map<string, Set<() => Promise<unknown>>>();
+
+/** Last request per scope, so saves to the same record reach the server in tap order. */
+const chains = new Map<string, Promise<unknown>>();
+
 const DISK_PREFIX = 'gfcache:';
 
-/** Keys already read from disk, so the async hydrate is attempted only once each. */
-const hydrated = new Set<string>();
+/** The disk read of each key, so it happens once and a second caller waits for the same one. */
+const hydrated = new Map<string, Promise<boolean>>();
 
 function emit(key: string) {
+  views.delete(key);
   const subs = listeners.get(key);
   if (!subs) return;
   for (const fn of subs) fn();
@@ -75,8 +106,30 @@ export function subscribe(key: string, fn: Listener): () => void {
   };
 }
 
+export function registerFetcher(key: string, fn: () => Promise<unknown>): () => void {
+  let set = fetchers.get(key);
+  if (!set) {
+    set = new Set();
+    fetchers.set(key, set);
+  }
+  set.add(fn);
+  return () => {
+    set!.delete(fn);
+    if (set!.size === 0 && fetchers.get(key) === set) fetchers.delete(key);
+  };
+}
+
+/** The value to draw: the server's, with any optimistic changes on top. */
 export function peek<T>(key: string): Entry<T> | undefined {
-  return memory.get(key) as Entry<T> | undefined;
+  const base = memory.get(key);
+  const stack = layers.get(key);
+  if (!base || !stack) return base as Entry<T> | undefined;
+  let view = views.get(key);
+  if (!view) {
+    view = { data: stack.reduce((data, layer) => layer.apply(data), base.data), storedAt: base.storedAt };
+    views.set(key, view);
+  }
+  return view as Entry<T>;
 }
 
 export function write<T>(key: string, data: T) {
@@ -93,9 +146,16 @@ export function write<T>(key: string, data: T) {
  * A disk value never overwrites a newer in-memory one: hydration races the first
  * network response, and on a fast connection the response can land first.
  */
-export async function hydrate(key: string): Promise<boolean> {
-  if (hydrated.has(key)) return false;
-  hydrated.add(key);
+export function hydrate(key: string): Promise<boolean> {
+  let read = hydrated.get(key);
+  if (!read) {
+    read = readDisk(key);
+    hydrated.set(key, read);
+  }
+  return read;
+}
+
+async function readDisk(key: string): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(DISK_PREFIX + key);
     if (!raw) return false;
@@ -128,7 +188,12 @@ export function revalidate<T>(key: string, fetcher: () => Promise<T>, force = fa
   self.promise = (async () => {
     try {
       if (existing) await existing.catch(() => {});
+      const startedAt = ++clock;
+      const startedIn = session;
       const data = await fetcher();
+      if (startedIn !== session) return data;
+      // This response was read after these changes were saved, so it already contains them.
+      keepLayers(key, l => l.settledAt === null || l.settledAt > startedAt);
       write(key, data);
       return data;
     } finally {
@@ -139,6 +204,72 @@ export function revalidate<T>(key: string, fetcher: () => Promise<T>, force = fa
 
   inflight.set(key, self.promise);
   return self.promise;
+}
+
+function keepLayers(key: string, keep: (l: Layer) => boolean) {
+  const rest = (layers.get(key) ?? []).filter(keep);
+  if (rest.length) layers.set(key, rest);
+  else layers.delete(key);
+}
+
+export type Patch = { key: string; apply: (data: unknown) => unknown };
+
+/**
+ * One cached value to change ahead of the server. Skipped while the key is not cached.
+ *
+ * `apply` can run more than once, and over a server value that already includes the change,
+ * so it must give the same answer either way: set absolute values and look rows up by id,
+ * never "one less than whatever is there".
+ */
+export function patch<T>(key: string, apply: (data: T) => T): Patch {
+  return { key, apply: apply as Patch['apply'] };
+}
+
+/**
+ * Show a change now and save it in the background.
+ *
+ * The patches are on screen before this returns. If `request` fails they are dropped, which
+ * puts the previous state back, and the error is rethrown for the caller to report. Either
+ * way the affected keys are then reloaded, because a timeout does not say whether the server
+ * applied the change. Pass `scope` when the order of saves to one record matters.
+ */
+export async function optimistic<R>(patches: Patch[], request: () => Promise<R>, scope?: string): Promise<R> {
+  const startedIn = session;
+  const added = patches.map(({ key, apply }) => {
+    const layer: Layer = { apply, settledAt: null };
+    layers.set(key, [...(layers.get(key) ?? []), layer]);
+    return { key, layer };
+  });
+  for (const { key } of added) emit(key);
+
+  const previous = scope ? chains.get(scope) : undefined;
+  const run = previous ? previous.catch(() => {}).then(request) : request();
+  if (scope) chains.set(scope, run);
+
+  try {
+    const result = await run;
+    for (const { layer } of added) layer.settledAt = ++clock;
+    return result;
+  } catch (e) {
+    for (const { key, layer } of added) {
+      keepLayers(key, l => l !== layer);
+      emit(key);
+    }
+    throw e;
+  } finally {
+    if (scope && chains.get(scope) === run) chains.delete(scope);
+    if (startedIn === session) for (const { key } of added) reload(key);
+  }
+}
+
+/** Mark a key stale and refetch it if a screen is showing it. */
+function reload(key: string) {
+  // Several quick changes (swiping rows away) reload once, after the last one finishes.
+  if (layers.get(key)?.some(l => l.settledAt === null)) return;
+  const base = memory.get(key);
+  if (base) memory.set(key, { ...base, storedAt: 0 });
+  const [fetcher] = fetchers.get(key) ?? [];
+  if (fetcher) revalidate(key, fetcher, true).catch(() => {});
 }
 
 export function isFresh(key: string, ttlMs: number): boolean {
@@ -156,7 +287,10 @@ export function invalidate(key?: string) {
     return;
   }
   const keys = [...memory.keys()];
+  session += 1;
   memory.clear();
+  layers.clear();
+  inflight.clear();
   hydrated.clear();
   for (const k of keys) emit(k);
   AsyncStorage.getAllKeys()
@@ -172,9 +306,17 @@ export const CacheKeys = {
   tickets: 'tickets',
   logs: 'logs',
   subscription: (id: string) => `subscription:${id}`,
+  gymFeedback: (id: string) => `gym-feedback:${id}`,
+  gymLogs: (id: string) => `gym-logs:${id}`,
+  gymActivity: (id: string, kind: string) => `gym-activity:${id}:${kind}`,
+  /** The last few app opens shown on the gym's own page, not a page of the full list. */
+  gymRecentOpens: (id: string) => `gym-recent-opens:${id}`,
+  announcement: 'announcement',
   notifications: 'notifications',
   emailThreads: (status: 'open' | 'archived') => `email:threads:${status}`,
   emailThread: (id: string) => `email:thread:${id}`,
+  /** Text whose send failed, kept so it can be edited and sent again. */
+  unsent: (what: string) => `unsent:${what}`,
   awsOverview: (range: string) => `aws:overview:${range}`,
   awsResource: (type: string, id: string, range: string) => `aws:resource:${type}:${id}:${range}`,
 } as const;

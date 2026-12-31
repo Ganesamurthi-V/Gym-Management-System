@@ -145,7 +145,8 @@ function SelectLabel({
 
 function SelectItem({
   className,
-  children,
+  // Dropped on purpose: the item draws its `label`, and passing children on would replace that.
+  children: _children,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Item>) {
   return (

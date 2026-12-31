@@ -17,9 +17,9 @@ type Refresher = () => Promise<void> | void;
 const refreshers = new Set<Refresher>();
 
 /**
- * Refresh everything that shows inbox data, in place. Used after our own actions (a
- * reply, an archive) rather than dropping cache keys, which would blank the list for a
- * moment before it refilled.
+ * Refresh everything that shows inbox data, in place. Used after our own actions that no
+ * patch predicts (such as a new email) rather than dropping cache keys, which would blank
+ * the list for a moment before it refilled.
  */
 export async function refreshEmailInbox(): Promise<void> {
   await Promise.allSettled([...refreshers].map(fn => fn()));

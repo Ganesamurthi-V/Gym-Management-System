@@ -3,7 +3,9 @@ import { View, SectionList, ScrollView, RefreshControl, ActivityIndicator } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
-import { fetchGymActivity, type ActivityEvent, type ActivityKind } from '@/lib/api';
+import { fetchGymActivity, type ActivityEvent, type ActivityKind, type GymActivityResponse } from '@/lib/api';
+import { CacheKeys } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
 import { groupByDay, formatTime } from '@/lib/activity-format';
 import { useAppTheme } from '@/lib/theme';
 import { TONE_TILE, toneColor, type Tone } from '@/components/dashboard/tone';
@@ -43,65 +45,63 @@ export default function GymActivityScreen({ route, navigation }: Props) {
   const insets = useSafeAreaInsets();
   const { colors } = useAppTheme();
   const [filter, setFilter] = useState<Filter>('all');
-  const [events, setEvents] = useState<ActivityEvent[]>([]);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Pages after the first. `base` ties them to the first page they continue from.
+  const [older, setOlder] = useState<{ base: string; events: ActivityEvent[]; nextBefore: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Guards against a slow response for a previous filter overwriting the current one.
+  const [moreError, setMoreError] = useState<string | null>(null);
+  // Guards against a slow response for a previous filter landing on the current one.
   const requestId = useRef(0);
 
   useEffect(() => {
     navigation.setOptions({ headerTitle: gymName ? `Activity - ${gymName}` : 'Activity' });
   }, [navigation, gymName]);
 
-  const loadFirst = useCallback(async (f: Filter) => {
-    const id = ++requestId.current;
-    setError(null);
-    try {
-      const res = await fetchGymActivity(gymId, { kind: f });
-      if (id !== requestId.current) return;
-      setEvents(res.events);
-      setNextBefore(res.nextBefore);
-    } catch (e: any) {
-      if (id !== requestId.current) return;
-      setError(e?.message ?? 'Failed to load activity');
-    } finally {
-      if (id === requestId.current) setLoading(false);
-    }
-  }, [gymId]);
+  // The first page is cached per filter, so switching back paints at once.
+  const { data, loading, validating, error: firstError, refresh } = useCachedQuery<GymActivityResponse>({
+    key: CacheKeys.gymActivity(gymId, filter),
+    fetcher: () => fetchGymActivity(gymId, { kind: filter }),
+  });
+  const coldLoading = !data && (loading || validating);
+  const error = moreError ?? firstError;
 
-  useEffect(() => {
-    setLoading(true);
-    setEvents([]);
-    setNextBefore(null);
-    loadFirst(filter);
-  }, [filter, loadFirst]);
+  const base = `${filter}|${data?.nextBefore}`;
+  const more = older?.base === base ? older : null;
+  const nextBefore = more ? more.nextBefore : data?.nextBefore;
+  const seen = new Set<string>();
+  const events = [...(data?.events ?? []), ...(more?.events ?? [])]
+    .filter(e => !seen.has(e.id) && !!seen.add(e.id));
+
+  const resetOlder = useCallback(() => {
+    requestId.current += 1;
+    setOlder(null);
+    setMoreError(null);
+  }, []);
 
   const onRefresh = useCallback(async () => {
+    resetOlder();
     setRefreshing(true);
-    try { await loadFirst(filter); } finally { setRefreshing(false); }
-  }, [filter, loadFirst]);
+    try { await refresh(); } finally { setRefreshing(false); }
+  }, [refresh, resetOlder]);
 
   const loadMore = useCallback(async () => {
-    if (!nextBefore || loadingMore || loading || error) return;
+    if (!nextBefore || loadingMore || error) return;
     const id = requestId.current;
     setLoadingMore(true);
     try {
       const res = await fetchGymActivity(gymId, { kind: filter, before: nextBefore });
       if (id !== requestId.current) return;
-      setEvents(prev => {
-        const seen = new Set(prev.map(e => e.id));
-        return [...prev, ...res.events.filter(e => !seen.has(e.id))];
-      });
-      setNextBefore(res.nextBefore);
+      setOlder(prev => ({
+        base,
+        events: [...(prev?.base === base ? prev.events : []), ...res.events],
+        nextBefore: res.nextBefore,
+      }));
     } catch (e: any) {
-      if (id === requestId.current) setError(e?.message ?? 'Failed to load more');
+      if (id === requestId.current) setMoreError(e?.message ?? 'Failed to load more');
     } finally {
       setLoadingMore(false);
     }
-  }, [gymId, filter, nextBefore, loadingMore, loading, error]);
+  }, [gymId, filter, base, nextBefore, loadingMore, error]);
 
   const sections = groupByDay(events);
 
@@ -119,7 +119,7 @@ export default function GymActivityScreen({ route, navigation }: Props) {
   return (
     <View className="bg-background flex-1">
       <View className="p-4">
-        <Tabs value={filter} onValueChange={v => setFilter(v as Filter)}>
+        <Tabs value={filter} onValueChange={v => { resetOlder(); setFilter(v as Filter); }}>
           <TabsList>
             {FILTERS.map(f => (
               <TabsTrigger key={f.key} value={f.key}>
@@ -130,7 +130,7 @@ export default function GymActivityScreen({ route, navigation }: Props) {
         </Tabs>
       </View>
 
-      {loading ? (
+      {coldLoading ? (
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator color={colors.mutedForeground} size="large" />
         </View>
@@ -143,13 +143,14 @@ export default function GymActivityScreen({ route, navigation }: Props) {
           <Text className="text-muted-foreground text-center text-sm">{error}</Text>
           <Button
             variant="outline"
-            onPress={() => { setLoading(true); loadFirst(filter); }}
+            onPress={refresh}
           >
             <Text>Retry</Text>
           </Button>
         </ScrollView>
       ) : (
         <SectionList
+          key={filter}
           sections={sections}
           keyExtractor={e => e.id}
           stickySectionHeadersEnabled

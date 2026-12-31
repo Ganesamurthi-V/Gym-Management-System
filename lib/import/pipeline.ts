@@ -13,6 +13,7 @@
 import type { ImportedRow } from "@/app/owner/import/page";
 import { api } from "@/lib/api/client";
 import { personKey, repeatedRows } from "@/lib/import/existing";
+import { fetchMemberNumbers } from "@/lib/import/batches";
 
 /** Keys (see personKey) of the rows whose person is already a member of this gym. */
 export async function findExisting(rows: ImportedRow[]): Promise<Set<string>> {
@@ -92,14 +93,7 @@ export async function runImportPipeline(
   const leftOut = new Set(parsed.filter((r, i) => repeated.has(i) || existing.has(personKey(r) ?? '')))
 
   if (hasGym) {
-    const idRes = await fetch(
-      `/api/import/next-member-id?${new URLSearchParams({
-        ...(requestedNums.length > 0 && { requested: requestedNums.join(',') }),
-      })}`,
-    ).then(r => r.ok
-      ? r.json() as Promise<{ next_id: number; conflicts: number[] }>
-      : null
-    )
+    const idRes = await fetchMemberNumbers(requestedNums)
 
     if (idRes) {
       nextId           = idRes.next_id

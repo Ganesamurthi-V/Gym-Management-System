@@ -11,6 +11,7 @@ import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
 import { importErrorMessage, messageForApiError, readImportResponse } from "@/lib/import/api-errors";
 import { findExisting } from "@/lib/import/pipeline";
 import { personKey, repeatedRows } from "@/lib/import/existing";
+import { IMPORT_BATCH_SIZE, ImportStopped, fetchMemberNumbers, forgetSavedRows, importInBatches, keepNumbersFree } from "@/lib/import/batches";
 import type { ImportedRow } from "../page";
 import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
@@ -39,6 +40,14 @@ export default function ImportEditPage() {
   const [step, setStep] = useState<Step>("edit");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  // Set only when the list goes up in more than one group.
+  const [progress, setProgress] = useState<{ added: number; total: number } | null>(null);
+  // A long import stops after the group in flight once the owner leaves this page: the rest stay stored.
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => { onPage.current = false; };
+  }, []);
   // Also kept in sessionStorage: the owner is told to check the Members page after a lost
   // answer, and the retry must still carry the same key when they come back.
   const confirmKey: IdempotencySlot = useRef(null);
@@ -96,12 +105,8 @@ export default function ImportEditPage() {
       if (fileNums.length === 0) return;
 
       try {
-        const res = await fetch(
-          `/api/import/next-member-id?${new URLSearchParams({ requested: fileNums.join(',') })}`
-        );
-        if (!res.ok) return;
-        const json = await res.json() as { conflicts?: number[] };
-        setDbNums(new Set(json.conflicts ?? []));
+        const answer = await fetchMemberNumbers(fileNums);
+        if (answer) setDbNums(new Set(answer.conflicts));
       } catch {
         // Best-effort: without this set the UI simply shows no duplicate
         // warnings; the server still re-assigns IDs safely on save.
@@ -115,14 +120,15 @@ export default function ImportEditPage() {
   const [existing, setExisting] = useState<Set<string>>(new Set());
   const peopleKey = JSON.stringify(rows.map(r => personKey(r)));
   useEffect(() => {
-    if (rows.length === 0 || step === "done") return;
+    // Not during an import: the list shrinks after each saved group.
+    if (rows.length === 0 || step === "done" || loading) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       findExisting(rows).then(found => { if (!cancelled) setExisting(found); }).catch(() => {});
     }, 400);
     return () => { cancelled = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- peopleKey is the part of rows that matters here
-  }, [peopleKey, step]);
+  }, [peopleKey, step, loading]);
 
   // Sync rows to sessionStorage on every edit so navigating steps never loses data
   useEffect(() => {
@@ -291,72 +297,117 @@ export default function ImportEditPage() {
     setError("");
     setPlanLimit(false);
 
+    // What a failure may claim: whether the failed group is known not to be saved, or was saved in part.
+    let refused = false;
+    let halfSaved = false;
+
     try {
-      const toInsert = importRows;
+      let toInsert = importRows;
       const skipped = skippedRows.length;
+      if (toInsert.length > IMPORT_BATCH_SIZE) {
+        setProgress({ added: 0, total: toInsert.length });
+        // Best-effort: without an answer the server still keeps numbers unique.
+        const numbers = await fetchMemberNumbers(toInsert.map(r => parseInt(r.member_number)).filter(Boolean)).catch(() => null);
+        if (numbers) toInsert = keepNumbersFree(toInsert, new Set(numbers.conflicts), numbers.next_id);
+      }
+      let remaining = rows.filter(r => r._status !== "error");
 
       // ── Insert members AND their memberships via the server route ──────────
       // The route resolves the gym from the session, re-assigns member numbers
       // above the current MAX to guarantee no constraint violation, and creates
       // the matching memberships in the same request. The browser previously did
       // the membership insert itself with a client-supplied gym_id.
-      const stored = sessionStorage.getItem("import_confirm_key");
-      if (stored) confirmKey.current = JSON.parse(stored);
-      // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
-      const key = idempotencyKeyFor(confirmKey, rows.filter(r => r._status !== "error"));
-      sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
-
-      const res = await fetch("/api/import/confirm", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": key },
-        body: JSON.stringify({ rows: toInsert }),
-      });
-      // The key is kept here, so further taps stay refused too.
-      if (await isDuplicateResponse(res)) {
-        throw new Error("An earlier try already reached us, so nothing was added again. Check your Members page. If they are not there, wait 10 minutes and tap Import Now again.");
-      }
-
-      // Not res.json(): a timeout or size limit upstream of our route answers with an
-      // HTML page, and parsing that threw a raw JSON syntax error into the banner.
-      const result = await readImportResponse<{
-        success?: boolean;
-        error?: { code?: string; message?: string };
-        data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number; repeated_in_file?: number };
-      }>(res);
-      if (!res.ok || !result.success) {
-        // We know nothing was saved, so the next try is a new one. Members saved without
-        // memberships are the exception: sending the list again would add them twice. A 401 or 429
-        // is answered before the key is looked at, so it says nothing about the earlier try.
-        if (outcomeKnown(res.status) && res.status !== 401 && res.status !== 429 && result.error?.code !== "MEMBERSHIPS_FAILED") {
+      const sendGroup = async (group: ImportedRow[]) => {
+        const stored = sessionStorage.getItem("import_confirm_key");
+        if (stored) confirmKey.current = JSON.parse(stored);
+        // Fingerprint the list before the plan cap and the left-out members: both change once an earlier try has saved.
+        const key = idempotencyKeyFor(confirmKey, remaining);
+        try {
+          sessionStorage.setItem("import_confirm_key", JSON.stringify(confirmKey.current));
+        } catch {
+          // A very long list can fill the storage. Keep the key in memory and drop the older stored one.
           removeImportKeys("import_confirm_key");
-          confirmKey.current = null;
         }
-        if (result.error?.code === "PLAN_MEMBER_LIMIT") setPlanLimit(true);
-        throw new Error(messageForApiError(result.error));
-      }
 
-      // The server returns the inserted member IDs in the same order as the rows
-      // we sent, so downstream steps can zip them back together. This is robust
-      // against normalized (E.164 / INVALID_NUMBER) and duplicate phone numbers,
-      // which the old "re-query members by phone" approach could not distinguish.
-      const memberIds: string[] = result.data?.member_ids ?? [];
-      // On a plan cap the server keeps only the first `imported` rows, so ids align with
-      // toInsert.slice(0, imported). Comparing to toInsert.length showed a false error.
-      const imported = typeof result.data?.imported === "number" ? result.data.imported : toInsert.length;
-      const planSkipped = (result.data?.skipped ?? 0) + overCapIdx.size;
-      if (memberIds.length !== imported) {
-        throw new Error("The import finished, but we could not confirm every member was added. Please check the Members page before trying again.");
-      }
+        const res = await fetch("/api/import/confirm", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "Idempotency-Key": key },
+          body: JSON.stringify({ rows: group }),
+        });
+        // The key is kept here, so further taps stay refused too.
+        if (await isDuplicateResponse(res)) {
+          throw new Error("An earlier try already reached us, so nothing was added again. Check your Members page. If they are not there, wait 10 minutes and tap Import Now again.");
+        }
 
-      // ── Immediately fire expiry/expired reminders for the imported batch ───
-      // Fire-and-forget: the "Import Complete" screen must not wait on sends.
-      // The daily cron is the backstop. Welcome messages are never sent here.
-      if (memberIds.length > 0) void fetch("/api/whatsapp/automation/import-batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberIds }),
-      }).catch(() => {});
+        // Not res.json(): a timeout or size limit upstream of our route answers with an
+        // HTML page, and parsing that threw a raw JSON syntax error into the banner.
+        const result = await readImportResponse<{
+          success?: boolean;
+          error?: { code?: string; message?: string };
+          data?: { member_ids?: string[]; imported?: number; skipped?: number; already_in_gym?: number; repeated_in_file?: number };
+        }>(res);
+        if (!res.ok || !result.success) {
+          halfSaved = result.error?.code === "MEMBERSHIPS_FAILED";
+          refused = outcomeKnown(res.status) && !halfSaved;
+          // We know nothing was saved, so the next try is a new one. Members saved without
+          // memberships are the exception: sending the list again would add them twice. A 401 or 429
+          // is answered before the key is looked at, so it says nothing about the earlier try.
+          if (refused && res.status !== 401 && res.status !== 429) {
+            removeImportKeys("import_confirm_key");
+            confirmKey.current = null;
+          }
+          if (result.error?.code === "PLAN_MEMBER_LIMIT") setPlanLimit(true);
+          throw new Error(messageForApiError(result.error));
+        }
+
+        // The server returns the inserted member IDs in the same order as the rows
+        // we sent, so downstream steps can zip them back together. This is robust
+        // against normalized (E.164 / INVALID_NUMBER) and duplicate phone numbers,
+        // which the old "re-query members by phone" approach could not distinguish.
+        const memberIds: string[] = result.data?.member_ids ?? [];
+        // On a plan cap the server keeps only the first `imported` rows, so ids align with
+        // group.slice(0, imported). Comparing to group.length showed a false error.
+        const imported = typeof result.data?.imported === "number" ? result.data.imported : group.length;
+        if (memberIds.length !== imported) {
+          throw new Error("The import finished, but we could not confirm every member was added. Please check the Members page before trying again.");
+        }
+
+        // ── Immediately fire expiry/expired reminders for the imported batch ───
+        // Fire-and-forget: the "Import Complete" screen must not wait on sends.
+        // The daily cron is the backstop. Welcome messages are never sent here.
+        if (memberIds.length > 0) void fetch("/api/whatsapp/automation/import-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberIds }),
+        }).catch(() => {});
+
+        return {
+          imported,
+          planSkipped: result.data?.skipped ?? 0,
+          alreadyIn: result.data?.already_in_gym ?? 0,
+          repeated: result.data?.repeated_in_file ?? 0,
+        };
+      };
+
+      const totals = await importInBatches(toInsert, sendGroup, (group, answer, added) => {
+        // Gone from the screen and from storage before the next send, so a saved member is never sent twice.
+        const ids = new Set(group.map(r => r._rowId));
+        const keep = (r: ImportedRow) => !ids.has(r._rowId);
+        remaining = remaining.filter(keep);
+        forgetSavedRows(group);
+        setRows(prev => prev.filter(keep));
+        setOriginalRows(prev => prev.filter(keep));
+        setSelected(new Set());
+        setDbNums(prev => new Set([...Array.from(prev), ...group.map(r => parseInt(r.member_number))]));
+        setImportCap(cap => cap === null ? null : Math.max(0, cap - answer.imported));
+        setProgress({ added, total: toInsert.length });
+        return onPage.current;
+      });
+      if (!totals.finished) {
+        router.refresh();
+        return;
+      }
 
       // Clear EVERY wizard key, not just the two row copies. The previous code
       // left `import_review_state` behind — a full third copy of every imported
@@ -370,15 +421,23 @@ export default function ImportEditPage() {
       // router.refresh() discards the whole client cache, not just this route.
       router.refresh();
 
-      setDoneResult({ success: imported, skipped, planSkipped, alreadyIn: leftOutCount + (result.data?.already_in_gym ?? 0), repeated: repeatedCount + (result.data?.repeated_in_file ?? 0) });
+      setDoneResult({ success: totals.imported, skipped, planSkipped: totals.planSkipped + overCapIdx.size, alreadyIn: leftOutCount + totals.alreadyIn, repeated: repeatedCount + totals.repeated });
       setStep("done");
-    } catch (err: any) {
+    } catch (caught: any) {
+      const saved = caught instanceof ImportStopped ? caught.saved : 0;
+      const err: any = caught instanceof ImportStopped ? caught.reason : caught;
+      if (saved > 0 || halfSaved) router.refresh();
       // No answer at all: the server may still have imported, so a blind retry could double up.
-      setError(err instanceof TypeError
-        ? "Could not reach the server, so we do not know if the import went through. Check the Members page before trying again. Your file is still here."
-        : err instanceof Error ? err.message : importErrorMessage(err));
+      const reason: string = err instanceof TypeError
+        ? "Could not reach the server, so we do not know if the import went through. Check the Members page before trying again."
+        : err instanceof Error ? err.message : importErrorMessage(err);
+      const added = `${saved.toLocaleString("en-IN")} members were added.`;
+      if (saved === 0) setError(err instanceof TypeError ? `${reason} Your file is still here.` : reason);
+      else if (refused) setError(`${added} The rest were not: ${reason.replace(/\.$/, "")}. They are still on this page.`);
+      else setError(`${added} ${reason} The rest are still on this page.`);
     } finally {
       setLoading(false);
+      setProgress(null);
     }
   }
 
@@ -433,7 +492,7 @@ export default function ImportEditPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           {hasReviewState ? (
-            <button onClick={goBackToReview} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors">
+            <button onClick={goBackToReview} disabled={loading} className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 transition-colors disabled:opacity-40">
               <ArrowLeft className="w-4 h-4" />Review Areas
             </button>
           ) : (
@@ -446,8 +505,8 @@ export default function ImportEditPage() {
         </div>
         <div className="flex items-center gap-2">
           {selected.size > 0 && (
-            <button onClick={deleteSelected}
-              className="flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-600 text-sm font-semibold rounded-lg border border-red-200 hover:bg-red-100 transition-all"
+            <button onClick={deleteSelected} disabled={loading}
+              className="flex items-center gap-1.5 px-3 py-2 bg-red-50 text-red-600 text-sm font-semibold rounded-lg border border-red-200 hover:bg-red-100 transition-all disabled:opacity-40"
             >
               <Trash2 className="w-4 h-4" />
               Delete {selected.size}
@@ -462,7 +521,7 @@ export default function ImportEditPage() {
             className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-brand-500 to-brand-600 text-white text-sm font-semibold rounded-lg shadow-sm hover:from-brand-600 hover:to-brand-700 transition-all disabled:opacity-40"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            {loading ? 'Importing...' : 'Import Now'}
+            {progress ? `Added ${progress.added.toLocaleString("en-IN")} of ${progress.total.toLocaleString("en-IN")}...` : loading ? 'Importing...' : 'Import Now'}
           </button>
         </div>
       </div>
@@ -546,7 +605,8 @@ export default function ImportEditPage() {
         <div style={{ height: 1 }} />
       </div>
 
-      <div className="card overflow-hidden w-full max-w-full">
+      {/* Locked while saving: a row edited now would be sent half-changed or lost. */}
+      <fieldset disabled={loading} className="card overflow-hidden w-full max-w-full min-w-0">
         <div ref={scrollRef} className="overflow-x-auto pb-48">
           <div ref={tableInnerRef} className="min-w-full w-max">
           <table className="w-full text-sm">
@@ -770,7 +830,7 @@ export default function ImportEditPage() {
           </table>
           </div>
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }

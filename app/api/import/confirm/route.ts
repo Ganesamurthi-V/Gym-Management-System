@@ -61,7 +61,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Unauthorized' } }, { status: 401 })
     }
 
-    const { allowed } = await checkRateLimit(user.id, '/api/import/confirm', 5)
+    // A big list is sent as one request per 500 rows, one after another, so 5 a minute refused the sixth.
+    const { allowed } = await checkRateLimit(user.id, '/api/import/confirm', 20)
     if (!allowed) {
       return NextResponse.json({ success: false, error: { code: 'RATE_LIMITED', message: 'Rate limit exceeded' } }, { status: 429 })
     }

@@ -8,8 +8,9 @@
  */
 import { z } from 'zod'
 import { MAX_PLAN_MONTHS, MIN_START_YEAR, planForMonths } from '@/lib/import/membershipDates'
+import { IMPORT_BATCH_SIZE } from '@/lib/import/batches'
 
-export const MAX_IMPORT_ROWS = 500
+export const MAX_IMPORT_ROWS = IMPORT_BATCH_SIZE
 /** Raw request body cap for the confirm route (500 rows is well under 300 KB). */
 export const MAX_CONFIRM_BODY_BYTES = 1_000_000
 

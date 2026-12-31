@@ -4,6 +4,12 @@
 
 import * as Sentry from "@sentry/nextjs";
 import posthog from "posthog-js";
+import {
+  AnalyticsExtensions,
+  ErrorTrackingExtensions,
+  SessionReplayExtensions,
+  TracingExtensions,
+} from "posthog-js/dist/extension-bundles";
 import { resilientRefresh } from "@/lib/net/resilientRefresh";
 import { NO_RECORDING_KEY, isRecordingHost } from "@/lib/local-host";
 
@@ -24,6 +30,15 @@ if (token && host) {
   posthog.init(token, {
     api_host: host,
     defaults: '2026-08-30',
+    // The slim build (aliased in next.config.mjs) does only what is listed here. Without SessionReplayExtensions
+    // nothing is recorded; surveys, feature flags, product tours and experiments need their own entry.
+    __extensionClasses: {
+      ...SessionReplayExtensions,
+      ...AnalyticsExtensions,
+      ...ErrorTrackingExtensions,
+      ...TracingExtensions,
+      // The package declares these same classes once per entry file, and TypeScript takes them for different ones.
+    } as unknown as NonNullable<Parameters<typeof posthog.init>[1]>['__extensionClasses'],
     capture_exceptions: true,
     // Every screen shows member names, phones and payments: collect nothing readable.
     person_profiles: 'identified_only',

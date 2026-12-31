@@ -1,6 +1,7 @@
 "use client";
 
 import toast from "react-hot-toast";
+import type { Worksheet } from "exceljs";
 import { useState, useRef, useEffect } from "react";
 import { Upload, ArrowLeft, Check, AlertTriangle, Shuffle, FileSpreadsheet, Zap, X, FolderOpen, Search, Hash, CheckCircle2 } from "lucide-react";
 import { clearImportStorage, removeImportKeys } from "@/lib/import/storage";
@@ -29,6 +30,7 @@ import WizardHeader from "@/components/import/WizardHeader";
 import PlanNotice from "@/components/subscription/PlanNotice";
 import { PLAN_MEMBER_LIMIT } from "@/lib/subscription-utils";
 import { api } from "@/lib/api/client";
+import { oneEditDistance } from "@/lib/import/one-edit";
 
 export interface ImportedRow {
   name: string;
@@ -368,17 +370,6 @@ const COLUMN_ALIASES: Record<string, string[]> = {
 
 function norm(s: string): string { return s.toLowerCase().replace(/[^a-z0-9]/g, ""); }
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length, n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
-  );
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
-  return dp[m][n];
-}
-
 const ALIAS_MAP = new Map<string, string>();
 for (const [field, aliases] of Object.entries(COLUMN_ALIASES)) {
   for (const alias of aliases) ALIAS_MAP.set(norm(alias), field);
@@ -409,7 +400,7 @@ function detectField(header: string): string | null {
   let bestField: string | null = null, bestDist = Infinity;
   for (const [alias, field] of ALIAS_MAP.entries()) {
     if (Math.abs(n.length - alias.length) > 2) continue; // tighter than before
-    const dist = levenshtein(n, alias);
+    const dist = oneEditDistance(n, alias);
     // Very tight: only 1 edit allowed, and only for aliases ≥ 6 chars
     const maxAllowed = alias.length >= 6 ? 1 : 0;
     if (dist <= maxAllowed && dist < bestDist) { bestDist = dist; bestField = field; }
@@ -448,6 +439,9 @@ const STAGES = [
 // module level keeps it for the whole visit, so coming back to step 2 through the
 // step icons can still re-read the sheet. Only a full page reload loses it.
 let heldFile: File | null = null;
+// The sheet parsed from that file, so confirming the columns does not load and unpack it a second time.
+// Set only once it has passed the size limits, and dropped as soon as the rows are built (memory).
+let heldSheet: { file: File; ws: Worksheet } | null = null;
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -705,6 +699,7 @@ export default function ImportPage() {
     const previousMapping = sessionStorage.getItem("import_column_mapping");
     if (!userMapping) {
       // Starting a fresh file — drop any PII left over from a previous attempt.
+      heldSheet = null;
       clearImportStorage();
       setUnmappedPlans([]);
       setPlanMapping({});
@@ -716,45 +711,52 @@ export default function ImportPage() {
     setParsing(true);
     setParseStage(1);
 
-    const ExcelJSModule = await import("exceljs");
-    const ExcelJS = ExcelJSModule.default || ExcelJSModule;
-    setParseStage(2);
+    // Asked while the sheet is read, so the owner does not wait for one and then the other.
+    const plansRequest = userMapping ? api.get<{ data?: { plans?: GymPlanChoice[] } }>("/api/import/gym-plans") : null;
+    plansRequest?.catch(() => {}); // Handled where it is awaited; the read may stop before that.
 
-    const isCSV = /\.csv$/i.test(file.name);
-    const wb = new ExcelJS.Workbook();
-    try {
-      if (isCSV) {
-        const text = await file.text();
-        const lines = text.split(/\r?\n/).filter(Boolean);
-        if (lines.length - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
-        const ws = wb.addWorksheet("Sheet1");
-        lines.forEach(line => ws.addRow(
-          line.split(",").slice(0, MAX_SHEET_COLUMNS + 1).map(v => {
-            const val = v.trim().replace(/^"|"$/g, "");
-            return /^[=+\-@]/.test(val) ? "'" + val : val;
-          })
-        ));
-      } else {
-        const buf = await file.arrayBuffer();
-        // An .xlsx is a zip: refuse one that would inflate far beyond its size on disk
-        // before ExcelJS expands it into memory. Legacy .xls is not a zip and is
-        // rejected here too (ExcelJS cannot read it).
-        const inflated = declaredUncompressedSize(buf);
-        if (inflated === null) { alert("This file could not be read. Please save it as .xlsx or .csv and try again."); setParsing(false); return; }
-        if (inflated > MAX_XLSX_UNCOMPRESSED_BYTES) { alert("This spreadsheet is too large to import. Remove unused sheets or rows and try again."); setParsing(false); return; }
-        await wb.xlsx.load(buf);
+    let ws = heldSheet?.file === file ? heldSheet.ws : undefined;
+    if (!ws) {
+      const ExcelJSModule = await import("exceljs");
+      const ExcelJS = ExcelJSModule.default || ExcelJSModule;
+      setParseStage(2);
+
+      const isCSV = /\.csv$/i.test(file.name);
+      const wb = new ExcelJS.Workbook();
+      try {
+        if (isCSV) {
+          const text = await file.text();
+          const lines = text.split(/\r?\n/).filter(Boolean);
+          if (lines.length - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
+          const ws = wb.addWorksheet("Sheet1");
+          lines.forEach(line => ws.addRow(
+            line.split(",").slice(0, MAX_SHEET_COLUMNS + 1).map(v => {
+              const val = v.trim().replace(/^"|"$/g, "");
+              return /^[=+\-@]/.test(val) ? "'" + val : val;
+            })
+          ));
+        } else {
+          const buf = await file.arrayBuffer();
+          // An .xlsx is a zip: refuse one that would inflate far beyond its size on disk
+          // before ExcelJS expands it into memory. Legacy .xls is not a zip and is
+          // rejected here too (ExcelJS cannot read it).
+          const inflated = declaredUncompressedSize(buf);
+          if (inflated === null) { alert("This file could not be read. Please save it as .xlsx or .csv and try again."); setParsing(false); return; }
+          if (inflated > MAX_XLSX_UNCOMPRESSED_BYTES) { alert("This spreadsheet is too large to import. Remove unused sheets or rows and try again."); setParsing(false); return; }
+          await wb.xlsx.load(buf);
+        }
+      } catch {
+        alert("This file could not be read. Please save it as .xlsx or .csv and try again.");
+        setParsing(false);
+        return;
       }
-    } catch {
-      alert("This file could not be read. Please save it as .xlsx or .csv and try again.");
-      setParsing(false);
-      return;
-    }
 
-    if (wb.worksheets.length > 50) { alert("This workbook has too many sheets (max 50)."); setParsing(false); return; }
-    const ws = wb.worksheets[0];
-    if (!ws) { setParsing(false); return; }
-    if (ws.rowCount - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
-    if (ws.columnCount > MAX_SHEET_COLUMNS) { alert(`File has too many columns (max ${MAX_SHEET_COLUMNS}).`); setParsing(false); return; }
+      if (wb.worksheets.length > 50) { alert("This workbook has too many sheets (max 50)."); setParsing(false); return; }
+      ws = wb.worksheets[0];
+      if (!ws) { setParsing(false); return; }
+      if (ws.rowCount - 1 > MAX_SHEET_ROWS) { alert(`File has too many rows (max ${MAX_SHEET_ROWS.toLocaleString("en-IN")}).`); setParsing(false); return; }
+      if (ws.columnCount > MAX_SHEET_COLUMNS) { alert(`File has too many columns (max ${MAX_SHEET_COLUMNS}).`); setParsing(false); return; }
+    }
 
     let headerRowIndex = 1;
     let maxDetectedFields = 0;
@@ -829,6 +831,7 @@ export default function ImportPage() {
       setColumnMapping(initialMapping);
       setFileHeaders(headers);
       setTempFile(file);
+      heldSheet = { file, ws };
 
       sessionStorage.setItem("import_file_name", file.name);
       sessionStorage.setItem("import_file_headers", JSON.stringify(headers));
@@ -843,15 +846,13 @@ export default function ImportPage() {
 
     setParseStage(3);
 
+    // Lets the progress screen paint: with a held sheet nothing above has yielded to the browser.
+    await new Promise(resolve => setTimeout(resolve, 0));
+
     const parsed: ImportedRow[] = [];
-    const unrecognizedCounts: Record<string, number> = {};
-    // Loaded from the server (the Plans page's saved plans). A failure falls back to the built-in labels.
-    let ownPlans: GymPlanChoice[] = [];
-    try {
-      const res = await api.get<{ data?: { plans?: GymPlanChoice[] } }>("/api/import/gym-plans");
-      ownPlans = res?.data?.plans ?? [];
-      setPlansError(null);
-    } catch (e) { setPlansError(e instanceof Error ? e.message : "Could not load your plans"); /* built-in labels still work */ }
+    const planCounts: Record<string, number> = {};
+    // A sheet repeats a handful of plan names over thousands of rows: read each name once.
+    const planFacts = new Map<string, { plan: string; months: number | null }>();
     const today = todayIST();
     const hasStartCol = !!colMap.start_date;
     // A US-style sheet (02-27-2024) is read month first for the whole column, so 03-04-2024 in it is not misread.
@@ -869,7 +870,12 @@ export default function ImportPage() {
       const rawPhone = getCol(row, colMap, "phone");
       const phone = rawPhone.replace(/\D/g, "").slice(-10);
       const rawPlan = getCol(row, colMap, "plan");
-      const plan = normalizePlan(rawPlan || "monthly");
+      let facts = planFacts.get(rawPlan);
+      if (!facts) {
+        facts = { plan: normalizePlan(rawPlan || "monthly"), months: rawPlan ? recognizePlanMonths(rawPlan) : null };
+        planFacts.set(rawPlan, facts);
+      }
+      const { plan, months: statedMonths } = facts;
       const rawCategory = getCol(row, colMap, "category");
       let category = rawCategory.toLowerCase().trim();
       if (!['strength', 'cardio', 'both'].includes(category)) category = 'both';
@@ -888,7 +894,6 @@ export default function ImportPage() {
       // existing member a fresh full plan. The row is held back until the owner fixes it.
       const startResult = hasStartCol ? parseStartDate(rawDate, today, dateOrder) : null;
       const start_date = startResult ? (startResult.ok ? startResult.date : "") : today;
-      const statedMonths = rawPlan ? recognizePlanMonths(rawPlan) : null;
       const duration_months = statedMonths !== null && statedMonths !== monthsForPlan(plan) ? statedMonths : undefined;
 
       let _error = "";
@@ -896,9 +901,9 @@ export default function ImportPage() {
       else if (phone && phone.length !== 10) _error = "Invalid phone";
       else if (startResult && !startResult.ok) _error = startResult.message;
 
-      if (rawPlan && (ownPlans.length > 0 || !isRecognizedPlan(rawPlan))) {
+      if (rawPlan) {
         const key = rawPlan.trim();
-        unrecognizedCounts[key] = (unrecognizedCounts[key] ?? 0) + 1;
+        planCounts[key] = (planCounts[key] ?? 0) + 1;
       }
 
       parsed.push({
@@ -924,6 +929,20 @@ export default function ImportPage() {
         _error
       });
     });
+
+    heldSheet = null;
+
+    // Loaded from the server (the Plans page's saved plans). A failure falls back to the built-in labels.
+    let ownPlans: GymPlanChoice[] = [];
+    try {
+      const res = await plansRequest;
+      ownPlans = res?.data?.plans ?? [];
+      setPlansError(null);
+    } catch (e) { setPlansError(e instanceof Error ? e.message : "Could not load your plans"); /* built-in labels still work */ }
+    // With saved plans every name is confirmed by the owner; otherwise only those that state no duration.
+    const unrecognizedCounts = Object.fromEntries(
+      Object.entries(planCounts).filter(([name]) => ownPlans.length > 0 || !isRecognizedPlan(name)),
+    );
 
     const unrecognizedGroups = groupPlanNames(unrecognizedCounts);
     if (unrecognizedGroups.length > 0) {
@@ -989,6 +1008,7 @@ export default function ImportPage() {
     setFileSamples({});
     setColumnMapping({});
     setTempFile(null);
+    heldSheet = null;
     setNeedsFile(false);
     setHasRows(false);
     if (fileInputRef.current) fileInputRef.current.value = "";

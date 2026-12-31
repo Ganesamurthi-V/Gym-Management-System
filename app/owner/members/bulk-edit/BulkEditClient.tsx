@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
+import { useState, useRef, useCallback, useEffect, useMemo, memo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, Check, AlertTriangle, Edit2, Search, Trash2 } from 'lucide-react'
@@ -8,6 +8,7 @@ import { toast } from 'react-hot-toast'
 import { formatMemberId } from '@/types'
 import { parseRupees, todayIST, WHOLE_RUPEES_MESSAGE } from '@/lib/utils'
 import { api, GymFlowAPIError } from '@/lib/api/client'
+import { clampPage, Pager } from '@/components/ui/Pager'
 import { useOptimisticMutate } from '@/lib/hooks/useOptimistic'
 import { optimisticErrorMessage } from '@/lib/optimistic/errors'
 import {
@@ -15,6 +16,7 @@ import {
   type MembersData,
 } from '@/lib/optimistic/members'
 import { changedFields, type EditedRow, type MemberRow } from './changedFields'
+import { areaNames, editedRow, findChanges, suggestAreas } from './editRows'
 
 type Step = 'edit' | 'preview'
 
@@ -27,7 +29,122 @@ interface Props {
   members: MemberRow[]
 }
 
+// Every row is eight live controls; drawing a whole large gym at once froze phones.
+const PAGE_SIZE = 50
+
 const cls = 'px-2 py-1.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-400 bg-surface'
+
+interface RowProps {
+  member: MemberRow
+  draft: Partial<EditedRow> | undefined
+  selected: boolean
+  areas: string[]
+  onToggle: (id: string) => void
+  onField: (id: string, field: keyof EditedRow, value: string) => void
+}
+
+// Memoised with stable props so a typed letter re-renders one row, not the whole page.
+const EditRow = memo(function EditRow({ member: m, draft, selected, areas, onToggle, onField }: RowProps) {
+  const [areaOpen, setAreaOpen] = useState(false)
+  // Suggestions come from areas the gym already uses, so one spelling is reused across members.
+  // Local on purpose: no extra request per keystroke on a 4G connection.
+  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [areaMeta, setAreaMeta] = useState<AreaMeta | null>(null)
+  const blurTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const e = editedRow(m, draft)
+  const changed =
+    e.name !== m.name || e.phone !== m.phone ||
+    e.gender !== (m.gender ?? '') ||
+    e.age !== (m.age ? String(m.age) : '') ||
+    e.area !== (m.area ?? '') ||
+    parseInt(e.member_number) !== m.member_number ||
+    parseInt(e.pending_amount) !== (m.pending_amount ?? 0)
+
+  return (
+    <tr className={selected ? 'bg-red-50' : changed ? 'bg-brand-50/40' : 'hover:bg-slate-50'}>
+      <td className="px-4 py-2">
+        <input type="checkbox"
+          checked={selected}
+          onChange={() => onToggle(m.id)}
+          className="w-4 h-4 rounded accent-red-500 cursor-pointer"
+        />
+      </td>
+      <td className="px-4 py-2">
+        <input type="text" value={e.member_number ? `GF${e.member_number.padStart(4, '0')}` : ''}
+          onChange={ev => {
+            const raw = ev.target.value.trim().toUpperCase()
+            const digits = raw.startsWith('GF') ? raw.slice(2) : raw
+            const num = parseInt(digits, 10)
+            onField(m.id, 'member_number', isNaN(num) ? '' : String(num))
+          }}
+          placeholder="GF0001"
+          className={`w-24 ${cls}`} />
+      </td>
+      <td className="px-4 py-2">
+        <input type="text" value={e.name}
+          onChange={ev => onField(m.id, 'name', ev.target.value)}
+          className={`w-full ${cls}`} />
+      </td>
+      <td className="px-4 py-2">
+        <input type="tel" value={e.phone} maxLength={10}
+          onChange={ev => onField(m.id, 'phone', ev.target.value)}
+          className={`w-32 ${cls}`} />
+      </td>
+      <td className="px-4 py-2">
+        <select value={e.gender} onChange={ev => onField(m.id, 'gender', ev.target.value)} className={cls}>
+          <option value="">—</option>
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+          <option value="other">Other</option>
+        </select>
+      </td>
+      <td className="px-4 py-2">
+        <input type="number" min="1" max="120" value={e.age}
+          onChange={ev => onField(m.id, 'age', ev.target.value)}
+          className={`w-16 ${cls}`} placeholder="—" />
+      </td>
+      <td className="px-4 py-2 relative">
+        <div className="flex items-center gap-1.5">
+          {e.area && areaMeta && (
+            <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${(areaMeta.confidence * 100).toFixed(0)}% confidence (${areaMeta.matched_by})`} />
+          )}
+          <input type="text" value={e.area}
+            onChange={ev => {
+              onField(m.id, 'area', ev.target.value)
+              setAreaOpen(true)
+              setSuggestions(suggestAreas(areas, ev.target.value))
+              // clear meta so dot disappears while editing
+              setAreaMeta(null)
+            }}
+            onFocus={() => { clearTimeout(blurTimer.current); setAreaOpen(true) }}
+            onBlur={() => { blurTimer.current = setTimeout(() => setAreaOpen(false), 150) }}
+            className={`w-full ${cls}`} placeholder="Area" autoComplete="off" />
+        </div>
+        {areaOpen && suggestions.length > 0 && (
+          <ul className="absolute z-30 left-4 right-4 bg-surface border border-slate-200 rounded-xl shadow-xl max-h-40 overflow-y-auto mt-0.5" data-scroll-box>
+            {suggestions.map(name => (
+              <li key={name.toLowerCase()} onMouseDown={() => {
+                onField(m.id, 'area', name)
+                setAreaMeta({ confidence: 1.0, matched_by: 'manual' })
+                setAreaOpen(false)
+              }}
+                className="px-3 py-2 text-sm text-slate-700 hover:bg-brand-50 hover:text-brand-700 cursor-pointer"
+              >
+                {name}
+              </li>
+            ))}
+          </ul>
+        )}
+      </td>
+      <td className="px-4 py-2">
+        <input type="number" min="0" value={e.pending_amount}
+          onChange={ev => onField(m.id, 'pending_amount', ev.target.value)}
+          className={`w-28 ${cls}`} placeholder="0" />
+      </td>
+    </tr>
+  )
+})
 
 export function EditMembersClient({ members }: Props) {
   const router = useRouter()
@@ -35,6 +152,7 @@ export function EditMembersClient({ members }: Props) {
 
   const [step, setStep] = useState<Step>('edit')
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
   const [confirmed, setConfirmed] = useState(false)
   // What a failed save left behind, so it can be retried.
   const [restored] = useState(() => ({ ...bulkDraft }))
@@ -42,10 +160,6 @@ export function EditMembersClient({ members }: Props) {
     Object.assign(bulkDraft, { edits: {}, selected: [], error: '' })
   }, [])
   const [error, setError] = useState(restored.error)
-  const [activeAreaId, setActiveAreaId] = useState<string | null>(null)
-  const [areaSuggestions, setAreaSuggestions] = useState<Record<string, Array<{ id: string; name: string }>>>({})
-  const [areaMeta, setAreaMeta] = useState<Record<string, AreaMeta>>({})
-  const blurTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
   // Wheel isolation for all data-scroll-box elements
   useEffect(() => {
@@ -61,32 +175,12 @@ export function EditMembersClient({ members }: Props) {
     return () => document.removeEventListener('wheel', onWheel)
   }, [])
 
-  // Suggest areas this gym already uses, so one spelling is reused across members.
-  // Local on purpose: no extra request per keystroke on a 4G connection.
-  const handleAreaSearch = useCallback((memberId: string, query: string) => {
-    const q = query.trim().toLowerCase()
-    if (!q) {
-      setAreaSuggestions(prev => ({ ...prev, [memberId]: [] }))
-      return
-    }
-    const seen = new Set<string>()
-    const matches: Array<{ id: string; name: string }> = []
-    for (const m of members) {
-      const name = m.area?.trim()
-      const key = name?.toLowerCase()
-      if (!name || !key || key === q || !key.includes(q) || seen.has(key)) continue
-      seen.add(key)
-      matches.push({ id: key, name })
-    }
-    matches.sort((a, b) => Number(b.id.startsWith(q)) - Number(a.id.startsWith(q)) || a.name.localeCompare(b.name))
-    setAreaSuggestions(prev => ({ ...prev, [memberId]: matches.slice(0, 6) }))
-  }, [members])
   const [selected, setSelected] = useState<Set<string>>(() => new Set(restored.selected))
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
-  function toggleSelect(id: string) {
+  const toggleSelect = useCallback((id: string) => {
     setSelected(prev => { const s = new Set(prev); s.has(id) ? s.delete(id) : s.add(id); return s })
-  }
+  }, [])
 
   function toggleSelectAll() {
     if (selected.size === filtered.length) setSelected(new Set())
@@ -143,37 +237,20 @@ export function EditMembersClient({ members }: Props) {
 
   // Only what was typed is held; everything else comes from the server rows.
   const [drafts, setDrafts] = useState<Record<string, Partial<EditedRow>>>(() => restored.edits)
-  const edits = useMemo(() => {
-    const map: Record<string, EditedRow> = {}
-    members.forEach(m => {
-      map[m.id] = {
-        id: m.id,
-        member_number: String(m.member_number),
-        name: m.name,
-        phone: m.phone,
-        gender: m.gender ?? '',
-        age: m.age ? String(m.age) : '',
-        area: m.area ?? '',
-        pending_amount: String(m.pending_amount ?? 0),
-        ...drafts[m.id],
-      }
-    })
-    return map
-  }, [members, drafts])
-
-  function updateField(id: string, field: keyof EditedRow, value: string) {
+  const updateField = useCallback((id: string, field: keyof EditedRow, value: string) => {
     setDrafts(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }))
-  }
+  }, [])
 
-  const changes = members
-    .filter(m => Object.keys(changedFields(m, edits[m.id])).length > 0)
-    .map(m => ({ original: m, edited: edits[m.id] }))
+  const changes = useMemo(() => findChanges(members, drafts), [members, drafts])
+  const areas = useMemo(() => areaNames(members), [members])
 
-  const filtered = members.filter(m =>
+  const filtered = useMemo(() => members.filter(m =>
     m.name.toLowerCase().includes(search.toLowerCase()) ||
     m.phone.includes(search) ||
     String(m.member_number).includes(search)
-  )
+  ), [members, search])
+  const currentPage = clampPage(page, filtered.length, PAGE_SIZE)
+  const shown = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
   function handlePreview() {
     if (changes.length === 0) { setError('No changes made.'); return }
@@ -433,7 +510,7 @@ export function EditMembersClient({ members }: Props) {
       <div className="relative w-full sm:max-w-sm">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
         <input type="search" placeholder="Search members..."
-          value={search} onChange={e => setSearch(e.target.value)}
+          value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}
           className="input-field pl-9"
         />
       </div>
@@ -460,103 +537,18 @@ export function EditMembersClient({ members }: Props) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filtered.map(m => {
-                const e = edits[m.id]
-                const changed =
-                  e.name !== m.name || e.phone !== m.phone ||
-                  e.gender !== (m.gender ?? '') ||
-                  e.age !== (m.age ? String(m.age) : '') ||
-                  e.area !== (m.area ?? '') ||
-                  parseInt(e.member_number) !== m.member_number ||
-                  parseInt(e.pending_amount) !== (m.pending_amount ?? 0)
-
-                return (
-                  <tr key={m.id} className={selected.has(m.id) ? 'bg-red-50' : changed ? 'bg-brand-50/40' : 'hover:bg-slate-50'}>
-                    <td className="px-4 py-2">
-                      <input type="checkbox"
-                        checked={selected.has(m.id)}
-                        onChange={() => toggleSelect(m.id)}
-                        className="w-4 h-4 rounded accent-red-500 cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-4 py-2">
-                      <input type="text" value={e.member_number ? `GF${e.member_number.padStart(4, '0')}` : ''}
-                        onChange={ev => {
-                          const raw = ev.target.value.trim().toUpperCase()
-                          const digits = raw.startsWith('GF') ? raw.slice(2) : raw
-                          const num = parseInt(digits, 10)
-                          updateField(m.id, 'member_number', isNaN(num) ? '' : String(num))
-                        }}
-                        placeholder="GF0001"
-                        className={`w-24 ${cls}`} />
-                    </td>
-                    <td className="px-4 py-2">
-                      <input type="text" value={e.name}
-                        onChange={ev => updateField(m.id, 'name', ev.target.value)}
-                        className={`w-full ${cls}`} />
-                    </td>
-                    <td className="px-4 py-2">
-                      <input type="tel" value={e.phone} maxLength={10}
-                        onChange={ev => updateField(m.id, 'phone', ev.target.value)}
-                        className={`w-32 ${cls}`} />
-                    </td>
-                    <td className="px-4 py-2">
-                      <select value={e.gender} onChange={ev => updateField(m.id, 'gender', ev.target.value)} className={cls}>
-                        <option value="">—</option>
-                        <option value="male">Male</option>
-                        <option value="female">Female</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </td>
-                    <td className="px-4 py-2">
-                      <input type="number" min="1" max="120" value={e.age}
-                        onChange={ev => updateField(m.id, 'age', ev.target.value)}
-                        className={`w-16 ${cls}`} placeholder="—" />
-                    </td>
-                    <td className="px-4 py-2 relative">
-                      <div className="flex items-center gap-1.5">
-                        {e.area && areaMeta[m.id] && (
-                          <span className="w-2 h-2 rounded-full flex-shrink-0 bg-emerald-500" title={`${(areaMeta[m.id].confidence * 100).toFixed(0)}% confidence (${areaMeta[m.id].matched_by})`} />
-                        )}
-                        <input type="text" value={e.area}
-                          onChange={ev => {
-                            updateField(m.id, 'area', ev.target.value)
-                            setActiveAreaId(m.id)
-                            handleAreaSearch(m.id, ev.target.value)
-                            // clear meta so dot disappears while editing
-                            setAreaMeta(prev => { const n = { ...prev }; delete n[m.id]; return n })
-                          }}
-                          onFocus={() => { clearTimeout(blurTimers.current[m.id]); setActiveAreaId(m.id) }}
-                          onBlur={() => { blurTimers.current[m.id] = setTimeout(() => setActiveAreaId(null), 150) }}
-                          className={`w-full ${cls}`} placeholder="Area" autoComplete="off" />
-                      </div>
-                      {activeAreaId === m.id && (areaSuggestions[m.id] ?? []).length > 0 && (
-                        <ul className="absolute z-30 left-4 right-4 bg-surface border border-slate-200 rounded-xl shadow-xl max-h-40 overflow-y-auto mt-0.5" data-scroll-box>
-                          {(areaSuggestions[m.id] ?? []).map(a => (
-                            <li key={a.id} onMouseDown={() => {
-                              updateField(m.id, 'area', a.name)
-                              setAreaMeta(prev => ({ ...prev, [m.id]: { confidence: 1.0, matched_by: 'manual' } }))
-                              setActiveAreaId(null)
-                            }}
-                              className="px-3 py-2 text-sm text-slate-700 hover:bg-brand-50 hover:text-brand-700 cursor-pointer"
-                            >
-                              {a.name}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </td>
-                    <td className="px-4 py-2">
-                      <input type="number" min="0" value={e.pending_amount}
-                        onChange={ev => updateField(m.id, 'pending_amount', ev.target.value)}
-                        className={`w-28 ${cls}`} placeholder="0" />
-                    </td>
-                  </tr>
-                )
-              })}
+              {shown.map(m => (
+                <EditRow key={m.id} member={m} draft={drafts[m.id]} selected={selected.has(m.id)}
+                  areas={areas} onToggle={toggleSelect} onField={updateField} />
+              ))}
             </tbody>
           </table>
         </div>
+        {filtered.length > PAGE_SIZE && (
+          <div className="px-4 py-3 border-t border-slate-100">
+            <Pager page={currentPage} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
+          </div>
+        )}
       </div>
     </div>
   )

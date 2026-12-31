@@ -23,7 +23,7 @@ import { useRealtimeChannel, type ChannelSubscription } from './useRealtimeChann
 export function useGymRealtime(
   gymId: string | null | undefined,
   tables: string[],
-  options?: { enabled?: boolean; debounceMs?: number },
+  options?: { enabled?: boolean; debounceMs?: number; pollIntervalMs?: number },
 ) {
   const router = useRouter()
   const enabled = (options?.enabled ?? true) && Boolean(gymId) && tables.length > 0
@@ -46,6 +46,7 @@ export function useGymRealtime(
     channelName: `gym-${gymId}-${tables.sort().join('-')}`,
     subscriptions,
     enabled,
+    pollIntervalMs: options?.pollIntervalMs,
     onResync: handleChange,
     // `handleChange` is `router.refresh()`, which re-runs the whole server tree.
     // On a fresh document load the server rendered that tree microseconds ago, so

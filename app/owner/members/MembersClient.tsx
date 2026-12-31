@@ -1,26 +1,25 @@
 'use client'
 
-import { useState, Suspense, useEffect, useDeferredValue, useMemo } from 'react'
+import { useState, Suspense, useEffect, useDeferredValue, useMemo, memo } from 'react'
 import { useSearchParams } from 'next/navigation'
 import posthog from 'posthog-js'
 import { toast } from 'react-hot-toast'
 import Link from 'next/link'
 import { Search, Plus, MessageCircle, Upload, ChevronRight, Edit2, Hash, Users, Check, X, AlertCircle, Filter, Zap, CreditCard, Target, Calendar, Download, Lock, Tag } from 'lucide-react'
 import { buildWhatsAppLink, formatDate, cn, isValidPhone } from '@/lib/utils'
-import type { MemberWithStatus } from '@/types'
 import { formatMemberId } from '@/types'
 
-import { loadMoreMembersAction, exportMembersToExcelAction } from './actions'
+import { exportMembersToExcelAction } from './actions'
 import { useGymRealtime } from '@/lib/hooks/useGymRealtime'
 import { tourAttr } from '@/lib/tours/anchors'
 import { LockedAddMember, useMemberCapped } from '@/components/layout/MemberCap'
 import { useOptimistic } from '@/lib/hooks/useOptimistic'
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { ActionError } from '@/lib/optimistic/errors'
-import { appendRows, MEMBERS_SCOPE, patchMembers, plainError, type MembersData } from '@/lib/optimistic/members'
+import { MEMBERS_SCOPE, patchMembers, plainError, type MemberListRow, type MembersData } from '@/lib/optimistic/members'
 
 interface Props {
-  members: MemberWithStatus[]
+  members: MemberListRow[]
   gymId: string
   totalCount: number
   /** Trial/Free gym at the 50-member import cap; computed server-side, the API still enforces it. */
@@ -28,6 +27,152 @@ interface Props {
 }
 
 type FilterType = 'all' | 'active' | 'expiring' | 'expired'
+
+const statusConfig = {
+  active:   { label: 'Active',   cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  expiring: { label: 'Expiring', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+  expired:  { label: 'Expired',  cls: 'bg-red-50 text-red-600 border-red-200' },
+}
+
+const avatarColors = {
+  active:   'bg-emerald-500',
+  expiring: 'bg-amber-500',
+  expired:  'bg-red-400',
+}
+
+const filterConfig: { key: FilterType; label: string; activeClass: string }[] = [
+  { key: 'all',      label: 'All',      activeClass: 'bg-emphasis text-emphasis-fg' },
+  { key: 'active',   label: 'Active',   activeClass: 'bg-emerald-500 text-white' },
+  { key: 'expiring', label: 'Expiring', activeClass: 'bg-amber-500 text-white' },
+  { key: 'expired',  label: 'Expired',  activeClass: 'bg-red-500 text-white' },
+]
+
+/** Rows drawn at first, and added by each "Show more". Drawing thousands at once freezes a cheap phone. */
+const ROWS_STEP = 100
+
+const MemberCard = memo(function MemberCard({ member, duplicate }: { member: MemberListRow; duplicate: boolean }) {
+  const { label, cls } = statusConfig[member.status]
+  return (
+    <div className="card p-3.5 flex items-center gap-3">
+      <div className={`w-10 h-10 ${avatarColors[member.status]} rounded-xl flex items-center justify-center text-xs font-bold text-white flex-shrink-0`}>
+        {member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2">
+          <span className={cn(
+            'text-[10px] font-mono',
+            duplicate ? 'text-red-500 font-bold' : 'text-slate-400'
+          )}>
+            {formatMemberId(member.member_number)}{duplicate && ' ⚠'}
+          </span>
+          <p className="font-bold text-slate-900 text-sm truncate">{member.name}</p>
+          <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-bold border flex-shrink-0', cls)}>{label}</span>
+        </div>
+        <p className="text-xs text-slate-400">{member.phone}</p>
+        {member.latest_membership && (
+          <p className="text-xs text-slate-400 mt-0.5">
+            Expires {formatDate(member.latest_membership.end_date)}
+            {' · '}{member.days_remaining >= 0 ? `${member.days_remaining}d left` : `${Math.abs(member.days_remaining)}d ago`}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5 flex-shrink-0">
+        {member.latest_membership && member.status !== 'active' && (
+          isValidPhone(member.phone) ? (
+            <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
+              target="_blank" rel="noopener noreferrer"
+              className="w-8 h-8 bg-emerald-500 text-white rounded-lg flex items-center justify-center"
+              title="Send WhatsApp reminder"
+            >
+              <MessageCircle className="w-4 h-4" />
+            </a>
+          ) : (
+            <div className="w-8 h-8 bg-slate-200 text-slate-400 rounded-lg flex items-center justify-center cursor-not-allowed"
+              title="Invalid phone number — cannot send WhatsApp message">
+              <MessageCircle className="w-4 h-4" />
+            </div>
+          )
+        )}
+        <Link href={`/owner/members/${member.id}`} className="w-8 h-8 bg-slate-100 text-slate-500 rounded-lg flex items-center justify-center">
+          <ChevronRight className="w-4 h-4" />
+        </Link>
+      </div>
+    </div>
+  )
+})
+
+const MemberTableRow = memo(function MemberTableRow({ member, duplicate }: { member: MemberListRow; duplicate: boolean }) {
+  const { label, cls } = statusConfig[member.status]
+  return (
+    <tr className="hover:bg-slate-50 transition-colors">
+      <td className="px-4 xl:px-5 py-3.5">
+        <span className={cn(
+          'font-mono text-xs',
+          duplicate ? 'text-red-500 font-bold' : 'text-slate-400'
+        )}>
+          {formatMemberId(member.member_number)}
+          {duplicate && <span className="ml-1">⚠</span>}
+        </span>
+      </td>
+      <td className="px-4 xl:px-5 py-3.5">
+        <div className="flex items-center gap-2 xl:gap-3">
+          <div className={`w-7 h-7 xl:w-8 xl:h-8 ${avatarColors[member.status]} rounded-lg flex items-center justify-center text-xs font-bold text-white flex-shrink-0`}>
+            {member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+          </div>
+          <span className="font-semibold text-slate-900 truncate max-w-[120px] xl:max-w-none">{member.name}</span>
+        </div>
+      </td>
+      <td className="px-4 xl:px-5 py-3.5 text-slate-500 hidden lg:table-cell">{member.phone}</td>
+      <td className="px-4 xl:px-5 py-3.5 text-slate-500 hidden xl:table-cell">
+        {member.latest_membership ? (
+          <div className="flex flex-col">
+            <span className="capitalize text-slate-900 font-medium">{member.latest_membership.plan}</span>
+            <span className="text-xs text-slate-400">
+              {member.latest_membership.category === 'both' || !member.latest_membership.category 
+                ? 'Strength + Cardio' 
+                : member.latest_membership.category.charAt(0).toUpperCase() + member.latest_membership.category.slice(1)}
+            </span>
+          </div>
+        ) : '—'}
+      </td>
+      <td className="px-4 xl:px-5 py-3.5 text-slate-500">
+        {member.latest_membership ? (
+          <span>{formatDate(member.latest_membership.end_date)}
+            <span className="ml-1.5 text-xs text-slate-400 hidden lg:inline">
+              ({member.days_remaining >= 0 ? `${member.days_remaining}d left` : `${Math.abs(member.days_remaining)}d ago`})
+            </span>
+          </span>
+        ) : '—'}
+      </td>
+      <td className="px-4 xl:px-5 py-3.5">
+        <span className={cn('text-xs px-2.5 py-1 rounded-full font-semibold border', cls)}>{label}</span>
+      </td>
+      <td className="px-4 xl:px-5 py-3.5">
+        <div className="flex items-center gap-2 justify-end">
+          {member.latest_membership && member.status !== 'active' && (
+            isValidPhone(member.phone) ? (
+              <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
+                target="_blank" rel="noopener noreferrer"
+                className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg hover:bg-emerald-600 transition-colors"
+                title="Send WhatsApp reminder"
+              >
+                <MessageCircle className="w-3.5 h-3.5" /><span className="hidden xl:inline">Remind</span>
+              </a>
+            ) : (
+              <div className="flex items-center gap-1.5 bg-slate-200 text-slate-400 text-xs font-semibold px-2.5 py-1.5 rounded-lg cursor-not-allowed"
+                title="Invalid phone number — cannot send WhatsApp message">
+                <MessageCircle className="w-3.5 h-3.5" /><span className="hidden xl:inline">Remind</span>
+              </div>
+            )
+          )}
+          <Link href={`/owner/members/${member.id}`} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">
+            <ChevronRight className="w-4 h-4" />
+          </Link>
+        </div>
+      </td>
+    </tr>
+  )
+})
 
 export function MembersClient({ members, gymId, totalCount, importBlocked }: Props) {
   return (
@@ -42,7 +187,9 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
   const searchParams = useSearchParams()
 
   // Auto-refresh when members/memberships change in this gym (realtime).
-  useGymRealtime(gymId, ['members', 'memberships'])
+  // Every 2 minutes, not 30 s: each refresh re-reads every member of the gym. It still refreshes at
+  // once on return to the tab and on navigation.
+  useGymRealtime(gymId, ['members', 'memberships'], { pollIntervalMs: 120_000 })
   const [search, setSearch] = useState('')
   const [idSearch, setIdSearch] = useState('')
   const deferredSearch = useDeferredValue(search)
@@ -75,28 +222,11 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     joined: 'all',
     ageRange: 'all',
   })
-  // Load More state
-  const [loadedRows, setLoadedRows] = useState(members)
-  // useState(members) only reads the prop on the FIRST render. After
-  // router.refresh() (or a return to this page) the server sends a fresh
-  // `members` array, but without this the list kept showing the old rows and
-  // counts. Adjusting state during render (rather than in an effect) swaps the
-  // data in the same pass, so there is no flash of stale rows. Rows appended by
-  // "Load Next 200" are dropped on refresh; the user can load them again.
-  const [prevMembers, setPrevMembers] = useState(members)
-  if (members !== prevMembers) {
-    setPrevMembers(members)
-    setLoadedRows(members)
-  }
-  const [loadingMore, setLoadingMore] = useState(false)
-
-  // Changes made here, or started on the detail / edit pages, are applied over the rows held
-  // here, "Load more" pages included.
-  const serverData = useMemo<MembersData>(() => ({ rows: loadedRows, total: totalCount }), [loadedRows, totalCount])
+  // Changes made here, or started on the detail / edit pages, are applied over the server's rows.
+  const serverData = useMemo<MembersData>(() => ({ rows: members, total: totalCount }), [members, totalCount])
   const { value, mutate, isPending } = useOptimistic(serverData, MEMBERS_SCOPE)
   const membersList = value.rows
   const total = value.total
-  const hasMore = membersList.length < total
   const fixing = isPending('fix-duplicates')
 
   // Issue 5 fix: Memoize duplicate detection to avoid recalculation on every render
@@ -110,8 +240,7 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
 
   function fixDuplicates() {
     // Issue 6 fix: Batch all updates in one RPC call instead of N sequential UPDATE calls
-    // Use membersList (all loaded members) rather than the initial `members` prop,
-    // so duplicates among "Load More"-fetched rows are also renumbered.
+    // Use membersList rather than the `members` prop, so changes still being saved are counted.
     const sorted = [...membersList].sort((a, b) => (a.member_number ?? 0) - (b.member_number ?? 0))
     const finalized = new Set<number>()
     const updates: { id: string; newNum: number }[] = []
@@ -140,22 +269,6 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
       },
       onSuccess: () => toast.success('Duplicate IDs fixed successfully!'),
     })
-  }
-
-  async function loadMore() {
-    setLoadingMore(true)
-    try {
-      const res = await loadMoreMembersAction(gymId, loadedRows.length, 200)
-      if (res.success && res.data) {
-        setLoadedRows(prev => appendRows(prev, res.data!))
-      } else {
-        toast.error(res.error || 'Failed to load more members')
-      }
-    } catch (err) {
-      toast.error(plainError(err, 'Could not load more members'))
-    } finally {
-      setLoadingMore(false)
-    }
   }
 
   const uniquePlans = useMemo(() => 
@@ -269,6 +382,17 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     [membersList, deferredSearch, deferredIdSearch, filter, advFilters]
   )
 
+  // Back to the first rows when the owner searches or filters, not when a refresh brings new data.
+  // Keyed on the deferred text, so a typed letter leaves the rows alone until the new result is ready.
+  const [limit, setLimit] = useState(ROWS_STEP)
+  const query = JSON.stringify([deferredSearch, deferredIdSearch, filter, advFilters])
+  const [prevQuery, setPrevQuery] = useState(query)
+  if (query !== prevQuery) {
+    setPrevQuery(query)
+    setLimit(ROWS_STEP)
+  }
+  const visible = useMemo(() => filtered.slice(0, limit), [filtered, limit])
+
   const counts = useMemo(() => ({
     all:      membersList.length,
     active:   membersList.filter(m => m.status === 'active').length,
@@ -276,25 +400,6 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
     expired:  membersList.filter(m => m.status === 'expired').length,
     overdue:  membersList.filter(m => (m.pending_amount ?? 0) > 0).length,
   }), [membersList])
-
-  const filterConfig: { key: FilterType; label: string; activeClass: string }[] = [
-    { key: 'all',      label: 'All',      activeClass: 'bg-emphasis text-emphasis-fg' },
-    { key: 'active',   label: 'Active',   activeClass: 'bg-emerald-500 text-white' },
-    { key: 'expiring', label: 'Expiring', activeClass: 'bg-amber-500 text-white' },
-    { key: 'expired',  label: 'Expired',  activeClass: 'bg-red-500 text-white' },
-  ]
-
-  const statusConfig = {
-    active:   { label: 'Active',   cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-    expiring: { label: 'Expiring', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-    expired:  { label: 'Expired',  cls: 'bg-red-50 text-red-600 border-red-200' },
-  }
-
-  const avatarColors = {
-    active:   'bg-emerald-500',
-    expiring: 'bg-amber-500',
-    expired:  'bg-red-400',
-  }
 
   const [exporting, setExporting] = useState(false)
   async function exportExcel() {
@@ -513,56 +618,9 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
               <Link href="/owner/members/new" className="text-brand-600 text-sm font-semibold mt-1 inline-block">+ Add first member</Link>
             )}
           </div>
-        ) : filtered.map((member) => {
-          const { label, cls } = statusConfig[member.status]
-          return (
-            <div key={member.id} className="card p-3.5 flex items-center gap-3">
-              <div className={`w-10 h-10 ${avatarColors[member.status]} rounded-xl flex items-center justify-center text-xs font-bold text-white flex-shrink-0`}>
-                {member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className={cn(
-                    'text-[10px] font-mono',
-                    duplicateIds.has(member.member_number) ? 'text-red-500 font-bold' : 'text-slate-400'
-                  )}>
-                    {formatMemberId(member.member_number)}{duplicateIds.has(member.member_number) && ' ⚠'}
-                  </span>
-                  <p className="font-bold text-slate-900 text-sm truncate">{member.name}</p>
-                  <span className={cn('text-[10px] px-2 py-0.5 rounded-full font-bold border flex-shrink-0', cls)}>{label}</span>
-                </div>
-                <p className="text-xs text-slate-400">{member.phone}</p>
-                {member.latest_membership && (
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Expires {formatDate(member.latest_membership.end_date)}
-                    {' · '}{member.days_remaining >= 0 ? `${member.days_remaining}d left` : `${Math.abs(member.days_remaining)}d ago`}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                {member.latest_membership && member.status !== 'active' && (
-                  isValidPhone(member.phone) ? (
-                    <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
-                      target="_blank" rel="noopener noreferrer"
-                      className="w-8 h-8 bg-emerald-500 text-white rounded-lg flex items-center justify-center"
-                      title="Send WhatsApp reminder"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                    </a>
-                  ) : (
-                    <div className="w-8 h-8 bg-slate-200 text-slate-400 rounded-lg flex items-center justify-center cursor-not-allowed"
-                      title="Invalid phone number — cannot send WhatsApp message">
-                      <MessageCircle className="w-4 h-4" />
-                    </div>
-                  )
-                )}
-                <Link href={`/owner/members/${member.id}`} className="w-8 h-8 bg-slate-100 text-slate-500 rounded-lg flex items-center justify-center">
-                  <ChevronRight className="w-4 h-4" />
-                </Link>
-              </div>
-            </div>
-          )
-        })}
+        ) : visible.map((member) => (
+          <MemberCard key={member.id} member={member} duplicate={duplicateIds.has(member.member_number)} />
+        ))}
       </div>
 
       {/* Desktop: Table */}
@@ -594,93 +652,23 @@ function MembersContent({ members, gymId, totalCount, importBlocked }: Props) {
                   )}
                 </td>
               </tr>
-            ) : filtered.map((member) => {
-              const { label, cls } = statusConfig[member.status]
-              return (
-                <tr key={member.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-4 xl:px-5 py-3.5">
-                    <span className={cn(
-                      'font-mono text-xs',
-                      duplicateIds.has(member.member_number) ? 'text-red-500 font-bold' : 'text-slate-400'
-                    )}>
-                      {formatMemberId(member.member_number)}
-                      {duplicateIds.has(member.member_number) && <span className="ml-1">⚠</span>}
-                    </span>
-                  </td>
-                  <td className="px-4 xl:px-5 py-3.5">
-                    <div className="flex items-center gap-2 xl:gap-3">
-                      <div className={`w-7 h-7 xl:w-8 xl:h-8 ${avatarColors[member.status]} rounded-lg flex items-center justify-center text-xs font-bold text-white flex-shrink-0`}>
-                        {member.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
-                      </div>
-                      <span className="font-semibold text-slate-900 truncate max-w-[120px] xl:max-w-none">{member.name}</span>
-                    </div>
-                  </td>
-                  <td className="px-4 xl:px-5 py-3.5 text-slate-500 hidden lg:table-cell">{member.phone}</td>
-                  <td className="px-4 xl:px-5 py-3.5 text-slate-500 hidden xl:table-cell">
-                    {member.latest_membership ? (
-                      <div className="flex flex-col">
-                        <span className="capitalize text-slate-900 font-medium">{member.latest_membership.plan}</span>
-                        <span className="text-xs text-slate-400">
-                          {member.latest_membership.category === 'both' || !member.latest_membership.category 
-                            ? 'Strength + Cardio' 
-                            : member.latest_membership.category.charAt(0).toUpperCase() + member.latest_membership.category.slice(1)}
-                        </span>
-                      </div>
-                    ) : '—'}
-                  </td>
-                  <td className="px-4 xl:px-5 py-3.5 text-slate-500">
-                    {member.latest_membership ? (
-                      <span>{formatDate(member.latest_membership.end_date)}
-                        <span className="ml-1.5 text-xs text-slate-400 hidden lg:inline">
-                          ({member.days_remaining >= 0 ? `${member.days_remaining}d left` : `${Math.abs(member.days_remaining)}d ago`})
-                        </span>
-                      </span>
-                    ) : '—'}
-                  </td>
-                  <td className="px-4 xl:px-5 py-3.5">
-                    <span className={cn('text-xs px-2.5 py-1 rounded-full font-semibold border', cls)}>{label}</span>
-                  </td>
-                  <td className="px-4 xl:px-5 py-3.5">
-                    <div className="flex items-center gap-2 justify-end">
-                      {member.latest_membership && member.status !== 'active' && (
-                        isValidPhone(member.phone) ? (
-                          <a href={buildWhatsAppLink(member.phone, member.name, member.latest_membership.end_date)}
-                            target="_blank" rel="noopener noreferrer"
-                            className="flex items-center gap-1.5 bg-emerald-500 text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg hover:bg-emerald-600 transition-colors"
-                            title="Send WhatsApp reminder"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" /><span className="hidden xl:inline">Remind</span>
-                          </a>
-                        ) : (
-                          <div className="flex items-center gap-1.5 bg-slate-200 text-slate-400 text-xs font-semibold px-2.5 py-1.5 rounded-lg cursor-not-allowed"
-                            title="Invalid phone number — cannot send WhatsApp message">
-                            <MessageCircle className="w-3.5 h-3.5" /><span className="hidden xl:inline">Remind</span>
-                          </div>
-                        )
-                      )}
-                      <Link href={`/owner/members/${member.id}`} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors">
-                        <ChevronRight className="w-4 h-4" />
-                      </Link>
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
+            ) : visible.map((member) => (
+              <MemberTableRow key={member.id} member={member} duplicate={duplicateIds.has(member.member_number)} />
+            ))}
           </tbody>
           </table>
         </div>
       </div>
 
-      {/* Load More Button */}
-      {hasMore && (
+      {/* Show more */}
+      {filtered.length > visible.length && (
         <div className="flex items-center justify-center gap-3 mt-4">
-          <span className="text-xs text-slate-400">{membersList.length} of {total}</span>
+          <span className="text-xs text-slate-400">{visible.length} of {filtered.length.toLocaleString('en-IN')}</span>
           <button
-            onClick={loadMore}
-            disabled={loadingMore}
+            onClick={() => setLimit(n => n + ROWS_STEP)}
             className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-surface-card border border-surface-border rounded-lg hover:bg-surface-secondary disabled:opacity-50 transition-colors"
           >
-            {loadingMore ? 'Loading...' : 'Load more'}
+            Show more
           </button>
         </div>
       )}

@@ -12,7 +12,14 @@ import type { Member, MemberWithStatus, Membership } from '@/types'
 
 /** Changes shown on the members list. Every user of this scope passes a `MembersData`. */
 export const MEMBERS_SCOPE = 'members'
-export type MembersData = { rows: MemberWithStatus[]; total: number }
+export type MembersData = { rows: MemberListRow[]; total: number }
+
+/** One member on the list. Every member of the gym is sent, so it carries only what the list reads. */
+export type MemberListRow = Pick<
+  MemberWithStatus,
+  | 'id' | 'name' | 'phone' | 'member_number' | 'gender' | 'age' | 'pending_amount' | 'created_at'
+  | 'status' | 'days_remaining' | 'join_date'
+> & { latest_membership: Pick<Membership, 'plan' | 'category' | 'start_date' | 'end_date' | 'amount'> | null }
 
 /** Changes shown on one member's pages. Every user of this scope passes a `MemberData`. */
 export const memberScope = (id: string) => `member:${id}`
@@ -54,12 +61,6 @@ export function addRenewal(memberships: Membership[], row: Membership, knownIds:
   )
   // The page shows the last five.
   return arrived ? memberships : upsertBy(memberships, row).slice(0, 5)
-}
-
-/** "Load more" pages can overlap the rows already held when members were added or removed meanwhile. */
-export function appendRows<R extends { id: string }>(rows: R[], more: R[]): R[] {
-  const seen = new Set(rows.map((r) => r.id))
-  return [...rows, ...more.filter((r) => !seen.has(r.id))]
 }
 
 /** The bulk update names the rows it could not save only inside its error text. */

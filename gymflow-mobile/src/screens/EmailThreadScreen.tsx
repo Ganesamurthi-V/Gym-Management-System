@@ -11,15 +11,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import { openHttpsUrl } from '@/lib/safe-link';
-import { CacheKeys, invalidate, peek, write } from '@/lib/cache';
-import { useCachedQuery } from '@/lib/use-cached-query';
+import { CacheKeys, hydrate, invalidate, optimistic, peek, write } from '@/lib/cache';
+import { useCacheValue, useCachedQuery } from '@/lib/use-cached-query';
 import { useAppTheme } from '@/lib/theme';
 import { refreshEmailInbox, useEmailRefresher } from '@/lib/email-sync';
 import {
   fetchEmailThread, setEmailThreadStatus, fetchEmailAttachmentLink, deleteEmailMessage,
   regenerateEmailDraft, dismissEmailDraft,
-  type EmailAttachment, type EmailMessage, type EmailThreadDetail,
+  type EmailAttachment, type EmailMessage, type EmailThreadDetail, type EmailThreadStatus, type EmailThreadsResponse,
 } from '@/lib/api';
+import {
+  draftDismissed, findThreadRow, messageRemoved, plainText, threadMoved, threadRead, threadRemoved, wasDelivered,
+  type UnsentReply,
+} from '@/lib/email-optimistic';
 import { SwipeToDelete } from '@/components/SwipeToDelete';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -188,6 +192,18 @@ function MessageCard({
   );
 }
 
+/**
+ * Fetching a thread marks it read on the server, so an unread row and the tab badge are
+ * cleared as the request goes out. A thread already read is fetched plainly, so realtime
+ * refreshes do not also reload the lists.
+ */
+function loadThread(threadId: string): Promise<EmailThreadDetail> {
+  const row = peek<EmailThreadsResponse>(CacheKeys.emailThreads('open'))?.data.threads.find(t => t.id === threadId);
+  return row && row.unread_count > 0
+    ? optimistic(threadRead(threadId), () => fetchEmailThread(threadId))
+    : fetchEmailThread(threadId);
+}
+
 export default function EmailThreadScreen({ route, navigation }: Props) {
   const { threadId } = route.params;
   const insets = useSafeAreaInsets();
@@ -199,7 +215,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
 
   const { data, loading, error, refresh } = useCachedQuery<EmailThreadDetail>({
     key: CacheKeys.emailThread(threadId),
-    fetcher: () => fetchEmailThread(threadId),
+    fetcher: () => loadThread(threadId),
     ttlMs: 0,
   });
   useEmailRefresher(refresh);
@@ -240,14 +256,26 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
     }
   }, [drafting, threadId, refresh]);
 
-  const dismissDraft = useCallback(async () => {
-    try {
-      await dismissEmailDraft(threadId);
-      await refresh();
-    } catch (e) {
-      toast.show(`Could not dismiss: ${errMessage(e, 'Please try again.')}`, 'error');
-    }
-  }, [threadId, refresh]);
+  const dismissDraft = useCallback(() => {
+    optimistic(draftDismissed(threadId), () => dismissEmailDraft(threadId))
+      .catch(e => toast.show(`Could not dismiss: ${errMessage(e, 'Please try again.')}`, 'error'));
+  }, [threadId]);
+
+  // Archive leaves the conversation at once; restore stays on it. Shared by the header
+  // button and the swipe.
+  const toggleArchive = useCallback(() => {
+    const cur = peek<EmailThreadDetail>(CacheKeys.emailThread(threadId))?.data;
+    if (!cur) return;
+    const target: EmailThreadStatus = cur.thread.status === 'archived' ? 'open' : 'archived';
+    const last = cur.messages[cur.messages.length - 1];
+    // Opened from a notification, the lists may not hold this thread yet.
+    const row = findThreadRow(threadId) ?? {
+      ...cur.thread, snippet: last?.body_text ?? null, last_direction: last?.direction ?? null,
+    };
+    optimistic(threadMoved(row, target), () => setEmailThreadStatus(threadId, target), `email-thread:${threadId}`)
+      .catch(e => toast.show(`Could not update: ${errMessage(e, 'Please try again.')}`, 'error'));
+    if (target === 'archived') navigation.goBack();
+  }, [threadId, navigation]);
 
   // Archive / restore, and a shortcut to the gym when the sender owns one.
   useEffect(() => {
@@ -272,16 +300,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
           <Button
             variant="ghost"
             size="icon"
-            onPress={async () => {
-              try {
-                await setEmailThreadStatus(thread.id, archived ? 'open' : 'archived');
-                refreshEmailInbox();
-                if (!archived) navigation.goBack();
-                else await refresh();
-              } catch (e) {
-                toast.show(`Could not update: ${errMessage(e, 'Please try again.')}`, 'error');
-              }
-            }}
+            onPress={toggleArchive}
             hitSlop={10}
             accessibilityLabel={archived ? 'Move back to inbox' : 'Archive'}
           >
@@ -290,39 +309,23 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
         </View>
       ),
     });
-  }, [thread, navigation, refresh]);
+  }, [thread, navigation, toggleArchive]);
 
-  // Swipe left on the conversation: archive it (or restore it from Archived).
-  const swipeArchive = useCallback(async () => {
-    if (!thread) return;
-    const archived = thread.status === 'archived';
-    try {
-      await setEmailThreadStatus(thread.id, archived ? 'open' : 'archived');
-      invalidate(CacheKeys.emailThreads(archived ? 'archived' : 'open'));
-      refreshEmailInbox();
-      if (!archived) navigation.goBack();
-      else await refresh();
-    } catch (e) {
-      toast.show(`Could not update: ${errMessage(e, 'Please try again.')}`, 'error');
-    }
-  }, [thread, navigation, refresh]);
-
-  // Swipe right on a message: delete THAT message only, straight away. The card has already
-  // slid out, so it is dropped from the cached conversation and the server is told. When it
-  // was the last message the conversation is empty, so the screen closes.
+  // Swipe right on a message: delete THAT message only, straight away. When it was the
+  // last one the conversation goes with it, so the screen closes.
   const swipeDelete = useCallback((messageId: string) => {
     const cur = peek<EmailThreadDetail>(CacheKeys.emailThread(threadId))?.data;
-    const remaining = cur ? cur.messages.filter(m => m.id !== messageId) : [];
-    if (cur) write<EmailThreadDetail>(CacheKeys.emailThread(threadId), { ...cur, messages: remaining });
-    if (cur && remaining.length === 0) navigation.goBack();
-
-    deleteEmailMessage(messageId)
+    const wasLast = !!cur && cur.messages.every(m => m.id === messageId);
+    optimistic(
+      [...messageRemoved(threadId, messageId), ...(wasLast ? threadRemoved(threadId) : [])],
+      () => deleteEmailMessage(messageId),
+      `email-thread:${threadId}`,
+    )
+      // The server recomputes the list row from what is left, which no patch here predicts.
       .then(() => { invalidate(CacheKeys.emailThreads('archived')); refreshEmailInbox(); })
-      .catch(e => {
-        toast.show(`Could not delete: ${errMessage(e, 'Please try again.')}`, 'error');
-        refresh();
-      });
-  }, [threadId, navigation, refresh]);
+      .catch(e => toast.show(`Could not delete: ${errMessage(e, 'Please try again.')}`, 'error'));
+    if (wasLast) navigation.goBack();
+  }, [threadId, navigation]);
 
   const openCompose = useCallback((opts?: { initialText?: string; retryMessageId?: string }) => {
     if (!thread) return;
@@ -334,6 +337,32 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
       ...opts,
     });
   }, [navigation, thread, threadId]);
+
+  // A reply that failed to send: its text and files are waiting to go out again.
+  const unsentKey = CacheKeys.unsent(`reply:${threadId}`);
+  const allUnsent = useCacheValue<UnsentReply[]>(unsentKey);
+  const unsent = allUnsent?.[0];
+  useEffect(() => { hydrate(unsentKey); }, [unsentKey]);
+  useEffect(() => {
+    const waiting = allUnsent?.filter(u => !wasDelivered(u, messages));
+    if (!waiting || waiting.length === allUnsent?.length) return;
+    if (waiting.length) write(unsentKey, waiting);
+    else invalidate(unsentKey);
+  }, [allUnsent, messages, unsentKey]);
+
+  const openUnsent = (entry: UnsentReply) => {
+    // Reuse the server's failed row when there is one, so the retry does not add a second.
+    const failed = messages.filter(m => m.status === 'failed');
+    const row = failed.find(m => m.id === entry.retryMessageId)
+      ?? failed.find(m => m.body_text?.trim() === plainText(entry.body));
+    openCompose({ initialText: entry.body, retryMessageId: row?.id });
+  };
+
+  const editFailed = (message: EmailMessage) => {
+    const entry = peek<UnsentReply[]>(unsentKey)?.data.find(u =>
+      u.retryMessageId === message.id || plainText(u.body) === message.body_text?.trim());
+    openCompose({ initialText: entry?.body ?? message.body_text ?? '', retryMessageId: message.id });
+  };
 
   const openAttachment = useCallback(async (message: EmailMessage, attachment: EmailAttachment) => {
     // A file we sent is not kept as a download, only listed; one we received can be opened.
@@ -359,12 +388,14 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
 
   // ScrollViews, not plain Views, so the loading and error states can be pulled to refresh too.
   if (loading && !data) {
+    const row = findThreadRow(threadId);
     return (
       <ScrollView
         className="flex-1 bg-background"
         contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32 }}
         refreshControl={refreshControl}
       >
+        {row ? <Text className="text-center text-[21px] font-bold leading-7">{row.subject}</Text> : null}
         <ActivityIndicator color={colors.mutedForeground} />
       </ScrollView>
     );
@@ -414,11 +445,13 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
         }
         renderItem={({ item }) => (
           <SwipeToDelete
+            // A reply still on its way has no server row to delete yet.
+            disabled={item.id.startsWith('local-')}
             mode="dismiss"
             leftMode="action"
             radius={0}
             onDelete={() => swipeDelete(item.id)}
-            onSwipeLeft={() => { swipeArchive(); }}
+            onSwipeLeft={toggleArchive}
             leftLabel={thread?.status === 'archived' ? 'Move to inbox' : 'Archive'}
             leftIcon={thread?.status === 'archived' ? 'inbox' : 'archive'}
           >
@@ -426,7 +459,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
               message={item}
               expanded={isExpanded(item.id)}
               onToggle={() => toggle(item.id)}
-              onEditRetry={m => openCompose({ initialText: m.body_text ?? '', retryMessageId: m.id })}
+              onEditRetry={editFailed}
               onOpenAttachment={openAttachment}
             />
           </SwipeToDelete>
@@ -457,7 +490,7 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
             <Button variant="ghost" size="sm" onPress={() => { regenerate(); }} disabled={drafting} accessibilityRole="button">
               {drafting ? <ActivityIndicator size="small" color={colors.mutedForeground} /> : <Text className="text-xs text-muted-foreground">Regenerate</Text>}
             </Button>
-            <Button variant="ghost" size="sm" onPress={() => { dismissDraft(); }} accessibilityRole="button">
+            <Button variant="ghost" size="sm" onPress={dismissDraft} accessibilityRole="button">
               <Text className="text-xs text-muted-foreground">Dismiss</Text>
             </Button>
           </View>
@@ -478,9 +511,21 @@ export default function EmailThreadScreen({ route, navigation }: Props) {
         </Pressable>
       )}
 
+      {unsent && (
+        <Card className="mx-4 mb-2 mt-2 gap-0 bg-destructive/10 py-0">
+          <Pressable className="gap-1 px-3 py-3" onPress={() => openUnsent(unsent)} accessibilityRole="button">
+            <View className="flex-row items-center gap-1.5">
+              <Icon name="refresh-cw" size={13} className="text-destructive" />
+              <Text className="text-xs font-bold text-destructive">Not sent. Tap to edit and send again</Text>
+            </View>
+            <Text className="text-xs text-muted-foreground" numberOfLines={1}>{plainText(unsent.body)}</Text>
+          </Pressable>
+        </Card>
+      )}
+
       {/* Gmail's bottom action: one wide Reply button that opens the full editor. */}
       <View className="border-t-hairline border-border bg-background px-4 pt-3" style={{ paddingBottom: 12 + insets.bottom }}>
-        <Button variant="outline" size="lg" className="rounded-full" onPress={() => openCompose()} accessibilityRole="button" accessibilityLabel="Reply">
+        <Button variant="outline" size="lg" className="rounded-full" onPress={() => (unsent ? openUnsent(unsent) : openCompose())} accessibilityRole="button" accessibilityLabel="Reply">
           <Icon name="corner-up-left" size={18} />
           <Text>Reply</Text>
         </Button>

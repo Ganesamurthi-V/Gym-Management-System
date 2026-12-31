@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, View } from 'react-native';
 import { getAnnouncement, saveAnnouncement, type SiteAnnouncement } from '@/lib/api';
+import { CacheKeys, optimistic, patch, peek, revalidate } from '@/lib/cache';
+import { useCachedQuery } from '@/lib/use-cached-query';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,21 +26,21 @@ const levelLabel = (l: SiteAnnouncement['level']) => l.charAt(0).toUpperCase() +
 
 export default function AnnouncementScreen() {
   const { colors } = useAppTheme();
-  const [current, setCurrent] = useState<SiteAnnouncement | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: current, loading, validating, error: loadError, refresh } = useCachedQuery<SiteAnnouncement>({
+    key: CacheKeys.announcement,
+    fetcher: getAnnouncement,
+  });
   const [refreshing, setRefreshing] = useState(false);
-  // Set once the announcement has loaded, so later reloads never blank the form.
-  const loadedRef = useRef(false);
-  const [loadError, setLoadError] = useState('');
+  // Count of field changes not yet saved; while above 0, server data leaves the form alone.
+  const edited = useRef(0);
   const [message, setMessage] = useState('');
   const [level, setLevel] = useState<SiteAnnouncement['level']>('info');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
   const [messageAfter, setMessageAfter] = useState('');
-  const [saving, setSaving] = useState<'publish' | 'off' | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const apply = useCallback((a: SiteAnnouncement) => {
-    setCurrent(a);
+  const fill = useCallback((a: SiteAnnouncement) => {
     setMessage(a.message ?? '');
     setLevel(a.level ?? 'info');
     setLinkUrl(a.link_url ?? '');
@@ -46,30 +48,30 @@ export default function AnnouncementScreen() {
     setMessageAfter(a.message_after ?? '');
   }, []);
 
-  // Only a cold load (nothing to show yet) blocks with a spinner or an error screen;
-  // reloads behind the form (pull-to-refresh, conflict) keep it mounted and only toast on failure.
-  const load = useCallback(async () => {
-    const cold = !loadedRef.current;
-    if (cold) { setLoading(true); setLoadError(''); }
-    try {
-      apply(await getAnnouncement());
-      loadedRef.current = true;
-      setLoadError('');
-    } catch (e) {
-      if (cold) setLoadError(errMsg(e, 'Failed to load'));
-      else toast.show(errMsg(e, 'Failed to refresh'), 'error');
-    } finally {
-      if (cold) setLoading(false);
-    }
-  }, [apply]);
+  // Layout effect, so a cached announcement fills the form before the first paint.
+  useLayoutEffect(() => {
+    if (current && !edited.current) fill(current);
+  }, [current, fill]);
 
-  useEffect(() => { load(); }, [load]);
+  const edit = <T,>(set: (v: T) => void) => (v: T) => {
+    edited.current += 1;
+    set(v);
+  };
 
   // Pull-to-refresh re-reads the live announcement; it replaces the form with the server state.
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    try { await load(); } finally { setRefreshing(false); }
-  }, [load]);
+    try {
+      await revalidate(CacheKeys.announcement, getAnnouncement, true);
+      edited.current = 0;
+      const latest = peek<SiteAnnouncement>(CacheKeys.announcement)?.data;
+      if (latest) fill(latest);
+    } catch (e) {
+      toast.show(errMsg(e, 'Failed to refresh'), 'error');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [fill]);
   const refreshControl = (
     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
   );
@@ -79,42 +81,61 @@ export default function AnnouncementScreen() {
   const canPublish = !!message.trim() && message.length <= MAX_MESSAGE && !linkInvalid;
 
   async function submit(active: boolean) {
-    setSaving(active ? 'publish' : 'off');
+    if (!current) return;
+    const body = {
+      message: message.trim(),
+      message_after: messageAfter.trim(),
+      level,
+      link_url: url || null,
+      link_label: url ? linkLabel.trim() || null : null,
+      is_active: active,
+    };
+    const updatedAt = new Date().toISOString();
+    const version = active ? current.version + 1 : current.version;
+    // Holds the submitted text in the form if the save fails and the old row comes back.
+    const atSubmit = edited.current || 1;
+    edited.current = atSubmit;
+    setSaving(true);
     try {
-      const saved = await saveAnnouncement({
-        message: message.trim(),
-        message_after: messageAfter.trim(),
-        level,
-        link_url: url || null,
-        link_label: url ? linkLabel.trim() || null : null,
-        is_active: active,
-      });
-      apply(saved);
+      await optimistic(
+        [patch<SiteAnnouncement>(CacheKeys.announcement, a => ({
+          ...a,
+          ...body,
+          // The server keeps the stored text when the submitted one is blank.
+          message: body.message || a.message,
+          version,
+          updated_at: updatedAt,
+        }))],
+        () => saveAnnouncement(body),
+        CacheKeys.announcement,
+      );
+      // Unless something was typed meanwhile, the form follows the server again.
+      if (edited.current === atSubmit) edited.current = 0;
       toast.show(active ? 'Published. Owners will see the banner.' : 'Turned off. The banner is hidden.', 'success');
     } catch (e) {
       toast.show(errMsg(e, 'Failed to save'), 'error');
-      // 409 means another publish changed the row first; show its current state.
-      if (/concurrent|changed|conflict/i.test(e instanceof Error ? e.message : '')) load();
+      // 409 means another publish changed the row first; let the reloaded state replace the form.
+      if (/concurrent|changed|conflict/i.test(e instanceof Error ? e.message : '')) edited.current = 0;
     } finally {
-      setSaving(null);
+      setSaving(false);
     }
   }
 
-  if (loading) {
+  if (!current && (loading || validating)) {
     return (
       <View className="bg-background flex-1 items-center justify-center">
         <ActivityIndicator color={colors.primary} />
       </View>
     );
   }
-  if (loadError) {
+  if (!current) {
     return (
       <ScrollView
         className="bg-background flex-1"
         contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 32 }}
         refreshControl={refreshControl}>
         <Text className="text-destructive text-center text-sm">{loadError}</Text>
-        <Button onPress={load}><Text>Retry</Text></Button>
+        <Button onPress={refresh}><Text>Retry</Text></Button>
       </ScrollView>
     );
   }
@@ -130,10 +151,10 @@ export default function AnnouncementScreen() {
         keyboardShouldPersistTaps="handled">
         <SectionCard
           title="Site announcement"
-          description={`Version ${current?.version ?? 0}${current?.updated_at ? ` - updated ${new Date(current.updated_at).toLocaleString()}` : ''}`}
+          description={`Version ${current.version ?? 0}${current.updated_at ? ` - updated ${new Date(current.updated_at).toLocaleString()}` : ''}`}
           action={
-            <StatusBadge tone={current?.is_active ? 'success' : 'neutral'}>
-              {current?.is_active ? 'Currently live' : 'Currently off'}
+            <StatusBadge tone={current.is_active ? 'success' : 'neutral'}>
+              {current.is_active ? 'Currently live' : 'Currently off'}
             </StatusBadge>
           }>
           <View className="gap-4">
@@ -141,7 +162,7 @@ export default function AnnouncementScreen() {
               <Label>Message</Label>
               <Textarea
                 value={message}
-                onChangeText={t => setMessage(t.slice(0, MAX_MESSAGE))}
+                onChangeText={edit((t: string) => setMessage(t.slice(0, MAX_MESSAGE)))}
                 placeholder="e.g. Scheduled maintenance tonight at 11 PM"
                 numberOfLines={3}
                 maxLength={MAX_MESSAGE}
@@ -156,7 +177,7 @@ export default function AnnouncementScreen() {
               <Label>Level</Label>
               <Select
                 value={{ value: level, label: levelLabel(level) }}
-                onValueChange={opt => { if (opt) setLevel(opt.value as SiteAnnouncement['level']); }}>
+                onValueChange={opt => { if (opt) edit(setLevel)(opt.value as SiteAnnouncement['level']); }}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select a level" />
                 </SelectTrigger>
@@ -173,7 +194,7 @@ export default function AnnouncementScreen() {
               <Label>Link URL (optional)</Label>
               <Input
                 value={linkUrl}
-                onChangeText={setLinkUrl}
+                onChangeText={edit(setLinkUrl)}
                 placeholder="https://"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -188,7 +209,7 @@ export default function AnnouncementScreen() {
               <Label>Link label (optional)</Label>
               <Input
                 value={linkLabel}
-                onChangeText={t => setLinkLabel(t.slice(0, MAX_LABEL))}
+                onChangeText={edit((t: string) => setLinkLabel(t.slice(0, MAX_LABEL)))}
                 placeholder="Learn more"
                 maxLength={MAX_LABEL}
               />
@@ -198,7 +219,7 @@ export default function AnnouncementScreen() {
               <Label>Text after the link (optional)</Label>
               <Input
                 value={messageAfter}
-                onChangeText={t => setMessageAfter(t.slice(0, MAX_AFTER))}
+                onChangeText={edit((t: string) => setMessageAfter(t.slice(0, MAX_AFTER)))}
                 maxLength={MAX_AFTER}
               />
               <Text className={messageAfter.length >= MAX_AFTER - 20 ? 'self-end text-xs text-warning' : 'text-muted-foreground self-end text-xs'}>
@@ -217,14 +238,14 @@ export default function AnnouncementScreen() {
           hasLink={url.length > 0 && !linkInvalid}
         />
 
-        <Button onPress={() => submit(true)} disabled={!canPublish || saving !== null}>
-          <Text>{saving === 'publish' ? 'Publishing...' : 'Publish'}</Text>
+        <Button onPress={() => submit(true)} disabled={!canPublish || saving}>
+          <Text>Publish</Text>
         </Button>
         <Button
           variant="destructive"
           onPress={() => submit(false)}
-          disabled={!current?.is_active || !message.trim() || saving !== null}>
-          <Text>{saving === 'off' ? 'Turning off...' : 'Turn off'}</Text>
+          disabled={!current.is_active || !message.trim() || saving}>
+          <Text>Turn off</Text>
         </Button>
       </ScrollView>
     </KeyboardSafeView>

@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, ScrollView, ActivityIndicator, Pressable, RefreshControl } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { fetchGymDetail, fetchGymActivity, toggleGymStatus, resetGymPassword } from '@/lib/api';
+import {
+  fetchGymDetail, fetchGymActivity, toggleGymStatus, resetGymPassword,
+  type Gym, type SubscriptionDetailResponse,
+} from '@/lib/api';
 import { formatDateTime } from '@/lib/activity-format';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
-import { useCachedQuery } from '@/lib/use-cached-query';
-import { CacheKeys, invalidate } from '@/lib/cache';
+import { useCachedQuery, useCacheValue } from '@/lib/use-cached-query';
+import { CacheKeys, hydrate, optimistic, patch } from '@/lib/cache';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -24,11 +27,32 @@ import { KeyboardSafeView } from '@/components/KeyboardSafeView';
 type Props = NativeStackScreenProps<RootStackParamList, 'GymDetail'>;
 type GymDetail = Awaited<ReturnType<typeof fetchGymDetail>>;
 
+function GymHeader({ name, createdAt, isActive }: { name: string; createdAt: string; isActive: boolean }) {
+  const created = new Date(createdAt).toLocaleDateString('en-IN', {
+    day: 'numeric', month: 'long', year: 'numeric',
+  });
+  return (
+    <View className="flex-row items-center gap-3">
+      <View className="bg-muted border-border size-12 items-center justify-center rounded-xl border">
+        <Icon name="activity" size={22} className="text-muted-foreground" />
+      </View>
+      <View className="flex-1 gap-0.5">
+        <Text role="heading" aria-level={1} className="text-xl font-semibold tracking-tight">
+          {name}
+        </Text>
+        <Text className="text-muted-foreground text-sm">Registered {created}</Text>
+      </View>
+      <StatusBadge tone={isActive ? 'success' : 'error'}>
+        {isActive ? 'Active' : 'Banned'}
+      </StatusBadge>
+    </View>
+  );
+}
+
 export default function GymDetailScreen({ route, navigation }: Props) {
   const { gymId } = route.params;
   const { colors } = useAppTheme();
   const confirm = useConfirm();
-  const [togglingStatus, setTogglingStatus] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [resettingPassword, setResettingPassword] = useState(false);
@@ -43,6 +67,10 @@ export default function GymDetailScreen({ route, navigation }: Props) {
     key: CacheKeys.gymDetail(gymId),
     fetcher: () => fetchGymDetail(gymId),
   });
+
+  // The gym list already has name, date and status, enough for a header on a first open.
+  const listed = useCacheValue<Gym[]>(CacheKeys.gyms)?.find(g => g.id === gymId);
+  useEffect(() => { hydrate(CacheKeys.gyms); }, []);
 
   // Separate query so a failing activity endpoint never blanks the rest of the screen.
   const { data: activity, error: activityError, refresh: loadActivity } = useCachedQuery({
@@ -67,15 +95,6 @@ export default function GymDetailScreen({ route, navigation }: Props) {
     <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
   );
 
-  /*
-    The switch is optimistic, so it needs its own state, but it must track the
-    server value as it arrives and after a revalidation. Derived-with-override
-    rather than a plain useState seeded once, which would have gone stale the
-    moment the cache refreshed underneath it.
-  */
-  const [statusOverride, setStatusOverride] = useState<boolean | null>(null);
-  const isActive = statusOverride ?? detail?.gym.is_active ?? false;
-
   async function handleToggleStatus(value: boolean) {
     const ok = await confirm({
       title: value ? 'Activate gym' : 'Ban gym',
@@ -86,21 +105,23 @@ export default function GymDetailScreen({ route, navigation }: Props) {
       destructive: !value,
     });
     if (!ok) return;
-    setTogglingStatus(true);
-    setStatusOverride(value);
-    try {
-      await toggleGymStatus(gymId, value);
-      // The gym list shows this flag too, so drop its cache rather than let the
-      // list show a stale badge until its own TTL lapses.
-      invalidate(CacheKeys.gyms);
-      await loadDetail();
-      setStatusOverride(null);
-    } catch (e: any) {
-      setStatusOverride(null);
-      toast.show(e.message ?? 'Failed to update status', 'error');
-    } finally {
-      setTogglingStatus(false);
-    }
+    // Every screen that shows this flag, so the list and subscription badges flip too.
+    const setActive = <T extends { gym: { is_active: boolean } }>(d: T): T =>
+      d.gym.is_active === value ? d : { ...d, gym: { ...d.gym, is_active: value } };
+    optimistic(
+      [
+        patch<Gym[]>(CacheKeys.gyms, gyms =>
+          gyms.some(g => g.id === gymId && g.is_active !== value)
+            ? gyms.map(g => (g.id === gymId ? { ...g, is_active: value } : g))
+            : gyms),
+        patch<GymDetail>(CacheKeys.gymDetail(gymId), setActive),
+        patch<SubscriptionDetailResponse>(CacheKeys.subscription(gymId), setActive),
+      ],
+      () => toggleGymStatus(gymId, value),
+      `gym:${gymId}`,
+    )
+      .then(() => toast.show(value ? 'Gym activated' : 'Gym banned', 'success'))
+      .catch(e => toast.show(e?.message ?? 'Failed to update status', 'error'));
   }
 
   async function handlePasswordReset() {
@@ -129,8 +150,15 @@ export default function GymDetailScreen({ route, navigation }: Props) {
 
   if (loading) {
     return (
-      <View className="bg-background flex-1 items-center justify-center">
-        <ActivityIndicator color={colors.mutedForeground} size="large" />
+      <View className="bg-background flex-1">
+        {listed ? (
+          <View className="p-4">
+            <GymHeader name={listed.name} createdAt={listed.created_at} isActive={listed.is_active} />
+          </View>
+        ) : null}
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator color={colors.mutedForeground} size="large" />
+        </View>
       </View>
     );
   }
@@ -152,9 +180,7 @@ export default function GymDetailScreen({ route, navigation }: Props) {
 
   const { gym, owner } = detail;
   const lastOpenAt = owner?.last_open_at ?? activity?.summary.lastOpenAt ?? null;
-  const created = new Date(gym.created_at).toLocaleDateString('en-IN', {
-    day: 'numeric', month: 'long', year: 'numeric',
-  });
+  const isActive = gym.is_active;
 
   return (
     <KeyboardSafeView className="bg-background flex-1">
@@ -164,21 +190,7 @@ export default function GymDetailScreen({ route, navigation }: Props) {
         keyboardShouldPersistTaps="handled"
         refreshControl={refreshControl}
       >
-        {/* Gym Header */}
-        <View className="flex-row items-center gap-3">
-          <View className="bg-muted border-border size-12 items-center justify-center rounded-xl border">
-            <Icon name="activity" size={22} className="text-muted-foreground" />
-          </View>
-          <View className="flex-1 gap-0.5">
-            <Text role="heading" aria-level={1} className="text-xl font-semibold tracking-tight">
-              {gym.name}
-            </Text>
-            <Text className="text-muted-foreground text-sm">Registered {created}</Text>
-          </View>
-          <StatusBadge tone={isActive ? 'success' : 'error'}>
-            {isActive ? 'Active' : 'Banned'}
-          </StatusBadge>
-        </View>
+        <GymHeader name={gym.name} createdAt={gym.created_at} isActive={isActive} />
 
         <MetricCards
           items={[
@@ -271,7 +283,6 @@ export default function GymDetailScreen({ route, navigation }: Props) {
             <Switch
               checked={isActive}
               onCheckedChange={handleToggleStatus}
-              disabled={togglingStatus}
             />
           </View>
         </SectionCard>

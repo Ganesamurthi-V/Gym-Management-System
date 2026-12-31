@@ -76,24 +76,15 @@ export function InputDialog({ state, onCancel }: { state: InputDialogState; onCa
 
 // ─── Unsaved-changes bar ────────────────────────────────────────────────────────
 
-export function SaveBar({ saving, onSave, onCancel }: {
-  saving: boolean; onSave: () => void; onCancel: () => void;
-}) {
-  const { colors } = useAppTheme();
+export function SaveBar({ onSave, onCancel }: { onSave: () => void; onCancel: () => void }) {
   return (
     <View className="bg-card border-border absolute inset-x-0 bottom-0 z-30 flex-row gap-3 border-t p-4">
-      <Button variant="outline" className="flex-1" onPress={onCancel} disabled={saving}>
+      <Button variant="outline" className="flex-1" onPress={onCancel}>
         <Text>Discard</Text>
       </Button>
-      <Button className="flex-[2]" onPress={onSave} disabled={saving}>
-        {saving ? (
-          <ActivityIndicator size="small" color={colors.primaryForeground} />
-        ) : (
-          <>
-            <Icon name="save" size={14} />
-            <Text>Save Changes</Text>
-          </>
-        )}
+      <Button className="flex-[2]" onPress={onSave}>
+        <Icon name="save" size={14} />
+        <Text>Save Changes</Text>
       </Button>
     </View>
   );

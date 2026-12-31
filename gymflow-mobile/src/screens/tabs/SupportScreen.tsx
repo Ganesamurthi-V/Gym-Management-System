@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   ScrollView,
@@ -15,8 +15,8 @@ import {
   type Gym, type SupportTicket,
 } from '@/lib/api';
 import { useRealtimeInvalidation } from '@/lib/use-realtime-invalidation';
-import { useCachedQuery } from '@/lib/use-cached-query';
-import { CacheKeys } from '@/lib/cache';
+import { useCachedQuery, useCacheValue } from '@/lib/use-cached-query';
+import { CacheKeys, hydrate, invalidate, optimistic, patch, peek, write } from '@/lib/cache';
 import { useAppTheme } from '@/lib/theme';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -42,13 +42,19 @@ import { useDialogKeyboardLift } from '../_email/useDialogKeyboardLift';
 
 type Tab = 'send' | 'tickets';
 
+type Broadcast = { selectedGymIds: string[]; subject: string; body: string; type: string };
+type TicketReply = { subject: string; message: string };
+
+// A list, so a second failed send cannot overwrite the first.
+const UNSENT_BROADCAST = CacheKeys.unsent('broadcast');
+const unsentReply = (ticketId: string) => CacheKeys.unsent(`ticket:${ticketId}`);
+
 function SendMessageTab() {
   const { colors } = useAppTheme();
   const [selectedGymIds, setSelectedGymIds] = useState<string[]>([]);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [type, setType] = useState('info');
-  const [sending, setSending] = useState(false);
 
   const typeOptions = [
     { label: 'Information', value: 'info' },
@@ -79,26 +85,59 @@ function SendMessageTab() {
     setSelectedGymIds(prev => (prev.includes(id) ? prev.filter(g => g !== id) : [...prev, id]));
   }
 
-  async function handleSend() {
-    if (selectedGymIds.length === 0 || !subject.trim() || !body.trim()) return;
-    setSending(true);
-    try {
-      await sendSupportMessage({ gym_ids: selectedGymIds, subject: subject.trim(), body: body.trim(), type });
-      toast.show(selectedGymIds.length === 1
-        ? 'Message sent to gym owner successfully!'
-        : `Message sent to ${selectedGymIds.length} gym owners successfully!`, 'success');
-      setSubject('');
-      setBody('');
-      setSelectedGymIds([]);
-      setType('info');
-    } catch (e) {
-      toast.show(e instanceof Error && e.message ? e.message : 'Failed to send message', 'error');
-    } finally {
-      setSending(false);
-    }
-  }
+  // Stops a double tap, before the cleared form has rendered, sending to real owners twice.
+  const sentAt = useRef(0);
 
   const canSend = selectedGymIds.length > 0 && !!subject.trim() && !!body.trim();
+
+  function fillForm(m: Broadcast) {
+    setSelectedGymIds(m.selectedGymIds);
+    setSubject(m.subject);
+    setBody(m.body);
+    setType(m.type);
+  }
+
+  function handleSend() {
+    if (!canSend || Date.now() - sentAt.current < 1000) return;
+    sentAt.current = Date.now();
+    const draft: Broadcast = { selectedGymIds, subject, body, type };
+    fillForm({ selectedGymIds: [], subject: '', body: '', type: 'info' });
+    toast.show('Sending message...', 'pending');
+    optimistic(
+      // Changes nothing; it makes the dashboard's recent messages reload once this is saved.
+      [patch<unknown>(CacheKeys.dashboard, d => d)],
+      () => sendSupportMessage({
+        gym_ids: draft.selectedGymIds, subject: draft.subject.trim(), body: draft.body.trim(), type: draft.type,
+      }),
+    )
+      .then(() => toast.show(draft.selectedGymIds.length === 1
+        ? 'Message sent to gym owner successfully!'
+        : `Message sent to ${draft.selectedGymIds.length} gym owners successfully!`, 'success'))
+      .catch(e => {
+        write<Broadcast[]>(UNSENT_BROADCAST, [...(peek<Broadcast[]>(UNSENT_BROADCAST)?.data ?? []), draft]);
+        toast.show(e instanceof Error && e.message ? e.message : 'Failed to send message', 'error');
+      });
+  }
+
+  // A failed message can arrive while this tab is closed, so it is read back from the cache.
+  const unsent = useCacheValue<Broadcast[]>(UNSENT_BROADCAST);
+  useEffect(() => { hydrate(UNSENT_BROADCAST); }, []);
+  const formEmpty = selectedGymIds.length === 0 && !subject && !body;
+
+  function restoreUnsent() {
+    const [first, ...rest] = unsent ?? [];
+    if (!first) return;
+    // Whatever is being typed now swaps places with the restored message.
+    if (!formEmpty) rest.push({ selectedGymIds, subject, body, type });
+    if (rest.length) write<Broadcast[]>(UNSENT_BROADCAST, rest);
+    else invalidate(UNSENT_BROADCAST);
+    fillForm(first);
+  }
+
+  useEffect(() => {
+    if (formEmpty) restoreUnsent();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unsent, formEmpty]);
 
   return (
     <KeyboardSafeView>
@@ -110,6 +149,14 @@ function SendMessageTab() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.mutedForeground} />
         }
       >
+        {!!unsent?.length && !formEmpty && (
+          <Pressable onPress={restoreUnsent} accessibilityRole="button">
+            <Card className="flex-row items-center gap-3 px-4 py-3">
+              <Icon name="alert-circle" size={16} className="text-destructive" />
+              <Text className="flex-1 text-sm">A message was not sent. Tap to restore it</Text>
+            </Card>
+          </Pressable>
+        )}
         <SectionCard
           title="New Message"
           description="Broadcast updates, warnings, or support replies."
@@ -184,8 +231,7 @@ function SendMessageTab() {
               />
             </View>
 
-            <Button onPress={handleSend} disabled={sending || !canSend}>
-              {sending ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : null}
+            <Button onPress={handleSend} disabled={!canSend}>
               <Text>Send Message</Text>
             </Button>
           </View>
@@ -202,7 +248,6 @@ function TicketsTab() {
   const [resolvingTicket, setResolvingTicket] = useState<SupportTicket | null>(null);
   const [replySubject, setReplySubject] = useState('');
   const [replyMessage, setReplyMessage] = useState('');
-  const [resolving, setResolving] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [needsHuman, setNeedsHuman] = useState(false);
   const [view, setView] = useState<'issues' | 'feedback'>('issues');
@@ -234,45 +279,79 @@ function TicketsTab() {
     refetchOnSubscribe: false,
   });
 
+  // Bumped whenever the dialog opens or closes, so a late AI draft is ignored.
+  const dialogRun = useRef(0);
+  // Stops a double tap, before the dialog has closed, emailing the owner twice.
+  const sendingIds = useRef(new Set<string>());
+
+  // Replies kept from a failed send, read from disk so Resolve can prefill them after a restart.
+  useEffect(() => {
+    data?.forEach(t => { if (t.status !== 'resolved') hydrate(unsentReply(t.id)); });
+  }, [data]);
+
   function openResolve(ticket: SupportTicket) {
-    setReplySubject(`Re: ${ticket.subject}`);
-    setReplyMessage(`Your issue regarding "${ticket.subject}" has been resolved. Let us know if you need any further assistance.`);
+    const kept = peek<TicketReply>(unsentReply(ticket.id))?.data;
+    dialogRun.current += 1;
+    setDrafting(false);
+    setReplySubject(kept?.subject ?? `Re: ${ticket.subject}`);
+    setReplyMessage(kept?.message ?? `Your issue regarding "${ticket.subject}" has been resolved. Let us know if you need any further assistance.`);
     setNeedsHuman(false);
     setResolvingTicket(ticket);
   }
 
+  function closeResolve() {
+    dialogRun.current += 1;
+    setResolvingTicket(null);
+  }
+
   async function handleAiDraft() {
     if (!resolvingTicket) return;
+    const run = dialogRun.current;
     setDrafting(true);
     try {
       const draft = await draftTicketReply(resolvingTicket.id);
+      if (run !== dialogRun.current) return;
       setReplySubject(draft.subject);
       setReplyMessage(draft.body);
       setNeedsHuman(draft.needsHuman);
     } catch (e) {
+      if (run !== dialogRun.current) return;
       toast.show(`AI draft failed: ${e instanceof Error ? e.message : 'Could not write a draft'}`, 'error');
     } finally {
-      setDrafting(false);
+      if (run === dialogRun.current) setDrafting(false);
     }
   }
 
-  async function submitResolve() {
+  function submitResolve() {
     if (!resolvingTicket) return;
-    if (!replySubject.trim() || !replyMessage.trim()) {
+    const subject = replySubject.trim();
+    const message = replyMessage.trim();
+    if (!subject || !message) {
       toast.show('Reply subject and message cannot be empty', 'error');
       return;
     }
-    setResolving(true);
-    try {
-      await resolveTicket({ ticketId: resolvingTicket.id, replySubject: replySubject.trim(), replyMessage: replyMessage.trim() });
-      toast.show('Ticket resolved and reply sent!', 'success');
-      setResolvingTicket(null);
-      load();
-    } catch {
-      toast.show('Failed to resolve ticket', 'error');
-    } finally {
-      setResolving(false);
-    }
+    const { id } = resolvingTicket;
+    if (sendingIds.current.has(id)) return;
+    sendingIds.current.add(id);
+    closeResolve();
+    optimistic(
+      [patch<SupportTicket[]>(CacheKeys.tickets, list =>
+        list.some(t => t.id === id && t.status !== 'resolved')
+          ? list.map(t => (t.id === id ? { ...t, status: 'resolved' } : t))
+          : list)],
+      () => resolveTicket({ ticketId: id, replySubject: subject, replyMessage: message }),
+      CacheKeys.tickets,
+    )
+      .then(() => {
+        invalidate(unsentReply(id));
+        toast.show('Ticket resolved and reply sent!', 'success');
+      })
+      .catch(e => {
+        write<TicketReply>(unsentReply(id), { subject, message });
+        const reason = (e instanceof Error && e.message ? e.message : 'Failed to resolve ticket').replace(/\.$/, '');
+        toast.show(`Could not resolve: ${reason}. Tap Resolve to try again, your reply is kept.`, 'error');
+      })
+      .finally(() => sendingIds.current.delete(id));
   }
 
   async function handleClearResolved() {
@@ -283,12 +362,13 @@ function TicketsTab() {
       destructive: true,
     });
     if (!ok) return;
-    try {
-      await clearTickets();
-    } catch {
-      toast.show('Failed to clear resolved tickets', 'error');
-    }
-    load();
+    // Same scope as resolving, so a ticket still being resolved is saved before the clear.
+    optimistic(
+      [patch<SupportTicket[]>(CacheKeys.tickets, list =>
+        list.some(t => t.status === 'resolved') ? list.filter(t => t.status !== 'resolved') : list)],
+      () => clearTickets(),
+      CacheKeys.tickets,
+    ).catch(() => toast.show('Failed to clear resolved tickets', 'error'));
   }
 
   const hasResolved = allTickets.some(t => t.status === 'resolved');
@@ -351,7 +431,7 @@ function TicketsTab() {
         }
       />
 
-      <Dialog open={!!resolvingTicket} onOpenChange={open => { if (!open) setResolvingTicket(null); }}>
+      <Dialog open={!!resolvingTicket} onOpenChange={open => { if (!open) closeResolve(); }}>
         <DialogContent className="max-h-[90%]" style={lift.style}>
           <View ref={lift.ref} collapsable={false} className="gap-4">
             <DialogHeader>
@@ -363,7 +443,7 @@ function TicketsTab() {
 
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerClassName="gap-4">
               <View className="items-start gap-2">
-                <Button variant="outline" size="sm" onPress={handleAiDraft} disabled={drafting || resolving}>
+                <Button variant="outline" size="sm" onPress={handleAiDraft} disabled={drafting}>
                   {drafting
                     ? <ActivityIndicator size="small" color={colors.mutedForeground} />
                     : <Icon name="zap" size={13} />}
@@ -396,11 +476,10 @@ function TicketsTab() {
             </ScrollView>
 
             <DialogFooter>
-              <Button onPress={submitResolve} disabled={resolving}>
-                {resolving ? <ActivityIndicator size="small" color={colors.primaryForeground} /> : null}
+              <Button onPress={submitResolve}>
                 <Text>Resolve & Send</Text>
               </Button>
-              <Button variant="outline" onPress={() => setResolvingTicket(null)}>
+              <Button variant="outline" onPress={closeResolve}>
                 <Text>Cancel</Text>
               </Button>
             </DialogFooter>

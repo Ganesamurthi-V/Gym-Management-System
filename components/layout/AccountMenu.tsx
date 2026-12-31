@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { LogOut, User, Bell, ChevronRight, Compass, Plug } from 'lucide-react'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
-import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
 import { tourAttr } from '@/lib/tours/anchors'
 import { requestTourRestart } from '@/lib/tours/tour-state'
 
@@ -27,25 +26,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
   const router = useRouter()
 
   useEffect(() => {
-    /**
-     * Resolves just the notification badge.
-     *
-     * Split out from `fetchForUser` because the common path has valid gym props
-     * but an unknown count: AppShell does not query unread messages, so that a
-     * cosmetic badge cannot gate the shell's time-to-first-byte.
-     */
-    async function fetchUnreadCount() {
-      try {
-        const res = await fetch('/api/support/unread-count')
-        const json = await res.json()
-        if (!cancelled && res.ok && json.data) {
-          setUnreadCount(json.data.count ?? 0)
-        }
-      } catch {
-        // A badge that fails to load must never disturb the shell.
-      }
-    }
-
     async function fetchForUser(_userId: string, userEmail: string) {
       setEmail(userEmail)
       // Fetch gym info via API
@@ -54,13 +34,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
       if (res.ok && json.data) {
         setGymName(json.data.name ?? null)
         setGymId(json.data.id ?? null)
-      }
-
-      // Fetch unread count via API
-      const unreadRes = await fetch('/api/support/unread-count')
-      const unreadJson = await unreadRes.json()
-      if (unreadRes.ok && unreadJson.data) {
-        setUnreadCount(unreadJson.data.count ?? 0)
       }
     }
 
@@ -100,9 +73,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
         setEmail(initialEmail ?? null)
         setGymId(initialGymId ?? null)
         setGymName(initialGymName ?? null)
-
-        // Not server-rendered — fetch it without blocking anything.
-        void fetchUnreadCount()
       } else {
         fetchForUser(session.userId, session.email ?? '')
       }
@@ -118,12 +88,18 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
     }
   }, [initialGymName, gymName])
 
+  // The only reader of the badge: it runs as soon as there is a gym id, then on each poll. AppShell does
+  // not query unread messages, so that a cosmetic badge cannot gate the shell's time-to-first-byte.
   const syncUnreadCount = useCallback(async () => {
     if (!gymId) return
-    const res = await fetch('/api/support/unread-count')
-    const json = await res.json()
-    if (res.ok && json.data) {
-      setUnreadCount(json.data.count ?? 0)
+    try {
+      const res = await fetch('/api/support/unread-count')
+      const json = await res.json()
+      if (res.ok && json.data) {
+        setUnreadCount(json.data.count ?? 0)
+      }
+    } catch {
+      // A badge that fails to load must never disturb the shell.
     }
   }, [gymId])
 
@@ -132,13 +108,6 @@ export default function AccountMenu({ initialEmail, initialGymId, initialGymName
     enabled: Boolean(gymId),
     subscriptions: [],
     onResync: syncUnreadCount,
-  })
-
-  useRealtimeInvalidation({
-    channelName: `gym:${gymId ?? 'disabled'}:support`,
-    enabled: Boolean(gymId),
-    privateChannel: true,
-    onInvalidate: syncUnreadCount,
   })
 
   useEffect(() => {

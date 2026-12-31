@@ -15,7 +15,6 @@ import { computeSubscriptionState, PLAN_MEMBER_LIMIT } from '@/lib/subscription-
 import { api, GymFlowAPIError } from '@/lib/api/client'
 import { cn } from '@/lib/utils'
 import { useRealtimeChannel } from '@/lib/hooks/useRealtimeChannel'
-import { useRealtimeInvalidation } from '@/lib/hooks/useRealtimeInvalidation'
 
 interface GymInfo {
   id: string
@@ -243,12 +242,6 @@ export default function SubscriptionClient({ gym, subState, latestRequest, setti
     channelName: `owner_subscription_${gym.id}`,
     subscriptions: [],
     onResync: syncSubscription,
-  })
-
-  useRealtimeInvalidation({
-    channelName: `gym:${gym.id}:subscription`,
-    privateChannel: true,
-    onInvalidate: syncSubscription,
   })
 
   const isPending  = liveRequest?.status === 'pending'

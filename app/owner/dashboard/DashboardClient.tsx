@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import Image from 'next/image'
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
 import { Users, Clock, AlertTriangle, CheckSquare, MessageCircle, Megaphone, TrendingUp, FileText, IndianRupee, CalendarCheck, ClipboardList } from 'lucide-react'
 import { buildWhatsAppLink, formatCurrency, isValidPhone } from '@/lib/utils'
 import { generateDailyReportPDF } from '@/lib/pdf'
@@ -122,12 +121,7 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
       <div className="flex flex-col lg:flex-row gap-4 items-stretch" style={{ minHeight: '420px' }}>
         {/* Expiring members — fills all available horizontal space */}
         <div {...tourAttr('dashExpiring')} className="flex-1 min-w-0 flex flex-col">
-          <motion.div
-            className="card flex-1 flex flex-col"
-            initial={{ opacity: 0, y: 20, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30, delay: 0.15 }}
-          >
+          <div className="card flex-1 flex flex-col animate-rise-in" style={{ animationDelay: '150ms' }}>
             <ExpiringContent
               expiringMembers={expiringFilter === 'month' ? (monthMembers || []) : expiringMembers}
               expiringFilter={expiringFilter}
@@ -136,7 +130,7 @@ export function DashboardClient({ gymName, stats, expiringMembers, gymId, pendin
               monthFailed={monthFailed}
               onRetryMonth={() => setMonthFailed(false)}
             />
-          </motion.div>
+          </div>
         </div>
 
         {/* Quick Actions — fixed width on desktop, full width on mobile */}

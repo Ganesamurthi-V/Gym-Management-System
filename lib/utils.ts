@@ -68,12 +68,15 @@ export function parseRupees(text: string): number | null {
   return /^\d{1,8}(\.0*)?$/.test(text.trim()) ? parseInt(text, 10) : null
 }
 
+// Built once: building costs far more than formatting, and lists call this for every row.
+const rupees = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+
 export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(amount)
+  return rupees.format(amount)
 }
 
 export function isValidPhone(phone: string): boolean {

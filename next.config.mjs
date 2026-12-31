@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import withSerwistInit from '@serwist/next'
 import { withSentryConfig } from '@sentry/nextjs'
 
@@ -77,12 +79,15 @@ const withSerwist = withSerwistInit({
   // The default reloads the page on every reconnect, which on patchy 4G wiped half-filled forms and
   // open dialogs. Pages resync themselves (useRealtimeChannel, useOptimistic).
   reloadOnOnline: false,
-  additionalPrecacheEntries: [
-    {
-      url: '/offline.html',
-      revision: process.env.VERCEL_GIT_COMMIT_SHA ?? 'development',
-    },
-  ],
+  // Precache the offline page and its logo only. The default took every build file: 305 files, 2.42 MB
+  // compressed, on the first visit (exceljs, jspdf, recharts, three, member pages). Build files are cached
+  // on first use (app/sw.ts) and served immutable. `exclude` does not apply to the entries listed here.
+  // The revision is the file's own hash: a changed page or logo reaches returning visitors on any host.
+  exclude: [() => true],
+  additionalPrecacheEntries: ['/offline.html', '/favicon-192.png'].map((url) => ({
+    url,
+    revision: createHash('md5').update(readFileSync(new URL(`./public${url}`, import.meta.url))).digest('hex'),
+  })),
 })
 
 /** @type {import('next').NextConfig} */
